@@ -1,0 +1,93 @@
+# API — contract-first `/api/v0`, problem+json, the Go client
+
+The API is designed first: [`../openapi/api-v0.yaml`](../openapi/api-v0.yaml) (OpenAPI 3.1) is the hand-written
+contract, and `app/router/api_v0.go` implements it. Three independent consumers — the handlers, `libs/client` and
+the web UI — each map the wire format with their own types, and tests hold all of them to the spec.
+See [architecture.md](architecture.md) for the tiers.
+
+The API has no authentication: videoconv is a single-user app, meant to run behind your own network boundary
+([architecture.md](architecture.md) → design decisions). Every route is open to whoever reaches the port, and the
+spec documents no `401` or `403`.
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/v0/info` | version, build time, commit, Go version |
+| `GET /api/v0/jobs` | the jobs the app defines, each with its schedules |
+| `POST /api/v0/jobs/{jobName}/runs` | queue a run: `202` + `Location`, or `200` with the job's run already waiting or running; `429` when the queue is full |
+| `POST /api/v0/jobs/{jobName}/schedules` | add a cron schedule; `201` + `Location`; `422` for a bad cron, one firing more than once a minute, or a 6th schedule |
+| `PATCH` / `DELETE /api/v0/jobs/{jobName}/schedules/{scheduleId}` | change the cron or pause / resume (absent fields untouched); delete, `204` |
+| `GET /api/v0/job-runs` | every job's runs, newest first, with progress while running |
+| `GET /api/v0/job-runs/{runId}` | one run |
+| `POST /api/v0/job-runs/{runId}/cancel` | cancel a waiting run or stop a running one; `204`, also for a run that already ended |
+| `GET /api/v0/job-runs/{runId}/log` | `text/plain`, the last `?tail=` lines (1–1000, default 1000) |
+
+Run and schedule ids are tempo's UUID strings; a malformed one is a `404`, like an unknown one.
+
+## Invariants
+
+- **The spec and the router must match exactly.** `TestOpenAPICoversAllRoutes` fails when a mounted
+  (method, path) is undocumented or a documented one is not mounted. `TestOpenAPIResponseContract` sends real
+  requests and validates status, content type and body against the spec with kin-openapi — a renamed field, a
+  dropped `required` or an undocumented status fails there.
+- **Spec paths are mount-relative.** `/api/v0` lives only in the spec's `servers` entry and in `apiV0MountPrefix`;
+  `.spectral.yaml`'s `no-hardcoded-api-base` rule rejects `/api` in a `paths` key. Every operation needs an
+  `operationId`, a defined tag and a description (spectral errors).
+- **Routes are registered with their full path on the root router, not on a `PathPrefix` subrouter**
+  (`apiMount.handle`). With gorilla/mux a later subrouter match clears an earlier "method mismatch", turning `405`
+  into `404`. For the same reason the UI catch-all puts its not-the-API matcher first (`attachUI`).
+- **All of `/api` belongs to the API** (`isAPIPath`): an unknown path under it — including the reference app's
+  removed `/api/v0/notes` or `/api/key/v0/...` — is a problem+json `404`, never the UI's `index.html`
+  (`TestUIIsTheCatchAllOutsideTheAPI`).
+- **Handlers hold no business logic.** They decode, call the module, map the result. Wire structs
+  (`jobResponse`, `runResponse`, ...) are mapped explicitly from module types, never the module types themselves.
+- **Every error is RFC 9457 problem+json** (`go-bumbu/http/problemjson`, type base `https://videoconv.local/probs`),
+  including unknown API paths (`404`) and wrong methods (`405`). Outside `/api` they stay plain text.
+  `Env.Production: true` switches the writer to masked mode: status and instance only.
+- **Every problem is logged unmasked, with a reference.** `withRequestID` (`app/router/requestid.go`) wraps the whole
+  handler: it keeps a well-formed inbound `Request-Id` or generates one, and echoes it on the response. The request
+  log's `req-id`, the problem body's `reference` and the `problem` log line (`logProblem`, `OnProblem` hook: full
+  detail, field errors; error level for 5xx, info otherwise) all carry it, so a masked answer stays traceable.
+- **Internal errors are logged, never returned.** Handlers log the real error and answer a generic
+  `500 internal "unexpected error"`.
+
+## Error mapping
+
+| Source | Status | Slug |
+|---|---|---|
+| body not one valid JSON object, unknown field, over 1 MiB (`decodeJSON`) | 400 | `bad_request` |
+| `jobs.ErrJobNotFound`, `ErrRunNotFound`, `ErrScheduleNotFound` | 404 | `not_found` |
+| `jobs.ErrQueueFull` | 429 | `queue_full` |
+| `jobs.ErrTooManySchedules` (`MaxSchedulesPerJob`, 5) | 422 | `validation_error`, no field |
+| a `tail` that is not one integer from 1 to 1000 | 400 | `bad_request` |
+| `jobs.*ValidationError` (`WriteValidation`, pointer `/<field>`) | 422 | `validation_error` |
+| anything else | 500 | `internal` |
+
+The jobs handler maps every `internal/jobs` error in one place, `JobsHandler.writeError`
+(`app/router/handlers/jobs.go`).
+
+## Adding or changing an endpoint
+
+1. Edit the spec; run `make spec-lint`.
+2. Add the module method (business rules, typed errors) — [database.md](database.md).
+3. Add the handler in `app/router/handlers/<area>.go`: extend the consumer-side interface, map wire structs.
+4. Mount it in `attachApiV0` with `m.handle(method, path, handler)`.
+5. Add a case to the contract test in `app/router/openapi_test.go` for every documented status you can trigger.
+6. Add the method to `libs/client` and cover it in `app/router/client_test.go` (runs the client against the real
+   router).
+7. Update `webui/src/lib/api/types.ts` and `api.ts` if the UI uses it — [web-ui.md](web-ui.md).
+
+The contract test validates a `text/plain` response (a run's log) by its documented media type only; every other
+body is validated against its schema.
+
+## Go client (`libs/client`)
+
+Hand-written against the spec, stdlib only, shares no types with the server. It covers `Info` and the jobs
+(`Jobs`, `RunJob`, `JobRuns`, `JobRun`, `CancelJobRun`, `JobRunLog`, the schedule methods). API failures come back
+as `*client.Problem`, matching `client.ErrNotFound`, `ErrValidation` and `ErrQueueFull` (and `ErrUnauthorized`,
+`ErrForbidden`, `ErrConflict` for what a proxy in front of the server may answer) with `errors.Is`. `RunJob` reports
+a `200` (a run already in flight) as `reused`. `WithHeader` adds a header to every request, e.g. for such a proxy.
+
+## Versioning
+
+`v0` makes no stability promise. A breaking `v1` is a new spec file, a new `attachApiV1` with its own mount prefix
+and its own contract tests; `isAPIPath` already covers every prefix under `/api`.

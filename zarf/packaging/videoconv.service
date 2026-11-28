@@ -1,0 +1,43 @@
+[Unit]
+Description=videoconv server
+Documentation=https://github.com/AndresBott/videoconv
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=videoconv
+Group=videoconv
+ExecStart=/usr/bin/videoconv start --config /etc/videoconv/config.yaml
+Restart=on-failure
+RestartSec=5s
+
+# WorkingDirectory matters: relative paths in the config (e.g. DB.Sqlite.Path)
+# resolve against it. /var/lib/videoconv keeps a relative config working.
+WorkingDirectory=/var/lib/videoconv
+
+# Hardening. Everything outside ReadWritePaths is read-only; if you point
+# DB.Sqlite.Path elsewhere, add that directory via a drop-in:
+# systemctl edit videoconv.service
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+ReadWritePaths=/var/lib/videoconv
+
+[Install]
+WantedBy=multi-user.target

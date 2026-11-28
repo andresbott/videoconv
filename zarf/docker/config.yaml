@@ -1,0 +1,36 @@
+# videoconv server configuration (container image defaults).
+#
+# Every key is documented in zarf/config.yaml. Override single values with VIDEOCONV_*
+# environment variables (e.g. VIDEOCONV_ENV_LOGLEVEL=debug), or mount your own file
+# over /etc/videoconv/config.yaml.
+
+Server:
+  Port: 8080
+  # All interfaces: inside a container loopback is unreachable from the host.
+  BindIp: "0.0.0.0"
+  # Reverse proxies in front of the container (CIDRs or bare IPs): the request
+  # log takes the client ip from their X-Forwarded-For. Empty logs the direct
+  # peer, e.g. the proxy or the docker bridge gateway.
+  TrustedProxies: []
+
+Observability:
+  Enabled: false
+  Port: 9090
+  BindIp: "127.0.0.1"
+
+# The API has no authentication: do not expose the container to untrusted
+# networks.
+#
+# Mount a volume at /var/lib/videoconv to keep the database.
+DB:
+  Type: "sqlite"
+  Sqlite:
+    Path: "/var/lib/videoconv/sqlite/videoconv.db"
+
+# Background jobs: one log file per run, on the same volume.
+Jobs:
+  LogDir: "/var/lib/videoconv/job-logs"
+
+Env:
+  LogLevel: "info"
+  Production: true

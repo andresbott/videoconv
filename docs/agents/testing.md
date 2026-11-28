@@ -1,0 +1,77 @@
+# Testing — gates, test layers, conventions
+
+How to verify a change before calling it done, and what each test layer protects.
+See [architecture.md](architecture.md) for the tiers the layers follow.
+
+## Gates
+
+| Target | What it runs |
+|---|---|
+| `make test` | `go test` on every package but `MEDIA_PKGS` (see below) — the fast suite, SQLite only; writes the cover profile `coverage.out` |
+| `make test-alldbs` | the same packages with `-cover` and `TESTDBS_ALL=1`: module tests on Postgres too (needs docker) |
+| `make coverage` | the coverage gate on `coverage.out`; runs no tests, so run `make test` first |
+| `make lint` | `golangci-lint run` (v2; CI pins v2.13.2) |
+| `make spec-lint` | spectral on `docs/openapi/api-v0.yaml` with `.spectral.yaml`, failing on warnings |
+| `make ui-test` | `vue-tsc --noEmit` + `vitest run` in `webui/` |
+| `make verify` | `test` + `license-check` + `lint` + `coverage` + `spec-lint` + `ui-test`; runs every check, then fails if any failed; benchmarks are not part of it, run `make benchmark` |
+
+**Before calling work done run `make verify`, plus `make test-alldbs` when a store or migration changed.**
+`verify` does not stop at the first failure: it runs every check and reports all failures in one run.
+
+- **Coverage gate**: every package under `internal/` and `libs/` must reach **70%** on its own
+  (`COVERAGE_THRESHOLD`), except those in `COVERAGE_SKIP` (below); `app/` is not gated. It reads the profile
+  `make test` wrote, so `verify` runs the suite once; a package with no data in the profile fails. If a package falls
+  below, write the missing tests — never lower the threshold or exclude the package.
+- **License check**: `go-licence-detector` against `zarf/allowedLicenses.json`, indirect dependencies included. A new
+  dependency with a license outside the list fails; ask before widening the list.
+- **Lint**: `standard` linters plus `nolintlint`, `gocyclo` (15), `gocognit` (15), `nestif` (6) and `gosec`;
+  complexity linters are skipped in `_test.go`. A `//nolint` must name the linter and explain itself — fix the code
+  instead when you can.
+
+## Temporary exclusions: the media packages
+
+The three media packages kept from the old CLI are outside the gates until they are repaired (`TODO.md` → "Fix the
+media libraries"). This is the one sanctioned exception to "never exclude a package"; do not add to it.
+
+| Package | Tests (`make test`) | Coverage gate | Lint |
+|---|---|---|---|
+| `internal/ffmpegtranscode` | skipped (`MEDIA_PKGS`: `TestGetCmd` fails) | skipped (`COVERAGE_SKIP`; below 70%) | excluded (`.golangci.yaml` `exclusions.paths`) |
+| `internal/ffprobe` | skipped (`MEDIA_PKGS`: `TestProbeVideo` fails) | skipped (`COVERAGE_SKIP`) | excluded |
+| `internal/tmpl` | run | skipped (`COVERAGE_SKIP`) | excluded |
+
+The lint findings behind the exclusion are gosec G204/G304 and govet's `reflect.Ptr`. `make benchmark` and
+`make cover-report` still run `./...`, media packages included. Fixing them means repairing the two tests, bringing
+`ffmpegtranscode` to 70%, resolving the lint findings, then deleting `MEDIA_PKGS` / `COVERAGE_SKIP` in the `Makefile`
+and the `paths` entries in `.golangci.yaml`.
+
+## CI vs local (known debt)
+
+CI (`.github/workflows/go.yml`, `webui.yml`) runs on every PR, and only on PRs (a merge to `main` is
+not re-checked; it already passed as a PR): `make test` + `make coverage`, the
+golangci-lint action, `make license-check`, `make spec-lint`, and `make ui-test` + `make package-ui`. It does not run
+`make verify` or the benchmarks, and it never runs Postgres. The planned fixes are in `TODO.md` → "Fix the verify
+process"; follow them rather than inventing another scheme.
+
+## Test layers
+
+| Layer | Where | Protects |
+|---|---|---|
+| Modules | `internal/jobs/…_test.go` | business rules and persistence on every db: the example job's steps, failing and cancelled runs, coalesced triggers and schedule fires, the queue limit, schedule validation, runs surviving a restart, shutdown stopping a running run |
+| Router | `app/router/*_test.go` | the real jobs module on one SQLite file, no mocks: request ids, the problem log, client ip, `404` vs `405`, UI catch-all, identity headers ignored |
+| Contract | `app/router/openapi_test.go` | spec ⇄ routes coverage and response schemas ([api.md](api.md)) |
+| Client | `app/router/client_test.go`, `libs/client` | `libs/client` against the real router; client error decoding |
+| Process | `app/cmd/*_test.go` | config precedence and validation, bind errors, forced close of stuck handlers, one failing server stopping all, `runServer` wiring |
+| Libs | `libs/**/…_test.go` | each lib alone, no app fixtures |
+| UI | `webui/src/__tests__/` | the shell, the nav, the home page, the settings, the router, `apiError.ts` and the jobs helpers (Vitest + jsdom) |
+
+## Conventions
+
+- **Module tests use the real database, not mocks**: `TestMain` registers the testdbs targets, `forEachDB` runs the
+  body once per db with a fresh database ([database.md](database.md)).
+- **No sleeping on real work**: inject the slow part instead (`jobs.Cfg.ExampleStep` replaces the 50 ms stub step);
+  a future module injects its clock through `Cfg.Now` instead of comparing with `time.Now`.
+- **Handler-level tests go through the router** built with `router.New`, so middleware and problem+json mapping are
+  exercised as in production.
+- **Test files resolve repo files relative to themselves** (`runtime.Caller`), never relative to `go test`'s working
+  directory (see `specDoc` in `openapi_test.go`).
+- Table-driven tests are welcome; their branching is why the complexity linters skip test files.

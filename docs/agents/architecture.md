@@ -1,0 +1,97 @@
+# Architecture — tiers, package roles, design decisions
+
+`videoconv` (module `github.com/AndresBott/videoconv`, binary `videoconv`) is becoming a web-based video conversion
+app with a UI. This step is the skeleton: a Go service with a CLI, layered config, a contract-first REST API,
+background jobs on `go-bumbu/tempo` and an embedded Vue UI, released as zips, debs and a container image. The
+conversion itself is not wired in yet: the job catalogue holds one placeholder job, and the media packages kept from
+the old CLI wait in `internal/`. The docs in this folder are for working **on this repo**.
+
+Start here, then read the topic doc for the area you change:
+
+| Doc | Read before changing |
+|---|---|
+| [features.md](features.md) | anything user-facing — check whether a gap is deliberate first |
+| [api.md](api.md) | routes, handlers, the OpenAPI spec, `libs/client` |
+| [database.md](database.md) | `go-bumbu/db/gormdb`, a module's store, migrations |
+| [server-lifecycle.md](server-lifecycle.md) | `app/cmd`: CLI, config, startup, shutdown, logging |
+| [web-ui.md](web-ui.md) | `webui/`, `app/spa` |
+| [testing.md](testing.md) | before calling any change done |
+| [releasing.md](releasing.md) | goreleaser, `zarf/`, workflows, release tags |
+
+## Layering
+
+    main.go ─► app/cmd        CLI, config loading, composition root, server lifecycle
+                 │
+               app/router     routes, problem+json, UI mount, observability handler
+               app/router/handlers   HTTP ⇄ module translation, wire structs
+               app/spa  app/logger  app/metainfo
+                 │
+               internal/jobs                                     business module
+               internal/ffmpegtranscode  internal/ffprobe  internal/tmpl
+                                                   media packages, kept from the CLI, not wired yet
+                 │
+               libs/client                                       foundation
+               (external: go-bumbu/db/gormdb, go-bumbu/http (middleware, problemjson, spa), go-bumbu/config, go-bumbu/tempo, ...)
+
+Dependencies only point down: `app/` → `internal/` → `libs/`. `.go-deps-view.config` lays the graph out along these
+tiers for [go-deps-view](https://github.com/candy-tools/go-deps-view); nothing enforces them in lint yet (see debt).
+
+- **`app/` is glue, never business logic.** It instantiates shared resources (logger, db), wires modules into
+  handlers, and translates requests or triggers into module calls. Sharing inside `app/` is fine: one handlers
+  package, one file per area. If a handler starts deciding *business* rules, the rule belongs in a module.
+- **`internal/<module>` owns one concern: its logic, its tables, a small public API.** Modules never import `app/`
+  and never import each other. When a module needs another's capability it declares a small interface and `app/`
+  passes the implementation in. `internal/jobs` is the one wired module today.
+- **The media packages are kept, not wired.** `internal/ffprobe` (runs `ffprobe` and parses its output),
+  `internal/ffmpegtranscode` (builds and runs an `ffmpeg` command) and `internal/tmpl` (loads and renders the
+  conversion templates, samples in `zarf/templates/`) come from the old CLI. Nothing in `app/` imports them yet; the
+  transcode job will. Until they are repaired they sit outside the test, coverage and lint gates
+  ([testing.md](testing.md), `TODO.md` → "Fix the media libraries").
+- **Interfaces live on the consumer side.** `handlers.JobsService` is declared in `app/`, where it is used, so
+  handlers test against fakes and modules export concrete `*Service` types.
+- **`libs/` is agnostic foundation.** Describable without a business word; never imports `internal/` or `app/`;
+  every app-specific value is injected through a `Cfg` or interface; minimal dependencies; no logger unless
+  unavoidable (then a `*slog.Logger` from the caller). `libs/client` is the one lib that names domain concepts: it is
+  the public SDK of the wire contract and still imports nothing from `app/` or `internal/`.
+- **Shared runtime dependencies are created once, in `app/cmd/server.go` (`runServer`).** Modules and libs never
+  open a db, build a logger or read config themselves.
+
+Other top-level folders: `webui/` (Vue sources, see [web-ui.md](web-ui.md)); `zarf/` (everything that "holds" the
+project: sample config, conversion templates, Dockerfile, deb packaging); `docs/` (these docs and the OpenAPI
+contract in `docs/openapi/`).
+
+## Design decisions
+
+Inherited from the reference app this skeleton was copied from (bootstrapped 2026-11-09) unless dated otherwise.
+
+- **No authentication** (2026-11-28): videoconv is a single-user app, meant to run behind your own network boundary
+  (a LAN, a VPN, a reverse proxy that does its own login). The API and the UI serve whoever reaches the port; an
+  identity header a proxy sets is ignored (`TestIdentityHeadersMeanNothing`). Bind the server to a trusted
+  interface.
+- **No tenancy** (2026-11-28): removed together with authentication. There is one global set of jobs, runs and
+  schedules, and no tenant or user anywhere in the data.
+- **The API is contract-first**: the hand-written `docs/openapi/api-v0.yaml` is the source of truth and tests fail
+  when routes or responses drift from it — [api.md](api.md).
+- **Wire types are never shared**: handlers, `libs/client` and `webui/src/lib/api/types.ts` each map their own
+  structs, so a module's model can change without changing the wire format.
+- **Persistence models are private to their module**; the domain types carry no GORM tags —
+  [database.md](database.md).
+- **Pure Go, `CGO_ENABLED=0`**: SQLite through `go-bumbu/db/gormdb/sqlite` (glebarez), static binaries cross-compiled
+  from any host — [releasing.md](releasing.md).
+- **Errors, not panics, at startup**: every constructor (`router.New`, `jobs.New`, `gormdb.Open`) validates its
+  dependencies and returns an error, so a bad wiring fails the `start` command with one message.
+- **Background jobs are a module on `go-bumbu/tempo`** (2026-11-10, made global 2026-11-28): `internal/jobs` holds
+  tempo's runner, scheduler, file logs and progress, and the job catalogue (one placeholder job, `example`, until the
+  transcode job replaces it). A job has at most one waiting or running run (manual runs and schedule fires alike),
+  so a schedule cannot pile runs up in the queue. The jobs API (`/jobs`, `/job-runs`) is the app's API, not an ops
+  port, because the web UI drives it.
+
+## Known debt
+
+- Layer rules are documented and visualized, not enforced: depguard (or go-arch-lint) is planned in `TODO.md`.
+- CI does not call `make verify` — details and the planned fixes in [testing.md](testing.md).
+- The media packages (`internal/ffmpegtranscode`, `internal/ffprobe`, `internal/tmpl`) are temporarily excluded from
+  the tests, the coverage gate and lint; repairing them and removing the exclusions is `TODO.md` → "Fix the media
+  libraries" — [testing.md](testing.md).
+- Schema changes rely on GORM `AutoMigrate` only; there are no versioned migrations — [database.md](database.md).
+- `/health` and `/ready` always answer `OK` — [server-lifecycle.md](server-lifecycle.md).
