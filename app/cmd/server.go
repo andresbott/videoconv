@@ -13,6 +13,7 @@ import (
 	"github.com/AndresBott/videoconv/app/router"
 	"github.com/AndresBott/videoconv/app/spa"
 	"github.com/AndresBott/videoconv/internal/jobs"
+	"github.com/AndresBott/videoconv/internal/profiles"
 	"github.com/go-bumbu/db/gormdb"
 	"github.com/go-bumbu/db/gormdb/postgres"
 	"github.com/go-bumbu/db/gormdb/sqlite"
@@ -134,7 +135,8 @@ func runServer(configFile string) (err error) {
 
 // modules are the business modules, built once on the shared db.
 type modules struct {
-	jobs *jobs.Service
+	jobs     *jobs.Service
+	profiles *profiles.Service
 }
 
 // newModules instantiates the business modules on db; each migrates its own
@@ -150,7 +152,11 @@ func newModules(cfg AppCfg, db *gorm.DB, l *slog.Logger) (modules, error) {
 	if err != nil {
 		return modules{}, fmt.Errorf("init jobs: %w", err)
 	}
-	return modules{jobs: jobsSvc}, nil
+	profilesSvc, err := profiles.New(db, profiles.Cfg{})
+	if err != nil {
+		return modules{}, fmt.Errorf("init profiles: %w", err)
+	}
+	return modules{jobs: jobsSvc, profiles: profilesSvc}, nil
 }
 
 // newMainHandler wires the modules and the web UI into the main handler.
@@ -177,6 +183,7 @@ func newMainHandler(cfg AppCfg, mods modules, l *slog.Logger) (http.Handler, err
 	rcfg := router.Cfg{
 		Logger:     l,
 		Jobs:       mods.jobs,
+		Profiles:   mods.profiles,
 		UI:         ui,
 		Production: cfg.Env.Production,
 		Metrics:    reqMetrics,

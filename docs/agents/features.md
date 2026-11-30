@@ -23,7 +23,9 @@ already catalogued with a direction in `TODO.md`. Layering and decisions: [archi
 | Missed schedule fires replayed after a restart | Not implemented, by tempo's design | a fire due while the server was down is skipped |
 | Jobs across several server processes | Not implemented | one process per database and log directory: tempo's queue and scheduler hold within one process |
 | Request logging, panic recovery, Prometheus request metrics | Implemented | `go-bumbu/http/middleware` wrapping the whole router in `router.New`; metrics only with `Observability.Enabled`, labelled by gorilla route template (`reportRoute`), `unmatched` for 404/405 |
-| REST API `/api/v0`: `info`, jobs, job runs, schedules | Implemented | `app/router/api_v0.go` — [api.md](api.md) |
+| Conversion profiles: CRUD, validation, two starter profiles | Implemented | `internal/profiles` (table `profiles`): codec (H.265), encoder (software / VAAPI / NVENC), container (MKV / MP4), quality mode (bitrate by height / fixed bitrate / quality level), max height, H.265 profile, copy subtitles (off for MP4); starters "H.265 VAAPI" and "H.265 NVENC" seeded only when the table is created |
+| Turning a profile into an ffmpeg command | Not implemented yet | comes with the transcode job; the audio is meant to be copied, no audio settings yet |
+| REST API `/api/v0`: `info`, jobs, job runs, schedules, profiles | Implemented | `app/router/api_v0.go` — [api.md](api.md) |
 | Authentication, users, tenants, API keys | Not implemented, by design | single-user app behind your own network boundary — [architecture.md](architecture.md) |
 | RFC 9457 problem+json errors, masked in production | Implemented | `go-bumbu/http/problemjson`; `Env.Production` |
 | Request ids, unmasked problem log | Implemented | `withRequestID` (`app/router/requestid.go`): `req-id` in the request log = problem `reference` = `Request-Id` response header; `logProblem` logs every problem in full |

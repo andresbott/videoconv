@@ -20,8 +20,11 @@ spec documents no `401` or `403`.
 | `GET /api/v0/job-runs/{runId}` | one run |
 | `POST /api/v0/job-runs/{runId}/cancel` | cancel a waiting run or stop a running one; `204`, also for a run that already ended |
 | `GET /api/v0/job-runs/{runId}/log` | `text/plain`, the last `?tail=` lines (1–1000, default 1000) |
+| `GET` / `POST /api/v0/profiles` | the conversion profiles, ordered by name; create one: `201` + `Location`, `422` with one field error per broken rule (a duplicate name is a `422` on `/name`) |
+| `GET` / `PUT` / `DELETE /api/v0/profiles/{profileId}` | one profile; `PUT` replaces every setting (the numbers of other quality modes are cleared); delete, `204` |
 
-Run and schedule ids are tempo's UUID strings; a malformed one is a `404`, like an unknown one.
+Run and schedule ids are tempo's UUID strings, profile ids the profiles module's; a malformed one is a `404`, like
+an unknown one.
 
 ## Invariants
 
@@ -55,15 +58,17 @@ Run and schedule ids are tempo's UUID strings; a malformed one is a `404`, like 
 | Source | Status | Slug |
 |---|---|---|
 | body not one valid JSON object, unknown field, over 1 MiB (`decodeJSON`) | 400 | `bad_request` |
-| `jobs.ErrJobNotFound`, `ErrRunNotFound`, `ErrScheduleNotFound` | 404 | `not_found` |
+| `jobs.ErrJobNotFound`, `ErrRunNotFound`, `ErrScheduleNotFound`, `profiles.ErrNotFound` | 404 | `not_found` |
 | `jobs.ErrQueueFull` | 429 | `queue_full` |
 | `jobs.ErrTooManySchedules` (`MaxSchedulesPerJob`, 5) | 422 | `validation_error`, no field |
 | a `tail` that is not one integer from 1 to 1000 | 400 | `bad_request` |
 | `jobs.*ValidationError` (`WriteValidation`, pointer `/<field>`) | 422 | `validation_error` |
+| `profiles.*ValidationError` (one pointer `/<field>` per broken rule) | 422 | `validation_error` |
 | anything else | 500 | `internal` |
 
 The jobs handler maps every `internal/jobs` error in one place, `JobsHandler.writeError`
-(`app/router/handlers/jobs.go`).
+(`app/router/handlers/jobs.go`); the profiles handler likewise in `ProfilesHandler.writeError`
+(`app/router/handlers/profiles.go`).
 
 ## Adding or changing an endpoint
 

@@ -38,8 +38,9 @@ func TestMiddlewareCoversUnmatchedRoutes(t *testing.T) {
 	var logs bytes.Buffer
 	obs := &statusObserver{}
 	h, err := New(Cfg{
-		Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
-		Jobs:   deps.jobs,
+		Logger:   slog.New(slog.NewJSONHandler(&logs, nil)),
+		Jobs:     deps.jobs,
+		Profiles: deps.profiles,
 
 		Metrics: obs,
 	})
@@ -108,6 +109,7 @@ func newLoggedRouter(t *testing.T, cfg Cfg) (http.Handler, *bytes.Buffer) {
 	var logs bytes.Buffer
 	cfg.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
 	cfg.Jobs = deps.jobs
+	cfg.Profiles = deps.profiles
 	h, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)

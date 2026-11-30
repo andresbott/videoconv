@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/AndresBott/videoconv/internal/jobs"
+	"github.com/AndresBott/videoconv/internal/profiles"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/go-bumbu/db/gormdb/gormdbtest"
 	"github.com/go-bumbu/db/gormdb/sqlite"
@@ -60,7 +62,8 @@ func loadSpec(t *testing.T) *openapi3.T {
 // testDeps are the modules behind the router, on one fresh SQLite file; the
 // modules' own tests cover the other databases.
 type testDeps struct {
-	jobs *jobs.Service
+	jobs     *jobs.Service
+	profiles *profiles.Service
 }
 
 // holdUntilStopped is the jobs' per-note work in router tests: a run with
@@ -90,12 +93,16 @@ func newDeps(t *testing.T) testDeps {
 	if err := jobsSvc.Start(context.Background()); err != nil {
 		t.Fatalf("jobs.Start: %v", err)
 	}
-	return testDeps{jobs: jobsSvc}
+	profilesSvc, err := profiles.New(db, profiles.Cfg{})
+	if err != nil {
+		t.Fatalf("profiles.New: %v", err)
+	}
+	return testDeps{jobs: jobsSvc, profiles: profilesSvc}
 }
 
 func newTestRouter(t *testing.T, d testDeps, production bool) http.Handler {
 	t.Helper()
-	h, err := New(Cfg{Jobs: d.jobs, Production: production})
+	h, err := New(Cfg{Jobs: d.jobs, Profiles: d.profiles, Production: production})
 	if err != nil {
 		t.Fatalf("router.New: %v", err)
 	}
@@ -130,7 +137,7 @@ func mountedRoutes(t *testing.T) map[string]bool {
 	t.Helper()
 	d := newDeps(t)
 	routes, err := newRoutes(Cfg{
-		Logger: slog.New(slog.DiscardHandler), Jobs: d.jobs,
+		Logger: slog.New(slog.DiscardHandler), Jobs: d.jobs, Profiles: d.profiles,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -196,6 +203,15 @@ func TestOpenAPIResponseContract(t *testing.T) {
 				t.Fatal(err)
 			}
 			const scheds = "/jobs/example/schedules/"
+			prof, err := deps.profiles.Create(ctx, profiles.Input{Name: "Contract", VideoCodec: profiles.CodecH265,
+				Encoder: profiles.EncoderSoftware, Container: profiles.ContainerMKV,
+				QualityMode: profiles.ModeQualityLevel, QualityLevel: &[]int{22}[0]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			const profs = "/profiles/"
+			const goodProfile = `{"name":"Fast","videoCodec":"h265","encoder":"vaapi","container":"mkv",` +
+				`"qualityMode":"fixed_bitrate","bitrate":2000000,"maxHeight":1080,"copySubtitles":true}`
 			r := newTestRouter(t, deps, production)
 
 			cases := []contractCase{
@@ -234,6 +250,38 @@ func TestOpenAPIResponseContract(t *testing.T) {
 					specPath: "/jobs/{jobName}/schedules/{scheduleId}", wantStatus: http.StatusNoContent},
 				{name: "delete missing schedule", method: http.MethodDelete, path: scheds + sched.ID,
 					specPath: "/jobs/{jobName}/schedules/{scheduleId}", wantStatus: http.StatusNotFound},
+
+				// profiles
+				{name: "list profiles", method: http.MethodGet, path: "/profiles", specPath: "/profiles",
+					wantStatus: http.StatusOK},
+				{name: "create profile", method: http.MethodPost, path: "/profiles", specPath: "/profiles",
+					body: goodProfile, wantStatus: http.StatusCreated},
+				{name: "create profile duplicate name", method: http.MethodPost, path: "/profiles", specPath: "/profiles",
+					body: goodProfile, wantStatus: http.StatusUnprocessableEntity},
+				{name: "create profile invalid", method: http.MethodPost, path: "/profiles", specPath: "/profiles",
+					body:       `{"name":"","videoCodec":"h265","encoder":"vaapi","container":"mkv","qualityMode":"fixed_bitrate","copySubtitles":false}`,
+					wantStatus: http.StatusUnprocessableEntity},
+				{name: "create profile unknown field", method: http.MethodPost, path: "/profiles", specPath: "/profiles",
+					body: `{"name":"X","tenant":"x"}`, wantStatus: http.StatusBadRequest},
+				{name: "get profile", method: http.MethodGet, path: profs + prof.ID, specPath: "/profiles/{profileId}",
+					wantStatus: http.StatusOK},
+				{name: "get missing profile", method: http.MethodGet, path: profs + "missing",
+					specPath: "/profiles/{profileId}", wantStatus: http.StatusNotFound},
+				{name: "update profile", method: http.MethodPut, path: profs + prof.ID, specPath: "/profiles/{profileId}",
+					body:       `{"name":"Contract","videoCodec":"h265","encoder":"nvenc","container":"mp4","qualityMode":"quality_level","qualityLevel":28,"h265Profile":"main10","copySubtitles":false}`,
+					wantStatus: http.StatusOK},
+				{name: "update profile mp4 subtitles", method: http.MethodPut, path: profs + prof.ID,
+					specPath:   "/profiles/{profileId}",
+					body:       `{"name":"Contract","videoCodec":"h265","encoder":"nvenc","container":"mp4","qualityMode":"quality_level","qualityLevel":28,"copySubtitles":true}`,
+					wantStatus: http.StatusUnprocessableEntity},
+				{name: "update profile malformed json", method: http.MethodPut, path: profs + prof.ID,
+					specPath: "/profiles/{profileId}", body: `{"name":`, wantStatus: http.StatusBadRequest},
+				{name: "update missing profile", method: http.MethodPut, path: profs + "missing",
+					specPath: "/profiles/{profileId}", body: goodProfile, wantStatus: http.StatusNotFound},
+				{name: "delete profile", method: http.MethodDelete, path: profs + prof.ID, specPath: "/profiles/{profileId}",
+					wantStatus: http.StatusNoContent},
+				{name: "delete missing profile", method: http.MethodDelete, path: profs + prof.ID,
+					specPath: "/profiles/{profileId}", wantStatus: http.StatusNotFound},
 
 				// runs: the run is held running until it is canceled
 				{name: "run job while it runs", method: http.MethodPost, path: "/jobs/example/runs",
@@ -303,7 +351,7 @@ func TestRunJobLocation(t *testing.T) {
 // queue is always full.
 func TestOpenAPIQueueFullContract(t *testing.T) {
 	doc := loadSpec(t)
-	h, err := New(Cfg{Jobs: failingJobs{err: jobs.ErrQueueFull}})
+	h, err := New(Cfg{Jobs: failingJobs{err: jobs.ErrQueueFull}, Profiles: failingProfiles{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,15 +377,26 @@ var jobsCases = []contractCase{
 	{method: http.MethodGet, path: "/job-runs/x/log", specPath: "/job-runs/{runId}/log"},
 }
 
+// profilesCases are one request to every profiles operation, for the 500 contract.
+var profilesCases = []contractCase{
+	{method: http.MethodGet, path: "/profiles", specPath: "/profiles"},
+	{method: http.MethodPost, path: "/profiles", specPath: "/profiles",
+		body: `{"name":"X","videoCodec":"h265","encoder":"vaapi","container":"mkv","qualityMode":"quality_level","qualityLevel":22,"copySubtitles":false}`},
+	{method: http.MethodGet, path: "/profiles/x", specPath: "/profiles/{profileId}"},
+	{method: http.MethodPut, path: "/profiles/x", specPath: "/profiles/{profileId}",
+		body: `{"name":"X","videoCodec":"h265","encoder":"vaapi","container":"mkv","qualityMode":"quality_level","qualityLevel":22,"copySubtitles":false}`},
+	{method: http.MethodDelete, path: "/profiles/x", specPath: "/profiles/{profileId}"},
+}
+
 // TestOpenAPIInternalErrorContract covers the documented 500, which a healthy
 // module never produces, with a failing fake.
 func TestOpenAPIInternalErrorContract(t *testing.T) {
 	doc := loadSpec(t)
-	h, err := New(Cfg{Jobs: failingJobs{}})
+	h, err := New(Cfg{Jobs: failingJobs{}, Profiles: failingProfiles{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range jobsCases {
+	for _, tc := range append(slices.Clone(jobsCases), profilesCases...) {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			rec := serve(h, tc.method, tc.path, tc.body)
 			if rec.Code != http.StatusInternalServerError {
@@ -469,4 +528,50 @@ func (f failingJobs) UpdateSchedule(context.Context, string, string, jobs.Schedu
 
 func (f failingJobs) DeleteSchedule(context.Context, string, string) error {
 	return f.fail()
+}
+
+// failingProfiles is a profiles module whose every call fails like a broken db.
+type failingProfiles struct{}
+
+func (failingProfiles) List(context.Context) ([]profiles.Profile, error) {
+	return nil, errors.New("db down")
+}
+
+func (failingProfiles) Get(context.Context, string) (profiles.Profile, error) {
+	return profiles.Profile{}, errors.New("db down")
+}
+
+func (failingProfiles) Create(context.Context, profiles.Input) (profiles.Profile, error) {
+	return profiles.Profile{}, errors.New("db down")
+}
+
+func (failingProfiles) Update(context.Context, string, profiles.Input) (profiles.Profile, error) {
+	return profiles.Profile{}, errors.New("db down")
+}
+
+func (failingProfiles) Delete(context.Context, string) error { return errors.New("db down") }
+
+// TestCreateProfileLocation checks the Location of a 201 names the profile, and
+// that a 422 points at the broken field.
+func TestCreateProfileLocation(t *testing.T) {
+	r := newTestRouter(t, newDeps(t), false)
+	body := `{"name":"Loc","videoCodec":"h265","encoder":"vaapi","container":"mkv","qualityMode":"fixed_bitrate","bitrate":1000,"copySubtitles":false}`
+	rec := serve(r, http.MethodPost, "/profiles", body)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status: got %d, want 201; body: %s", rec.Code, rec.Body.String())
+	}
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	if want := apiV0MountPrefix + "/profiles/" + p.ID; rec.Header().Get("Location") != want {
+		t.Errorf("Location: got %q, want %q", rec.Header().Get("Location"), want)
+	}
+
+	rec = serve(r, http.MethodPost, "/profiles", body)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"/name"`) {
+		t.Errorf("duplicate: got %d %s, want a 422 pointing at /name", rec.Code, rec.Body.String())
+	}
 }

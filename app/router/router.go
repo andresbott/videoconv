@@ -25,6 +25,8 @@ type Cfg struct {
 	Logger *slog.Logger
 	// Jobs is the jobs module (internal/jobs); required.
 	Jobs handlers.JobsService
+	// Profiles is the profiles module (internal/profiles); required.
+	Profiles handlers.ProfilesService
 	// UI serves the web UI (app/spa) for every GET outside the API; nil serves
 	// no UI.
 	UI http.Handler
@@ -76,6 +78,9 @@ func newRoutes(cfg Cfg) (*mux.Router, error) {
 	if cfg.Jobs == nil {
 		return nil, errors.New("router: Jobs is required")
 	}
+	if cfg.Profiles == nil {
+		return nil, errors.New("router: Profiles is required")
+	}
 	problems, err := newProblems(cfg.Production, logger)
 	if err != nil {
 		return nil, fmt.Errorf("router: problem writer: %w", err)
@@ -83,7 +88,7 @@ func newRoutes(cfg Cfg) (*mux.Router, error) {
 
 	r := mux.NewRouter()
 	r.Use(reportRoute)
-	attachApiV0(apiMount{r: r}, cfg.Jobs, problems, logger)
+	attachApiV0(apiMount{r: r}, cfg.Jobs, cfg.Profiles, problems, logger)
 	if cfg.UI != nil {
 		attachUI(r, cfg.UI)
 	}
