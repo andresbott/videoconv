@@ -2,7 +2,7 @@
 
 [`github.com/go-bumbu/db/gormdb`](https://github.com/go-bumbu/db) opens a `*gorm.DB` for the driver named in
 `DB.Type`; nothing above it knows which one it is. Each business module receives that handle, migrates its own tables
-and is the only code that touches them. Today the only tables are tempo's, owned by `internal/jobs`.
+and is the only code that touches them. Today the tables are tempo's, owned by `internal/jobs`, and `profiles`, owned by `internal/profiles`.
 See [architecture.md](architecture.md) for module boundaries, [testing.md](testing.md) for the database matrix.
 
 | `DB.Type` | Settings | Notes |
@@ -35,7 +35,7 @@ See [architecture.md](architecture.md) for module boundaries, [testing.md](testi
 
 ## Module persistence rules
 
-No module has a store of its own yet; the first one that does (the transcode work, most likely) follows these rules:
+Every module with a store of its own (today `internal/profiles`) follows these rules:
 
 - **Only a module's own store reads or writes its tables.** No joins or queries across modules, no shared
   persistence models. Need another module's data? Ask its API through an interface `app/` passes in.
@@ -54,6 +54,15 @@ No module has a store of its own yet; the first one that does (the transcode wor
   (`toSchedule`).
 - IDs are generated in the module (`crypto/rand`), not by the database.
 - Inject the clock through `Cfg.Now`; never call `time.Now` directly in module logic.
+
+## The profiles of `internal/profiles`
+
+One table, `profiles` (row type `profileRow`, `store.go`): one column per setting, the numbers of the quality modes
+nullable (only the chosen mode's are set; an update writes every column with `Select("*")`, so a mode switch clears
+the others). `name` has a unique index; the service also checks it inside the write transaction, and a clash, either
+way, is a `*ValidationError` on `name`. **Starter profiles are seeded only when `New` creates the table**
+(`HasTable` before `AutoMigrate`): deleting them is permanent, and a database that predates profiles gets them on
+its first start with them.
 
 ## Library-owned tables: the jobs of `internal/jobs`
 
