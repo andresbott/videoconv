@@ -30,7 +30,7 @@ Start here, then read the topic doc for the area you change:
                internal/ffmpegtranscode  internal/ffprobe  internal/tmpl
                                                    media packages, kept from the CLI, not wired yet
                  │
-               libs/client  libs/flowgraph                       foundation
+               libs/client  libs/flowgraph  libs/fsbrowse        foundation
                (external: go-bumbu/db/gormdb, go-bumbu/http (middleware, problemjson, spa), go-bumbu/config, go-bumbu/tempo, ...)
 
 Dependencies only point down: `app/` → `internal/` → `libs/`. `.go-deps-view.config` lays the graph out along these
