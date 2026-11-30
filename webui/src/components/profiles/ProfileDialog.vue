@@ -269,11 +269,7 @@ async function save() {
             </div>
 
             <div class="field-inline" data-test="profile-subtitles">
-                <ToggleSwitch
-                    v-model="subtitles"
-                    input-id="profile-subtitles"
-                    :disabled="isMp4"
-                />
+                <ToggleSwitch v-model="subtitles" input-id="profile-subtitles" :disabled="isMp4" />
                 <label for="profile-subtitles">Copy subtitles</label>
                 <small v-if="form.container === 'mp4'" class="muted">
                     MP4 cannot hold most subtitle formats.
