@@ -1,0 +1,160 @@
+package flowgraph
+
+import (
+	"reflect"
+	"strconv"
+	"testing"
+)
+
+func n(id, typ string) Node { return Node{ID: id, Type: typ} }
+
+func nodeWith(id, typ string, settings map[string]any, inputs map[string]any) Node {
+	return Node{ID: id, Type: typ, Settings: settings, Inputs: inputs}
+}
+
+func e(id, from, fromPort, to, toPort string) Edge {
+	return Edge{ID: id, From: Endpoint{from, fromPort}, To: Endpoint{to, toPort}}
+}
+
+func pointers(ps []Problem) []string {
+	out := []string{}
+	for _, p := range ps {
+		out = append(out, p.Pointer)
+	}
+	return out
+}
+
+func sinkWithDir() Node {
+	return nodeWith("k", "sink", nil, map[string]any{"dir": "/out"})
+}
+
+func srcNode() Node {
+	return nodeWith("s", "src", map[string]any{"req": "r"}, nil)
+}
+
+func TestValidateValidChain(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{srcNode(), n("t", "step"), sinkWithDir()},
+		Edges: []Edge{e("e0", "s", "x", "t", "x"), e("e1", "t", "x", "k", "x")},
+	}
+	if ps := testRegistry(t).Validate(g); ps != nil {
+		t.Fatalf("expected no problems, got %v", ps)
+	}
+}
+
+func TestValueInputWiredFromProperty(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{srcNode(), n("k", "sink"), nodeWith("p", "prop.path", map[string]any{"name": "dir"}, nil)},
+		Edges: []Edge{e("e0", "s", "x", "k", "x"), e("e1", "p", "value", "k", "dir")},
+	}
+	if ps := testRegistry(t).Validate(g); ps != nil {
+		t.Fatalf("expected no problems, got %v", ps)
+	}
+}
+
+func TestValidateProblems(t *testing.T) {
+	prop := func(id, name string) Node {
+		return nodeWith(id, "prop.path", map[string]any{"name": name}, nil)
+	}
+	cases := []struct {
+		name string
+		g    Graph
+		want []string
+	}{
+		{"empty graph", Graph{}, []string{"", ""}},
+		{"unknown type", Graph{Nodes: []Node{srcNode(), sinkWithDir(), n("z", "nope")}, Edges: []Edge{e("e0", "s", "x", "k", "x")}},
+			[]string{"/nodes/2/type"}},
+		{"unknown port", Graph{Nodes: []Node{srcNode(), sinkWithDir()}, Edges: []Edge{e("e0", "s", "x", "k", "x"), e("e1", "s", "q", "k", "x")}},
+			[]string{"/edges/1"}},
+		{"input to input", Graph{Nodes: []Node{srcNode(), n("t", "step"), sinkWithDir()},
+			Edges: []Edge{e("e0", "s", "x", "t", "x"), e("e1", "t", "x", "k", "x"), e("e2", "k", "x", "t", "x")}},
+			[]string{"/edges/2"}},
+		{"output to output", Graph{Nodes: []Node{srcNode(), n("t", "step"), sinkWithDir()},
+			Edges: []Edge{e("e0", "s", "x", "t", "x"), e("e1", "t", "x", "k", "x"), e("e2", "s", "x", "t", "x"), e("e3", "t", "x", "s", "x")}},
+			[]string{"/edges/3"}},
+		{"socket mismatch", Graph{Nodes: []Node{srcNode(), n("o", "other"), sinkWithDir()},
+			Edges: []Edge{e("e0", "s", "x", "o", "y"), e("e1", "s", "x", "k", "x")}},
+			[]string{"/edges/0", "/nodes/1", "/nodes/1"}},
+		{"stream into value", Graph{Nodes: []Node{srcNode(), sinkWithDir()},
+			Edges: []Edge{e("e0", "s", "x", "k", "x"), e("e1", "s", "x", "k", "dir")}},
+			[]string{"/edges/1"}},
+		{"cycle", Graph{Nodes: []Node{srcNode(), n("a", "step"), n("b", "step"), sinkWithDir()},
+			Edges: []Edge{e("e0", "s", "x", "a", "x"), e("e1", "a", "x", "b", "x"), e("e2", "b", "x", "a", "x"), e("e3", "b", "x", "k", "x")}},
+			[]string{"/edges/2"}},
+		{"value input two wires", Graph{Nodes: []Node{srcNode(), n("k", "sink"), prop("p", "a"), prop("q", "b")},
+			Edges: []Edge{e("e0", "s", "x", "k", "x"), e("e1", "p", "value", "k", "dir"), e("e2", "q", "value", "k", "dir")}},
+			[]string{"/edges/2"}},
+		{"value input unset", Graph{Nodes: []Node{srcNode(), n("k", "sink")}, Edges: []Edge{e("e0", "s", "x", "k", "x")}},
+			[]string{"/nodes/1/inputs/dir"}},
+		{"stream input unwired", Graph{Nodes: []Node{srcNode(), sinkWithDir(), n("t", "step")},
+			Edges: []Edge{e("e0", "s", "x", "k", "x"), e("e1", "t", "x", "k", "x")}},
+			[]string{"/nodes/2"}},
+		{"stream output unwired", Graph{Nodes: []Node{srcNode(), sinkWithDir(), n("t", "step")},
+			Edges: []Edge{e("e0", "s", "x", "k", "x"), e("e1", "s", "x", "t", "x")}},
+			[]string{"/nodes/2"}},
+		{"property unwired", Graph{Nodes: []Node{srcNode(), sinkWithDir(), prop("p", "a")}, Edges: []Edge{e("e0", "s", "x", "k", "x")}},
+			[]string{"/nodes/2"}},
+		{"source reaches no sink", Graph{Nodes: []Node{srcNode(), sinkWithDir(), nodeWith("s2", "src", map[string]any{"req": "r"}, nil), n("t", "step")},
+			Edges: []Edge{e("e0", "s", "x", "k", "x"), e("e1", "s2", "x", "t", "x")}},
+			[]string{"/nodes/3", "/nodes/2"}},
+		{"no source", Graph{Nodes: []Node{sinkWithDir()}, Edges: nil},
+			[]string{"/nodes/0", ""}},
+		{"no sink", Graph{Nodes: []Node{srcNode()}, Edges: nil},
+			[]string{"/nodes/0", "/nodes/0", ""}},
+		{"duplicate property name", Graph{Nodes: []Node{srcNode(), n("k", "sink"), prop("p", "dir"), prop("q", "dir")},
+			Edges: []Edge{e("e0", "s", "x", "k", "x"), e("e1", "p", "value", "k", "dir"), e("e2", "q", "value", "k", "dir")}},
+			[]string{"/edges/2", "/nodes/3/settings/name"}},
+	}
+	r := testRegistry(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := pointers(r.Validate(tc.g))
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("pointers = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidateSettings(t *testing.T) {
+	cases := []struct {
+		name     string
+		settings map[string]any
+		want     []string
+	}{
+		{"optional missing", map[string]any{"req": "r"}, nil},
+		{"required missing", map[string]any{}, []string{"/nodes/0/settings/req"}},
+		{"required nil", map[string]any{"req": nil}, []string{"/nodes/0/settings/req"}},
+		{"number float", map[string]any{"req": "r", "n": 1.5}, nil},
+		{"number int", map[string]any{"req": "r", "n": 3}, nil},
+		{"number int64", map[string]any{"req": "r", "n": int64(3)}, nil},
+		{"number string", map[string]any{"req": "r", "n": "x"}, []string{"/nodes/0/settings/n"}},
+		{"select ok", map[string]any{"req": "r", "mode": "a"}, nil},
+		{"select outside", map[string]any{"req": "r", "mode": "c"}, []string{"/nodes/0/settings/mode"}},
+		{"select not string", map[string]any{"req": "r", "mode": 1}, []string{"/nodes/0/settings/mode"}},
+		{"list any ok", map[string]any{"req": "r", "list": []any{"a", "b"}}, nil},
+		{"list strings ok", map[string]any{"req": "r", "list": []string{"a"}}, nil},
+		{"list mixed", map[string]any{"req": "r", "list": []any{"a", 1}}, []string{"/nodes/0/settings/list"}},
+		{"list scalar", map[string]any{"req": "r", "list": "a"}, []string{"/nodes/0/settings/list"}},
+		{"text wrong", map[string]any{"req": 5}, []string{"/nodes/0/settings/req"}},
+		{"bool ok", map[string]any{"req": "r", "flag": true}, nil},
+		{"bool wrong", map[string]any{"req": "r", "flag": "yes"}, []string{"/nodes/0/settings/flag"}},
+		{"path wrong", map[string]any{"req": "r", "p": 1}, []string{"/nodes/0/settings/p"}},
+	}
+	r := testRegistry(t)
+	for i, tc := range cases {
+		t.Run(strconv.Itoa(i)+" "+tc.name, func(t *testing.T) {
+			g := Graph{
+				Nodes: []Node{nodeWith("s", "src", tc.settings, nil), sinkWithDir()},
+				Edges: []Edge{e("e0", "s", "x", "k", "x")},
+			}
+			got := pointers(r.Validate(g))
+			if len(tc.want) == 0 {
+				tc.want = []string{}
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("pointers = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

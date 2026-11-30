@@ -1,0 +1,114 @@
+package flowgraph
+
+import "context"
+
+// ValueType is the type of a plain value port. Stream ports use a
+// consumer-defined type name instead.
+type ValueType string
+
+// The value types a value port may carry.
+const (
+	Text   ValueType = "text"
+	Number ValueType = "number"
+	Bool   ValueType = "bool"
+	Path   ValueType = "path"
+)
+
+func (v ValueType) valid() bool {
+	switch v {
+	case Text, Number, Bool, Path:
+		return true
+	}
+	return false
+}
+
+// Port is an input or output socket of a node type. For a value port Type is
+// one of the ValueTypes; for a stream port it is defined by the consumer.
+type Port struct {
+	Name, Label, Type string
+	Stream            bool
+}
+
+// SettingKind is the kind of a node setting.
+type SettingKind string
+
+// The kinds a setting may have.
+const (
+	KindText     SettingKind = "text"
+	KindNumber   SettingKind = "number"
+	KindBool     SettingKind = "bool"
+	KindPath     SettingKind = "path"
+	KindSelect   SettingKind = "select"
+	KindTextList SettingKind = "textList"
+)
+
+// Setting describes a configurable value of a node type.
+type Setting struct {
+	Name, Label string
+	Kind        SettingKind
+	Options     []string // KindSelect only
+	Default     any
+	Required    bool
+}
+
+// Role tells what a node type does in a graph.
+type Role string
+
+// The node roles.
+const (
+	RoleSource    Role = "source"
+	RoleTransform Role = "transform"
+	RoleSink      Role = "sink"
+	RoleProperty  Role = "property"
+)
+
+// NodeContext is what a node's function receives when it runs.
+type NodeContext struct {
+	NodeID string
+	// Settings has the defaults applied.
+	Settings map[string]any
+	// Values holds the resolved value inputs by port name.
+	Values map[string]any
+}
+
+// NodeType describes a kind of node. A source sets Emit, a transform sets
+// Process, a sink sets Consume and a property sets none of them.
+type NodeType[T any] struct {
+	ID, Label, Category string
+	Role                Role
+	Inputs, Outputs     []Port
+	Settings            []Setting
+
+	Emit    func(ctx context.Context, nc NodeContext) ([]T, error)
+	Process func(ctx context.Context, nc NodeContext, item T) (T, error)
+	Consume func(ctx context.Context, nc NodeContext, item T) error
+}
+
+// Node is an instance of a node type inside a graph.
+type Node struct {
+	ID, Type string
+	// Settings holds JSON-decoded setting values by name.
+	Settings map[string]any
+	// Inputs holds inline values for value input ports by port name.
+	Inputs map[string]any
+}
+
+// Endpoint names a port of a node.
+type Endpoint struct{ Node, Port string }
+
+// Edge is a wire from an output port to an input port.
+type Edge struct {
+	ID       string
+	From, To Endpoint
+}
+
+// Graph is a set of nodes and the wires between them.
+type Graph struct {
+	Nodes []Node
+	Edges []Edge
+}
+
+// Problem is one broken rule in a graph. Pointer locates it relative to the
+// graph: "" for the whole graph, "/nodes/{i}", "/nodes/{i}/type",
+// "/nodes/{i}/settings/{name}", "/nodes/{i}/inputs/{port}" or "/edges/{j}".
+type Problem struct{ Pointer, Msg string }
