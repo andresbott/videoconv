@@ -82,6 +82,15 @@ type Cfg struct {
 	// ExampleStep is the work of one step of the example job; nil is the stub.
 	// Tests inject their own.
 	ExampleStep func(ctx context.Context, i int) error
+	// Pipelines runs the pipelines of the pipeline job; nil fails every
+	// pipeline run.
+	Pipelines PipelineExecutor
+}
+
+// PipelineExecutor runs a stored pipeline with property values, writing what
+// it does to log. It is implemented by the pipelines module; app/ passes it in.
+type PipelineExecutor interface {
+	Execute(ctx context.Context, pipelineID string, props map[string]any, log *slog.Logger) error
 }
 
 // Job is a kind of background work the app defines, with its schedules.
@@ -94,11 +103,14 @@ type Job struct {
 }
 
 // definition is a job of the catalogue: what the API shows and what a run does.
+// A hidden job is not listed, triggered by name or scheduled; its runs are
+// started through its own method (RunPipeline) and listed like any other.
 type definition struct {
 	name        string
 	title       string
 	description string
-	run         func(ctx context.Context, log *slog.Logger, prog tempo.Progress) error
+	hidden      bool
+	run         func(ctx context.Context, log *slog.Logger, prog tempo.Progress, params []byte) error
 }
 
 // Service runs and schedules the jobs.
@@ -110,6 +122,7 @@ type Service struct {
 	defs     []definition
 
 	exampleStep func(ctx context.Context, i int) error
+	pipelines   PipelineExecutor
 
 	// enqueueMu makes "is a run of this job waiting or running?"
 	// and the enqueue that follows one step (enqueue).
@@ -160,6 +173,7 @@ func New(db *gorm.DB, cfg Cfg) (*Service, error) {
 		logs:        logs,
 		progress:    progress,
 		exampleStep: cfg.ExampleStep,
+		pipelines:   cfg.Pipelines,
 	}
 	s.defs = s.catalogue()
 	// every handler is registered before Start: recovered waiting runs are
@@ -202,11 +216,9 @@ func applyDefaults(cfg *Cfg) {
 	}
 }
 
-// handler adapts a job to tempo; runs take no params.
+// handler adapts a job to tempo.
 func handler(d definition) func(context.Context, *slog.Logger, tempo.Progress, []byte) error {
-	return func(ctx context.Context, log *slog.Logger, prog tempo.Progress, _ []byte) error {
-		return d.run(ctx, log, prog)
-	}
+	return d.run
 }
 
 // Start starts the workers, then the scheduler, which loads the stored
@@ -244,6 +256,16 @@ func (s *Service) ShutDown(ctx context.Context) error {
 		errs = append(errs, fmt.Errorf("jobs: stop runner: %w", err))
 	}
 	return errors.Join(errs...)
+}
+
+// publicDefinition returns the job of the catalogue with the given name,
+// unless it is hidden.
+func (s *Service) publicDefinition(name string) (definition, bool) {
+	d, ok := s.definition(name)
+	if !ok || d.hidden {
+		return definition{}, false
+	}
+	return d, true
 }
 
 // definition returns the job of the catalogue with the given name.

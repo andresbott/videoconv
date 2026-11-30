@@ -49,6 +49,9 @@ func (s *Service) Jobs(ctx context.Context) ([]Job, error) {
 	}
 	out := make([]Job, 0, len(s.defs))
 	for _, d := range s.defs {
+		if d.hidden {
+			continue
+		}
 		j := Job{Name: d.name, Title: d.title, Description: d.description, Schedules: []Schedule{}}
 		for _, sc := range owned {
 			if sc.Job == d.name {
@@ -153,7 +156,7 @@ func (s *Service) DeleteSchedule(ctx context.Context, job, id string) error {
 }
 
 func (s *Service) checkJob(job string) error {
-	if _, ok := s.definition(job); !ok {
+	if _, ok := s.publicDefinition(job); !ok {
 		return ErrJobNotFound
 	}
 	return nil

@@ -62,7 +62,6 @@ describe('Settings', () => {
         expect(w.findAll('[data-test^="nav-settings-"]').map((l) => l.text())).toEqual([
             'Appearance',
             'Profiles',
-            'Pipelines',
             'Jobs',
             'About'
         ])

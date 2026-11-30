@@ -56,6 +56,9 @@ const (
 	KindPath     SettingKind = "path"
 	KindSelect   SettingKind = "select"
 	KindTextList SettingKind = "textList"
+	// KindValue is a value of the node's own value type: on a property node,
+	// the type its "type" setting chooses.
+	KindValue SettingKind = "value"
 )
 
 // Setting describes a configurable value of a node type.

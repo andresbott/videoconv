@@ -124,8 +124,8 @@ func testProfilesClient(ctx context.Context, t *testing.T, c *client.Client) {
 func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client) {
 	t.Helper()
 	types, err := c.PipelineNodeTypes(ctx)
-	if err != nil || len(types) != 8 {
-		t.Fatalf("node types: got %d, %v; want 8", len(types), err)
+	if err != nil || len(types) != 5 {
+		t.Fatalf("node types: got %d, %v; want 5", len(types), err)
 	}
 	p, err := c.CreatePipeline(ctx, client.PipelineInput{Name: "Client pipeline"})
 	if err != nil || p.ID == "" || p.Valid || len(p.Problems) == 0 {
@@ -144,7 +144,7 @@ func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client) {
 	}
 	graph := &client.Graph{Version: 1,
 		Nodes: []client.GraphNode{
-			node("in", "property.path", map[string]any{"name": "in"}, map[string]any{}),
+			node("in", "property", map[string]any{"name": "in", "type": "path"}, map[string]any{}),
 			node("load", "mock.load_folder", map[string]any{}, map[string]any{}),
 			node("box", "mock.container", map[string]any{}, map[string]any{}),
 			node("save", "mock.save_folder", map[string]any{}, map[string]any{"folder": "/out"}),
@@ -161,6 +161,16 @@ func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client) {
 	if got, err := c.Pipeline(ctx, p.ID); err != nil || !got.Valid || got.Graph.Edges[2].To.Node != "save" ||
 		got.Graph.Nodes[3].Inputs["folder"] != "/out" {
 		t.Errorf("get pipeline: got %+v, %v", got, err)
+	}
+	run, reused, err := c.RunPipeline(ctx, p.ID, map[string]any{"in": "/videos"})
+	if err != nil || reused || run.PipelineID != p.ID {
+		t.Errorf("run pipeline: got %+v reused %v, %v", run, reused, err)
+	}
+	if runs, err := c.PipelineRuns(ctx, p.ID); err != nil || len(runs) != 1 || runs[0].ID != run.ID {
+		t.Errorf("pipeline runs: got %+v, %v", runs, err)
+	}
+	if _, err := c.PipelineRuns(ctx, "missing"); !errors.Is(err, client.ErrNotFound) {
+		t.Errorf("runs of a missing pipeline: got %v, want ErrNotFound", err)
 	}
 	if _, err := c.UpdatePipeline(ctx, p.ID, client.PipelineInput{Name: "x", Graph: &client.Graph{Version: 2}}); !errors.Is(err, client.ErrValidation) {
 		t.Errorf("graph version 2: got %v, want ErrValidation", err)

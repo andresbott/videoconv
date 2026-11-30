@@ -26,6 +26,13 @@ func (s *Service) catalogue() []definition {
 			description: "Placeholder that logs a few lines and reports progress; replaced by the transcode job.",
 			run:         s.runExample,
 		},
+		{
+			name:        PipelineJob,
+			title:       "Pipeline",
+			description: "Runs a pipeline with property values; started from the pipeline's page.",
+			hidden:      true,
+			run:         s.runPipeline,
+		},
 	}
 }
 
@@ -33,7 +40,7 @@ func (s *Service) catalogue() []definition {
 // progress and logging a line per step. It stops at the first failing step,
 // and returns ctx's error when a cancel or a shutdown stops it, so the run
 // ends canceled rather than failed.
-func (s *Service) runExample(ctx context.Context, log *slog.Logger, prog tempo.Progress) error {
+func (s *Service) runExample(ctx context.Context, log *slog.Logger, prog tempo.Progress, _ []byte) error {
 	prog.SetStage("Working")
 	prog.SetTotal(exampleSteps)
 	for i := range exampleSteps {

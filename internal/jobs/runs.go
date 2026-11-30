@@ -19,7 +19,10 @@ type Run struct {
 	// Status is tempo's: waiting, running, complete, failed, panicked,
 	// canceled or cancel_error (a cancel that timed out; it still ends with
 	// the status its own return gives).
-	Status   string
+	Status string
+	// Pipeline is the id of the pipeline a run of PipelineJob runs; empty for
+	// the other jobs.
+	Pipeline string
 	QueuedAt time.Time
 	// StartedAt and EndedAt are zero until the run starts and ends.
 	StartedAt time.Time
@@ -47,30 +50,31 @@ type LogLine struct {
 // running, it returns that run with reused true instead of queueing a second
 // one.
 func (s *Service) Trigger(_ context.Context, job string) (run Run, reused bool, err error) {
-	if _, ok := s.definition(job); !ok {
+	if _, ok := s.publicDefinition(job); !ok {
 		return Run{}, false, ErrJobNotFound
 	}
-	info, reused, err := s.enqueue(job)
+	info, reused, err := s.enqueue(job, nil, func(tempo.TaskInfo) bool { return true })
 	if err != nil {
 		return Run{}, false, err
 	}
 	return s.toRun(info), reused, nil
 }
 
-// enqueue queues a run of job unless one is waiting or running already. The
-// check and the enqueue happen under one lock, so two concurrent triggers
-// cannot both queue. Schedule fires come through here too, so a job has at
-// most one waiting or running run.
-func (s *Service) enqueue(job string) (tempo.TaskInfo, bool, error) {
+// enqueue queues a run of job with params unless a waiting or running run of
+// job that same accepts is there already. The check and the enqueue happen
+// under one lock, so two concurrent triggers cannot both queue. Schedule fires
+// come through here too, so a job has at most one waiting or running run (a
+// pipeline run, one per pipeline).
+func (s *Service) enqueue(job string, params []byte, same func(tempo.TaskInfo) bool) (tempo.TaskInfo, bool, error) {
 	s.enqueueMu.Lock()
 	defer s.enqueueMu.Unlock()
 	for _, t := range s.runner.List() {
 		active := t.Status == tempo.TaskStatusWaiting || t.Status == tempo.TaskStatusRunning
-		if active && t.Name == job {
+		if active && t.Name == job && same(t) {
 			return t, true, nil
 		}
 	}
-	id, _, err := s.runner.AddRaw(job, nil)
+	id, _, err := s.runner.AddRaw(job, params)
 	if errors.Is(err, tempo.ErrQueueFull) {
 		return tempo.TaskInfo{}, false, ErrQueueFull
 	}
@@ -90,7 +94,7 @@ func (s *Service) enqueue(job string) (tempo.TaskInfo, bool, error) {
 type fireEnqueuer struct{ s *Service }
 
 func (f fireEnqueuer) AddRaw(job string, _ []byte) (uuid.UUID, bool, error) {
-	info, reused, err := f.s.enqueue(job)
+	info, reused, err := f.s.enqueue(job, nil, func(tempo.TaskInfo) bool { return true })
 	return info.ID, reused, err
 }
 
@@ -192,6 +196,7 @@ func (s *Service) toRun(t tempo.TaskInfo) Run {
 		ID:        t.ID.String(),
 		Job:       t.Name,
 		Status:    t.Status.Str(),
+		Pipeline:  pipelineOf(t),
 		QueuedAt:  utc(t.QueuedAt),
 		StartedAt: utc(t.StartedAt),
 		EndedAt:   utc(t.EndedAt),

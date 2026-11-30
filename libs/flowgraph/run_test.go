@@ -364,3 +364,17 @@ func TestNodeContextMapsArePerCall(t *testing.T) {
 		t.Fatalf("calls = %d", len(seen))
 	}
 }
+
+func TestPropertyTypeSettingDecidesTheValueType(t *testing.T) {
+	r := &rig{}
+	g := propGraph(nil)
+	// a number property type switched to path feeds the path input
+	g.Nodes[2] = nodeWith("p", "prop.number", map[string]any{"name": "dir", "type": "path"}, nil)
+	_, err := r.registry(t).Run(context.Background(), g, map[string]any{"dir": "/x", "count": 1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.values["sink"]["dir"]; got != "/x" {
+		t.Fatalf("dir = %v", got)
+	}
+}

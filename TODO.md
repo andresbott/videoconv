@@ -107,5 +107,15 @@ and `todo list --json` cover the common actions — run `todo --help`.
 
 # Pipelines
 
-- [ ] Run pipelines from jobs
-  A job invokes a pipeline with property values through pipelines.Service.Run; replace the mock nodes with real ffmpeg nodes once the media libraries are fixed.
+- [ ] Replace the mock nodes with real ffmpeg nodes
+  Pipelines already run as the hidden jobs job "pipeline" (pipelines.Service.Execute); swap the mock nodes for real ffmpeg nodes once the media libraries are fixed.
+- [x] Single property node with a type dropdown
+  Replace the per-type property nodes with one property node whose dropdown switches the loaded type.
+- [x] Duplicate pipeline action
+  Add a Duplicate option to each pipeline's actions in the pipelines list.
+- [x] Edit nodes in a dialog
+  Open an editor dialog on node double-click or from an Edit button in the right panel.
+- [x] Read-only right panel
+  The editor's right panel shows only a read-only view of the selected node's data.
+- [x] Pipeline detail view
+  Clicking a pipeline in the main list opens a detail view with forms for its properties, a Run action, and a list of executions with their logs.

@@ -192,4 +192,32 @@ func (c *Client) PipelineNodeTypes(ctx context.Context) ([]NodeType, error) {
 	return out.Items, nil
 }
 
+// RunPipeline queues a run of the pipeline with property values by name; a
+// property left out uses its default. When a run of the pipeline is waiting
+// or running already, it returns that run with reused true. A missing
+// pipeline is ErrNotFound, one with problems ErrValidation, a full queue
+// ErrQueueFull. Follow the run with JobRun and JobRunLog.
+func (c *Client) RunPipeline(ctx context.Context, id string, props map[string]any) (run JobRun, reused bool, err error) {
+	if props == nil {
+		props = map[string]any{}
+	}
+	body := struct {
+		Properties map[string]any `json:"properties"`
+	}{props}
+	status, err := c.call(ctx, http.MethodPost, pipelinePath(id)+"/runs", body, &run, http.StatusAccepted, http.StatusOK)
+	return run, status == http.StatusOK, err
+}
+
+// PipelineRuns returns the runs of the pipeline, newest first; a missing
+// pipeline is ErrNotFound.
+func (c *Client) PipelineRuns(ctx context.Context, id string) ([]JobRun, error) {
+	var out struct {
+		Items []JobRun `json:"items"`
+	}
+	if err := c.do(ctx, http.MethodGet, pipelinePath(id)+"/runs", nil, http.StatusOK, &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
 func pipelinePath(id string) string { return "/pipelines/" + url.PathEscape(id) }

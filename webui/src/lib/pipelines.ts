@@ -5,7 +5,7 @@
 // The server is the authority on validity: canConnect only spares the user
 // wires the server would flag anyway.
 
-import type { Graph, GraphProblem, NodePort, NodeType } from '@/lib/api/types'
+import type { Graph, GraphProblem, NodePort, NodeSetting, NodeType } from '@/lib/api/types'
 
 export interface XY {
     x: number
@@ -113,6 +113,57 @@ export function fromFlow(nodes: FlowNode[], edges: FlowEdge[]): Graph {
     }
 }
 
+/** The setting of a property node that chooses the type of its value. */
+export const PROPERTY_TYPE_SETTING = 'type'
+
+/** The value types a property can have, as the server names them. */
+export const VALUE_TYPES = ['text', 'number', 'bool', 'path'] as const
+export type ValueType = (typeof VALUE_TYPES)[number]
+
+/** How a value type is shown to the user. */
+export const VALUE_TYPE_LABELS: Record<ValueType, string> = {
+    text: 'Text',
+    number: 'Number',
+    bool: 'Toggle',
+    path: 'Folder'
+}
+
+function isValueType(v: unknown): v is ValueType {
+    return typeof v === 'string' && (VALUE_TYPES as readonly string[]).includes(v)
+}
+
+/**
+ * The value type of a property node, as the server computes it: its "type"
+ * setting, else that setting's default, else the type of its output.
+ */
+export function propertyType(t: NodeType, settings: Record<string, unknown>): ValueType {
+    const set = settings[PROPERTY_TYPE_SETTING]
+    if (isValueType(set)) return set
+    const def = t.settings.find((s) => s.name === PROPERTY_TYPE_SETTING)?.default
+    if (isValueType(def)) return def
+    const out = t.outputs[0]?.type
+    return isValueType(out) ? out : 'text'
+}
+
+/** A node's output ports, with a property's value port typed by its "type" setting. */
+export function outputsOf(t: NodeType, settings: Record<string, unknown>): NodePort[] {
+    if (t.role !== 'property') return t.outputs
+    const vt = propertyType(t, settings)
+    return t.outputs.map((p) => (p.stream ? p : { ...p, type: vt }))
+}
+
+/** Whether v is a value of type vt. */
+export function acceptsValue(vt: ValueType, v: unknown): boolean {
+    switch (vt) {
+        case 'number':
+            return typeof v === 'number'
+        case 'bool':
+            return typeof v === 'boolean'
+        default:
+            return typeof v === 'string'
+    }
+}
+
 /** The base of a new property's name: its label's words without "property" ("folder"). */
 function propertyBase(t: NodeType) {
     const words = t.label
@@ -162,7 +213,26 @@ function portOf(
     if (!port) return undefined
     const node = nodes.find((n) => n.id === nodeId)
     const t = node && types.find((x) => x.id === node.data.nodeType)
-    return t?.[side].find((p) => p.name === port)
+    if (!t) return undefined
+    const ports = side === 'outputs' ? outputsOf(t, node.data.settings) : t.inputs
+    return ports.find((p) => p.name === port)
+}
+
+/**
+ * The edges whose ports still fit: after a property changes type, its wires
+ * into inputs of another type are dropped, as the canvas would not draw them.
+ */
+export function fittingEdges<E extends FlowEdge>(
+    types: NodeType[],
+    nodes: FlowNode[],
+    edges: E[]
+): E[] {
+    return edges.filter((e) => {
+        const out = portOf(types, nodes, e.source, 'outputs', e.sourceHandle)
+        const inp = portOf(types, nodes, e.target, 'inputs', e.targetHandle)
+        // keep what cannot be judged (an unknown type); the server reports it
+        return !out || !inp || (out.type === inp.type && out.stream === inp.stream)
+    })
 }
 
 /**
@@ -244,4 +314,71 @@ export function groupByCategory(types: NodeType[]): { category: string; types: N
         g.types.push(t)
     }
     return groups
+}
+
+/** A property of a pipeline, as the run form asks for it. */
+export interface PipelineProperty {
+    name: string
+    type: ValueType
+    default?: unknown
+}
+
+/** The properties of a graph, in node order; a node without a name is skipped. */
+export function propertiesOf(g: Graph, types: NodeType[]): PipelineProperty[] {
+    const out: PipelineProperty[] = []
+    for (const n of g.nodes) {
+        const t = types.find((x) => x.id === n.type)
+        const name = n.settings.name
+        if (!t || t.role !== 'property' || typeof name !== 'string' || name === '') continue
+        const type = propertyType(t, n.settings)
+        const def = n.settings.default
+        out.push(acceptsValue(type, def) ? { name, type, default: def } : { name, type })
+    }
+    return out
+}
+
+/** The name of a copy of `name` that none of `taken` has: "X (copy)", "X (copy 2)", … */
+export function copyName(name: string, taken: string[]): string {
+    const used = new Set(taken)
+    let n = `${name} (copy)`
+    for (let i = 2; used.has(n); i++) n = `${name} (copy ${i})`
+    return n
+}
+
+/** A setting or input value as read-only text; undefined shows as "—". */
+export function displayValue(v: unknown): string {
+    if (v === undefined || v === null || v === '') return '—'
+    if (Array.isArray(v)) return v.length ? v.join(', ') : '—'
+    if (typeof v === 'boolean') return v ? 'On' : 'Off'
+    return String(v)
+}
+
+/** One line of a node's read-only view. */
+export interface NodeField {
+    label: string
+    value: string
+}
+
+/**
+ * The read-only view of a node: each setting, a property's type by its label,
+ * then each value input with its inline value or the wire it gets it from.
+ */
+export function nodeFields(
+    t: NodeType,
+    data: FlowNode['data'],
+    wiredFrom: Record<string, string> = {}
+): NodeField[] {
+    const out: NodeField[] = t.settings.map((s: NodeSetting) => {
+        const v = data.settings[s.name] ?? s.default
+        if (t.role === 'property' && s.name === PROPERTY_TYPE_SETTING) {
+            return { label: s.label, value: VALUE_TYPE_LABELS[propertyType(t, data.settings)] }
+        }
+        return { label: s.label, value: displayValue(v) }
+    })
+    for (const p of t.inputs) {
+        if (p.stream) continue
+        const from = wiredFrom[p.name]
+        out.push({ label: p.label, value: from ? `← ${from}` : displayValue(data.inputs[p.name]) })
+    }
+    return out
 }

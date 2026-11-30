@@ -21,7 +21,7 @@ func userExample() Document {
 	return Document{
 		Version: DocVersion,
 		Nodes: []DocNode{
-			node("in", "property.path", map[string]any{"name": "in"}, nil),
+			node("in", "property", map[string]any{"name": "in", "type": "path"}, nil),
 			node("load", "mock.load_folder", map[string]any{"files": []any{"movie.mkv", "show.mp4"}}, nil),
 			node("hi", "mock.reencode", map[string]any{"quality": "high"}, nil),
 			node("lo", "mock.reencode", map[string]any{"quality": "low"}, nil),
@@ -175,7 +175,7 @@ func TestProblemsArePrefixed(t *testing.T) {
 
 func TestCatalogueOrderAndIDs(t *testing.T) {
 	want := []string{
-		"property.text", "property.number", "property.bool", "property.path",
+		"property",
 		"mock.load_folder", "mock.reencode", "mock.container", "mock.save_folder",
 	}
 	var got []string

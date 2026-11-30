@@ -44,6 +44,14 @@ func pipelinesServer(t *testing.T, body *string) http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 		case "GET /api/v0/pipelines/a%2Fb":
 			writeProblem(w, http.StatusNotFound, "not_found", "pipeline a/b not found")
+		case "POST /api/v0/pipelines/pl1/runs":
+			writeJSON(w, http.StatusAccepted, `{"id":"r1","job":"pipeline","pipelineId":"pl1","status":"waiting","queuedAt":"2026-01-02T03:04:05Z"}`)
+		case "POST /api/v0/pipelines/busy/runs":
+			writeJSON(w, http.StatusOK, `{"id":"r0","job":"pipeline","pipelineId":"busy","status":"running","queuedAt":"2026-01-02T03:04:05Z"}`)
+		case "GET /api/v0/pipelines/pl1/runs":
+			writeJSON(w, http.StatusOK, `{"items":[{"id":"r1","job":"pipeline","pipelineId":"pl1","status":"complete","queuedAt":"2026-01-02T03:04:05Z"}]}`)
+		case "GET /api/v0/pipelines/gone/runs":
+			writeProblem(w, http.StatusNotFound, "not_found", "pipeline gone not found")
 		case "GET /api/v0/pipeline-node-types":
 			writeJSON(w, http.StatusOK, nodeTypesJSON)
 		default:
@@ -96,6 +104,21 @@ func TestPipelines(t *testing.T) {
 	}
 	if err := c.DeletePipeline(ctx, "pl1"); err != nil {
 		t.Errorf("delete: %v", err)
+	}
+
+	run, reused, err := c.RunPipeline(ctx, "pl1", nil)
+	if err != nil || reused || run.ID != "r1" || run.PipelineID != "pl1" || body != `{"properties":{}}` {
+		t.Errorf("run: got %+v reused %v, %v; body %s", run, reused, err, body)
+	}
+	if run, reused, err := c.RunPipeline(ctx, "busy", map[string]any{"in": "/v"}); err != nil || !reused || run.ID != "r0" ||
+		body != `{"properties":{"in":"/v"}}` {
+		t.Errorf("run busy: got %+v reused %v, %v; body %s", run, reused, err, body)
+	}
+	if runs, err := c.PipelineRuns(ctx, "pl1"); err != nil || len(runs) != 1 || runs[0].Status != "complete" {
+		t.Errorf("runs: got %+v, %v", runs, err)
+	}
+	if _, err := c.PipelineRuns(ctx, "gone"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("runs of a missing pipeline: got %v", err)
 	}
 
 	types, err := c.PipelineNodeTypes(ctx)

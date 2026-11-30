@@ -50,7 +50,10 @@ export interface JobProgress {
 
 export interface JobRun {
     id: string
+    // A job's name, or 'pipeline' for a pipeline run (a hidden job).
     job: string
+    // The pipeline a 'pipeline' run runs; absent for the other jobs.
+    pipelineId?: string
     status: JobRunStatus
     queuedAt: string
     startedAt?: string
@@ -163,7 +166,9 @@ export interface NodePort {
     stream: boolean
 }
 
-export type NodeSettingKind = 'text' | 'number' | 'bool' | 'path' | 'select' | 'textList'
+// 'value' is a value of the node's own type: a property's default, typed by
+// its 'type' setting.
+export type NodeSettingKind = 'text' | 'number' | 'bool' | 'path' | 'select' | 'textList' | 'value'
 
 export interface NodeSetting {
     name: string

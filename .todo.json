@@ -1,0 +1,413 @@
+{
+  "_comment": "This file is managed by the todo CLI. Do not edit it directly, by hand or with a script. Read it with todo: `todo next --json` (what to work on), `todo show --id <id|ref> --json` (one task), `todo list --flat` (every item as flat JSON records). Change it with todo commands (add, edit, move, status, assign, rm, ...; see `todo --help`), which keep its ids and rules valid.",
+  "version": 9,
+  "refs": {
+    "last": {
+      "VIDEOCONV": 2
+    }
+  },
+  "view": {
+    "screen": "sprint",
+    "sprint": "0000000"
+  },
+  "sprints": [
+    {
+      "id": "0000000",
+      "ref": "VIDEOCONV-001",
+      "name": "Imported"
+    },
+    {
+      "id": "ygt0x42",
+      "ref": "VIDEOCONV-002",
+      "name": "Sprint 2"
+    }
+  ],
+  "categories": [
+    {
+      "id": "jg68wcj",
+      "title": "Fix the media libraries"
+    },
+    {
+      "id": "pvcmbsv",
+      "title": "Verify and code quality"
+    },
+    {
+      "id": "qe6q7v7",
+      "title": "Fix the verify process",
+      "parent": "pvcmbsv"
+    },
+    {
+      "id": "909hfz5",
+      "title": "Cheap high-value checks",
+      "parent": "pvcmbsv"
+    },
+    {
+      "id": "e31g9t2",
+      "title": "Linters to add",
+      "parent": "pvcmbsv"
+    },
+    {
+      "id": "7wj1yrs",
+      "title": "Library-specific checks",
+      "parent": "pvcmbsv"
+    },
+    {
+      "id": "86kwpxk",
+      "title": "Repo hygiene",
+      "parent": "pvcmbsv"
+    },
+    {
+      "id": "448sbmp",
+      "title": "Standardize across projects",
+      "parent": "pvcmbsv"
+    },
+    {
+      "id": "mnxapx9",
+      "title": "pending"
+    },
+    {
+      "id": "ybxdmtn",
+      "title": "Pipelines"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "dwycw5s",
+      "category": "jg68wcj",
+      "title": "Fix the media libraries and remove their temporary exclusions",
+      "status": "open",
+      "description": "Repair TestGetCmd (ffmpegtranscode) and TestProbeVideo (ffprobe), bring ffmpegtranscode to 70% coverage, resolve the gosec G204/G304 and govet reflect.Ptr lint findings, then remove the temporary test, coverage and lint exclusions (Makefile MEDIA_PKGS / COVERAGE_SKIP, .golangci.yaml paths)."
+    },
+    {
+      "id": "cwbtknf",
+      "category": "qe6q7v7",
+      "sprint": "0000000",
+      "title": "Run the test suite only once in verify",
+      "status": "done",
+      "description": "Don't run both test and coverage; write one cover profile and have the coverage gate read it."
+    },
+    {
+      "id": "d1dam2x",
+      "category": "qe6q7v7",
+      "title": "Add a formatting gate via golangci v2 formatters",
+      "status": "open",
+      "description": "gofumpt plus goimports/gci in the formatters: section, so golangci-lint run checks them."
+    },
+    {
+      "id": "vyf522e",
+      "category": "qe6q7v7",
+      "title": "Clean dead golangci settings",
+      "status": "open",
+      "description": "Settings for linters that aren't enabled (e.g. gocognit), linters listed twice (unused is in standard), non-linters in exclusions (noop)."
+    },
+    {
+      "id": "1saghhv",
+      "category": "qe6q7v7",
+      "title": "Pin tool versions in one place shared by local make and CI",
+      "status": "open",
+      "description": "tools/go.mod used through go tool -modfile, or version vars in the Makefile that CI reads; keep tool deps out of a library's main go.mod."
+    },
+    {
+      "id": "q6tyxm1",
+      "category": "qe6q7v7",
+      "title": "Make CI call the same make targets as local verify",
+      "status": "open",
+      "description": "No separate lint action or install steps that can drift; trigger on pull_request too, not only push."
+    },
+    {
+      "id": "wnb6sjb",
+      "category": "qe6q7v7",
+      "title": "Replace the awk coverage parser with go-test-coverage",
+      "status": "open",
+      "description": "vladopajic/go-test-coverage: per-package and total thresholds plus exclusions from a config file."
+    },
+    {
+      "id": "1k881fg",
+      "category": "qe6q7v7",
+      "title": "Make check-git-clean catch untracked files",
+      "status": "open",
+      "description": "Use git status --porcelain instead of git diff --quiet."
+    },
+    {
+      "id": "bw3h55j",
+      "category": "909hfz5",
+      "title": "go mod tidy -diff",
+      "status": "open",
+      "description": "Fails when go.mod/go.sum aren't tidy."
+    },
+    {
+      "id": "acg47rm",
+      "category": "909hfz5",
+      "title": "go mod verify",
+      "status": "open",
+      "description": "Checks that downloaded modules match go.sum."
+    },
+    {
+      "id": "9sf6mdr",
+      "category": "909hfz5",
+      "title": "govulncheck ./...",
+      "status": "open",
+      "description": "Reports known CVEs only in reachable code."
+    },
+    {
+      "id": "a54dhn1",
+      "category": "909hfz5",
+      "title": "go test -race -shuffle=on",
+      "status": "open",
+      "description": "Catches data races and tests that depend on run order."
+    },
+    {
+      "id": "qmsvtxw",
+      "category": "909hfz5",
+      "title": "Generated-code freshness check",
+      "status": "open",
+      "description": "go generate ./... then git diff --exit-code."
+    },
+    {
+      "id": "07pytkp",
+      "category": "909hfz5",
+      "title": "Short fuzz runs for parsers and normalizers",
+      "status": "open",
+      "description": "-fuzztime=10s."
+    },
+    {
+      "id": "fcpx688",
+      "category": "e31g9t2",
+      "title": "Correctness linters",
+      "status": "open",
+      "description": "errorlint, nilerr, nilnil, bodyclose, noctx, contextcheck, rowserrcheck/sqlclosecheck, forcetypeassert, exhaustive."
+    },
+    {
+      "id": "sv1578x",
+      "category": "e31g9t2",
+      "title": "Idiom and modern Go linters",
+      "status": "open",
+      "description": "gocritic, revive, modernize, intrange, perfsprint, usestdlibvars, unconvert, unparam, errname."
+    },
+    {
+      "id": "t8cck48",
+      "category": "e31g9t2",
+      "title": "Test linters",
+      "status": "open",
+      "description": "thelper, tparallel, testifylint when testify is used."
+    },
+    {
+      "id": "bzq1nv9",
+      "category": "e31g9t2",
+      "title": "Docs linters",
+      "status": "open",
+      "description": "revive exported rule (doc comments on the public API), godot, misspell."
+    },
+    {
+      "id": "6v95r1e",
+      "category": "e31g9t2",
+      "title": "Enforce architecture layers with depguard",
+      "status": "open",
+      "description": "Turn documented layer rules (e.g. a go-deps-view config) into failing lint rules; go-arch-lint is the heavier option."
+    },
+    {
+      "id": "71n4qw5",
+      "category": "7wj1yrs",
+      "title": "gorelease before tagging",
+      "status": "open",
+      "description": "golang.org/x/exp/cmd/gorelease (built on apidiff): detects breaking API changes against the last tag and reports the next semver."
+    },
+    {
+      "id": "ykkzt7w",
+      "category": "7wj1yrs",
+      "title": "go directive floor check",
+      "status": "open",
+      "description": "Fail if go.mod's go line rises above the chosen minimum; go get bumps it silently and consumers inherit it."
+    },
+    {
+      "id": "dh6daej",
+      "category": "86kwpxk",
+      "title": "actionlint and zizmor for GitHub workflows",
+      "status": "open",
+      "description": "zizmor flags Actions security issues, such as actions pinned to a tag instead of a SHA."
+    },
+    {
+      "id": "fj3qc7x",
+      "category": "86kwpxk",
+      "title": "shellcheck for scripts",
+      "status": "open"
+    },
+    {
+      "id": "cegpd88",
+      "category": "86kwpxk",
+      "title": "typos or codespell for docs and comments",
+      "status": "open"
+    },
+    {
+      "id": "dj5rfny",
+      "category": "86kwpxk",
+      "title": "gitleaks for committed secrets",
+      "status": "open"
+    },
+    {
+      "id": "j7qpny8",
+      "category": "86kwpxk",
+      "title": "Renovate or Dependabot for dependency and Action updates",
+      "status": "open"
+    },
+    {
+      "id": "m1f7x0y",
+      "category": "448sbmp",
+      "title": "Shared base .golangci.yaml that each project extends",
+      "status": "open"
+    },
+    {
+      "id": "0heve26",
+      "category": "448sbmp",
+      "title": "Shared go.mk Makefile include",
+      "status": "open",
+      "description": "Tool pins plus standard targets: fmt, lint, tidy-check, vuln, test-race, coverage, verify."
+    },
+    {
+      "id": "xk05a9n",
+      "category": "448sbmp",
+      "title": "Reusable GitHub workflow that calls make verify",
+      "status": "open"
+    },
+    {
+      "id": "scyd24e",
+      "category": "448sbmp",
+      "title": "Split a fast make check from the full make verify",
+      "status": "open",
+      "description": "check (fmt, tidy, lint, unit tests with -race) for pre-commit via lefthook; verify for CI and before tagging."
+    },
+    {
+      "id": "1ste4qa",
+      "category": "mnxapx9",
+      "title": "docker compose",
+      "status": "open"
+    },
+    {
+      "id": "z1371y1",
+      "category": "ybxdmtn",
+      "title": "Replace the mock nodes with real ffmpeg nodes",
+      "status": "open",
+      "description": "Pipelines already run as the hidden jobs job \"pipeline\" (pipelines.Service.Execute); swap the mock nodes for real ffmpeg nodes once the media libraries are fixed."
+    },
+    {
+      "id": "44vndrq",
+      "category": "ybxdmtn",
+      "sprint": "0000000",
+      "title": "Single property node with a type dropdown",
+      "status": "done",
+      "description": "Replace the per-type property nodes with one property node whose dropdown switches the loaded type."
+    },
+    {
+      "id": "wd1v6fy",
+      "category": "ybxdmtn",
+      "sprint": "0000000",
+      "title": "Duplicate pipeline action",
+      "status": "done",
+      "description": "Add a Duplicate option to each pipeline's actions in the pipelines list."
+    },
+    {
+      "id": "prpwfxc",
+      "category": "ybxdmtn",
+      "sprint": "0000000",
+      "title": "Edit nodes in a dialog",
+      "status": "done",
+      "description": "Open an editor dialog on node double-click or from an Edit button in the right panel."
+    },
+    {
+      "id": "9cqntzm",
+      "category": "ybxdmtn",
+      "sprint": "0000000",
+      "title": "Read-only right panel",
+      "status": "done",
+      "description": "The editor's right panel shows only a read-only view of the selected node's data."
+    },
+    {
+      "id": "yet8f1v",
+      "category": "ybxdmtn",
+      "sprint": "0000000",
+      "title": "Pipeline detail view",
+      "status": "done",
+      "description": "Clicking a pipeline in the main list opens a detail view with forms for its properties, a Run action, and a list of executions with their logs."
+    },
+    {
+      "id": "mn89t7w",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Add a Run button to each pipeline in the main list",
+      "status": "new",
+      "description": "In the Pipelines list (main view), add a Run action in the row's actions column, next to edit/duplicate/delete (the highlighted empty spot left of the edit icon)."
+    },
+    {
+      "id": "0r4s30h",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Remove the Duplicate button from the pipeline detail view",
+      "status": "new",
+      "description": "On the pipeline detail page, remove the Duplicate button next to Edit graph (duplicate stays available from the pipelines list actions)."
+    },
+    {
+      "id": "wmncj0y",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Split the pipeline detail view into Run and Runs tabs",
+      "status": "new",
+      "description": "On the pipeline detail page, move the Run form (property inputs and Run button) and the Runs table (the queue of executions) out of the stacked cards into two tabs."
+    },
+    {
+      "id": "5cbekxe",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Pre-populate run properties with pipeline defaults and persist edits as new defaults",
+      "status": "new",
+      "description": "The Run form's property inputs start filled with the pipeline's default values. Any value the user changes there is stored automatically (no save step, not tied to clicking Run) as the pipeline's new default."
+    },
+    {
+      "id": "p851s7z",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Folder picker dialog for Folder properties",
+      "status": "new",
+      "description": "Folder-type properties in the Run form get a browse control next to the path input that opens a dialog listing the server's folders, so the user can navigate and select one instead of typing the path. The selected folder fills the input. Needs a backend endpoint to list directories."
+    },
+    {
+      "id": "53dc06c",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Preview button showing a pipeline's input and output files",
+      "status": "new",
+      "description": "Next to Run, add a Preview button that opens a split view. Left: the input, i.e. what the pipeline identified (e.g. files matched in a folder by a regex); clicking a file shows its details (tracks: audio/video/subtitles, bitrate, codec, etc). Right: the output, i.e. the files the pipeline would generate, with the same metadata on click. Implementation: Preview creates a pipeline execution in a preview (dry-run) mode that produces no files; the execution's details store the input and output information, and the view reads it from there."
+    },
+    {
+      "id": "sb4zzb9",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Remove the node count and updated line from the pipeline detail header",
+      "status": "new",
+      "description": "On the pipeline detail page, remove the '6 nodes · updated <date>' line under the pipeline name."
+    },
+    {
+      "id": "ak6g8g1",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Schedule button to schedule pipeline executions",
+      "status": "new",
+      "description": "In the Pipelines list, add a Schedule button in the row's actions column (the highlighted spot left of the edit icon) that lets the user schedule executions of that pipeline. The jobs package already has schedules (internal/jobs/schedules.go), so reuse it rather than building a new scheduler. Open: whether the button also appears on the pipeline detail page."
+    },
+    {
+      "id": "yeb87gd",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Show run state in the pipeline status (running, canceled, etc.)",
+      "status": "new",
+      "description": "The pipeline Status shows more than Valid: it also reflects the pipeline's latest execution state, such as running, canceled, failed, completed. Read as the Status column of the Pipelines list (and the badge on the detail page); confirm whether validity and run state share one badge or show side by side."
+    },
+    {
+      "id": "jj2d8dd",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Remove the Nodes column from the pipelines table",
+      "status": "new",
+      "description": "In the Pipelines list, remove the Nodes (node count) column."
+    }
+  ]
+}

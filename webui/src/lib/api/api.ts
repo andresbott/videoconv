@@ -118,6 +118,23 @@ export async function deletePipeline(id: string): Promise<void> {
     await apiClient.delete(`/pipelines/${encodeURIComponent(id)}`)
 }
 
+// Queues a run of the pipeline with property values by name. reused is true
+// when the pipeline already had one waiting or running (200, not 202).
+export async function runPipeline(
+    id: string,
+    properties: Record<string, unknown>
+): Promise<{ run: JobRun; reused: boolean }> {
+    const res = await apiClient.post<JobRun>(`/pipelines/${encodeURIComponent(id)}/runs`, {
+        properties
+    })
+    return { run: res.data, reused: res.status === 200 }
+}
+
+export async function listPipelineRuns(id: string, signal?: AbortSignal): Promise<JobRun[]> {
+    const path = `/pipelines/${encodeURIComponent(id)}/runs`
+    return (await apiClient.get<{ items: JobRun[] }>(path, { signal })).data.items
+}
+
 export async function listNodeTypes(): Promise<NodeType[]> {
     return (await apiClient.get<{ items: NodeType[] }>('/pipeline-node-types')).data.items
 }

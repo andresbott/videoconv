@@ -5,8 +5,10 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/AndresBott/videoconv/internal/jobs"
 	"github.com/AndresBott/videoconv/internal/pipelines"
 	fg "github.com/AndresBott/videoconv/libs/flowgraph"
 	"github.com/go-bumbu/http/problemjson"
@@ -23,12 +25,26 @@ type PipelinesService interface {
 	Catalogue() []pipelines.NodeType
 }
 
+// PipelineRunsService is what the pipelines handler needs from the
+// internal/jobs module to run pipelines and list their runs.
+type PipelineRunsService interface {
+	RunPipeline(ctx context.Context, pipelineID string, props map[string]any) (jobs.Run, bool, error)
+	PipelineRuns(ctx context.Context, pipelineID string) ([]jobs.Run, error)
+}
+
 // PipelinesHandler translates the /pipelines and /pipeline-node-types HTTP API
-// into calls to the pipelines module.
+// into calls to the pipelines module, and a pipeline's runs into calls to the
+// jobs module.
 type PipelinesHandler struct {
 	Pipelines PipelinesService
+	Runs      PipelineRunsService
 	Problems  *problemjson.Writer
 	Logger    *slog.Logger
+}
+
+// pipelineRunRequest is schema PipelineRunInput.
+type pipelineRunRequest struct {
+	Properties map[string]any `json:"properties"`
 }
 
 // pipelineRequest is schemas PipelineCreate and PipelineUpdate.
@@ -290,6 +306,58 @@ func (h *PipelinesHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// Run handles POST /pipelines/{pipelineId}/runs: 202 with a new run, 200 with
+// the pipeline's run already waiting or running, 422 when the pipeline has
+// problems.
+func (h *PipelinesHandler) Run(w http.ResponseWriter, r *http.Request) {
+	var req pipelineRunRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.Problems.Write(w, r, http.StatusBadRequest, SlugBadRequest, err.Error())
+		return
+	}
+	p, err := h.Pipelines.Get(r.Context(), mux.Vars(r)["pipelineId"])
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	if !p.Valid {
+		h.Problems.WriteValidation(w, r, "pipeline has problems; fix them in the editor before running it",
+			problemjson.FieldError{Pointer: "/graph", Detail: "the pipeline is not valid"})
+		return
+	}
+	run, reused, err := h.Runs.RunPipeline(r.Context(), p.ID, req.Properties)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	if reused {
+		writeJSON(w, http.StatusOK, toRunResponse(run))
+		return
+	}
+	prefix, _, _ := strings.Cut(r.URL.Path, "/pipelines/")
+	w.Header().Set("Location", prefix+"/job-runs/"+run.ID)
+	writeJSON(w, http.StatusAccepted, toRunResponse(run))
+}
+
+// ListRuns handles GET /pipelines/{pipelineId}/runs.
+func (h *PipelinesHandler) ListRuns(w http.ResponseWriter, r *http.Request) {
+	p, err := h.Pipelines.Get(r.Context(), mux.Vars(r)["pipelineId"])
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	list, err := h.Runs.PipelineRuns(r.Context(), p.ID)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	resp := runListResponse{Items: make([]runResponse, 0, len(list))}
+	for _, run := range list {
+		resp.Items = append(resp.Items, toRunResponse(run))
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 // NodeTypes handles GET /pipeline-node-types.
 func (h *PipelinesHandler) NodeTypes(w http.ResponseWriter, _ *http.Request) {
 	cat := h.Pipelines.Catalogue()
@@ -307,6 +375,8 @@ func (h *PipelinesHandler) writeError(w http.ResponseWriter, r *http.Request, er
 	case errors.Is(err, pipelines.ErrNotFound):
 		h.Problems.Write(w, r, http.StatusNotFound, problemjson.SlugNotFound,
 			"pipeline "+mux.Vars(r)["pipelineId"]+" not found")
+	case errors.Is(err, jobs.ErrQueueFull):
+		h.Problems.Write(w, r, http.StatusTooManyRequests, SlugQueueFull, "the job queue is full, try again later")
 	case errors.As(err, &verr):
 		fields := make([]problemjson.FieldError, 0, len(verr.Errors))
 		for _, f := range verr.Errors {

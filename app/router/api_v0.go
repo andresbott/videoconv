@@ -114,12 +114,14 @@ func attachApiV0(m apiMount, jobs handlers.JobsService, profiles handlers.Profil
 	m.handle(http.MethodPut, "/profiles/{profileId}", http.HandlerFunc(ph.Update))
 	m.handle(http.MethodDelete, "/profiles/{profileId}", http.HandlerFunc(ph.Delete))
 
-	pl := &handlers.PipelinesHandler{Pipelines: pipelines, Problems: problems, Logger: logger}
+	pl := &handlers.PipelinesHandler{Pipelines: pipelines, Runs: jobs, Problems: problems, Logger: logger}
 	m.handle(http.MethodGet, "/pipelines", http.HandlerFunc(pl.List))
 	m.handle(http.MethodPost, "/pipelines", http.HandlerFunc(pl.Create))
 	m.handle(http.MethodGet, "/pipelines/{pipelineId}", http.HandlerFunc(pl.Get))
 	m.handle(http.MethodPut, "/pipelines/{pipelineId}", http.HandlerFunc(pl.Update))
 	m.handle(http.MethodDelete, "/pipelines/{pipelineId}", http.HandlerFunc(pl.Delete))
+	m.handle(http.MethodPost, "/pipelines/{pipelineId}/runs", http.HandlerFunc(pl.Run))
+	m.handle(http.MethodGet, "/pipelines/{pipelineId}/runs", http.HandlerFunc(pl.ListRuns))
 	m.handle(http.MethodGet, "/pipeline-node-types", http.HandlerFunc(pl.NodeTypes))
 }
 

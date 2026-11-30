@@ -14,8 +14,10 @@ import (
 	"github.com/gorilla/mux"
 )
 
-// JobsService is what the jobs handler needs from the internal/jobs module.
+// JobsService is what the jobs handler needs from the internal/jobs module;
+// the pipelines handler uses its pipeline runs.
 type JobsService interface {
+	PipelineRunsService
 	Jobs(ctx context.Context) ([]jobs.Job, error)
 	Trigger(ctx context.Context, job string) (jobs.Run, bool, error)
 	Runs(ctx context.Context) ([]jobs.Run, error)
@@ -80,6 +82,7 @@ type runResponse struct {
 	ID        string            `json:"id"`
 	Job       string            `json:"job"`
 	Status    string            `json:"status"`
+	Pipeline  string            `json:"pipelineId,omitempty"`
 	QueuedAt  time.Time         `json:"queuedAt"`
 	StartedAt *time.Time        `json:"startedAt,omitempty"`
 	EndedAt   *time.Time        `json:"endedAt,omitempty"`
@@ -114,7 +117,7 @@ func toScheduleResponse(s jobs.Schedule) scheduleResponse {
 
 func toRunResponse(r jobs.Run) runResponse {
 	out := runResponse{
-		ID: r.ID, Job: r.Job, Status: r.Status, QueuedAt: r.QueuedAt,
+		ID: r.ID, Job: r.Job, Status: r.Status, Pipeline: r.Pipeline, QueuedAt: r.QueuedAt,
 		StartedAt: optionalTime(r.StartedAt), EndedAt: optionalTime(r.EndedAt),
 	}
 	if r.Progress != nil {

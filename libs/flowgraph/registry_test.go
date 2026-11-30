@@ -86,21 +86,42 @@ func TestRegistryLookup(t *testing.T) {
 }
 
 func TestPropertyNodeType(t *testing.T) {
-	nt := PropertyNodeType[items]("property.number", "Number", Number)
+	nt := PropertyNodeType[items]("property", "Property", Number)
 	if nt.Role != RoleProperty || len(nt.Inputs) != 0 || len(nt.Outputs) != 1 {
 		t.Fatalf("bad shape: %+v", nt)
 	}
 	if o := nt.Outputs[0]; o.Name != "value" || o.Type != "number" || o.Stream {
 		t.Fatalf("bad output: %+v", o)
 	}
-	if len(nt.Settings) != 2 || nt.Settings[0].Name != "name" || !nt.Settings[0].Required ||
-		nt.Settings[1].Name != "default" || nt.Settings[1].Kind != KindNumber || nt.Settings[1].Required {
+	if len(nt.Settings) != 3 || nt.Settings[0].Name != "name" || !nt.Settings[0].Required ||
+		nt.Settings[1].Name != PropertyTypeSetting || nt.Settings[1].Kind != KindSelect || nt.Settings[1].Default != "number" ||
+		nt.Settings[2].Name != "default" || nt.Settings[2].Kind != KindValue || nt.Settings[2].Required {
 		t.Fatalf("bad settings: %+v", nt.Settings)
 	}
-	kinds := map[ValueType]SettingKind{Text: KindText, Bool: KindBool, Path: KindPath}
-	for vt, k := range kinds {
-		if got := PropertyNodeType[items]("p", "P", vt).Settings[1].Kind; got != k {
-			t.Errorf("%s: kind %s, want %s", vt, got, k)
-		}
+}
+
+func TestPropertyType(t *testing.T) {
+	nt := PropertyNodeType[items]("property", "Property", Path)
+	cases := map[string]struct {
+		settings map[string]any
+		want     ValueType
+	}{
+		"setting wins":         {map[string]any{"type": "bool"}, Bool},
+		"unset uses default":   {nil, Path},
+		"invalid uses default": {map[string]any{"type": "file"}, Path},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := propertyType(nt, Node{Settings: tc.settings}); got != tc.want {
+				t.Fatalf("got %s, want %s", got, tc.want)
+			}
+		})
+	}
+	custom := NodeType[items]{Role: RoleProperty, Outputs: []Port{{Name: "v", Type: "number"}}}
+	if got := propertyType(custom, Node{}); got != Number {
+		t.Fatalf("custom property: got %s", got)
+	}
+	if got := propertyType(NodeType[items]{Role: RoleProperty}, Node{}); got != Text {
+		t.Fatalf("bare property: got %s", got)
 	}
 }

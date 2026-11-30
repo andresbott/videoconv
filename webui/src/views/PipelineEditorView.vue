@@ -11,7 +11,8 @@ import Tag from 'primevue/tag'
 import { useConfirm } from 'primevue/useconfirm'
 import { useToast } from 'primevue/usetoast'
 import NodePalette from '@/components/pipelines/NodePalette.vue'
-import NodeSettingsPanel from '@/components/pipelines/NodeSettingsPanel.vue'
+import NodeDetailsPanel from '@/components/pipelines/NodeDetailsPanel.vue'
+import NodeEditDialog from '@/components/pipelines/NodeEditDialog.vue'
 import PipelineNode from '@/components/pipelines/PipelineNode.vue'
 import ProblemsPanel from '@/components/pipelines/ProblemsPanel.vue'
 import { useNodeTypes, usePipeline, useUpdatePipeline } from '@/composables/useApi'
@@ -19,10 +20,12 @@ import { apiErrorMessage, apiErrorStatus, fieldErrors } from '@/lib/apiError'
 import type { Graph, NodeType, Pipeline } from '@/lib/api/types'
 import {
     canConnect,
+    fittingEdges,
     fromFlow,
     newNode,
     nodeTitle,
     NODE_TYPE_MIME,
+    outputsOf,
     problemsByElement,
     toFlow,
     type Candidate,
@@ -32,9 +35,11 @@ import {
 } from '@/lib/pipelines'
 
 // The pipeline editor: name and Save on top, the catalogue on the left, the
-// canvas in the middle, the selected node's settings on the right and the
-// saved version's problems below. The canvas state lives here (nodes, edges);
-// the server alone decides validity, so problems change only on load and save.
+// canvas in the middle, the selected node's settings (read only) on the right
+// and the saved version's problems below. A node is edited in a dialog, opened
+// by a double click on it or the panel's Edit button. The canvas state lives
+// here (nodes, edges); the server alone decides validity, so problems change
+// only on load and save.
 
 // An edge on the canvas, with the classes that colour it.
 type CanvasEdge = FlowEdge & { class?: string }
@@ -151,8 +156,9 @@ const edgeLabels = computed(() => {
 // An edge is coloured by its source port's type, and red when it has a problem.
 function edgeClass(e: FlowEdge) {
     const src = nodes.value.find((n) => n.id === e.source)
-    const port = src && typeById.value.get(src.data.nodeType)?.outputs
-    const t = port?.find((p) => p.name === e.sourceHandle)?.type ?? 'unknown'
+    const st = src && typeById.value.get(src.data.nodeType)
+    const ports = st ? outputsOf(st, src.data.settings) : []
+    const t = ports.find((p) => p.name === e.sourceHandle)?.type ?? 'unknown'
     return problemIndex.value.edges[e.id] ? `edge-${t} edge-problem` : `edge-${t}`
 }
 
@@ -198,20 +204,37 @@ function patchData(nodeId: string, f: (d: FlowNode['data']) => FlowNode['data'])
     nodes.value = nodes.value.map((n) => (n.id === nodeId ? { ...n, data: f(n.data) } : n))
 }
 
-function withValue(m: Record<string, unknown>, key: string, value: unknown) {
-    const out = { ...m }
-    if (value === undefined) delete out[key]
-    else out[key] = value
+// --- Editing a node ---
+
+const editId = ref<string>()
+const editVisible = ref(false)
+const editing = computed(() => nodes.value.find((n) => n.id === editId.value))
+
+function openEdit(nodeId: string) {
+    selectedId.value = nodeId
+    editId.value = nodeId
+    editVisible.value = true
+}
+
+// The dialog's values replace the node's; a property whose type changed
+// loses the wires that no longer fit.
+function applyEdit(settings: Record<string, unknown>, inputs: Record<string, unknown>) {
+    const nodeId = editId.value
+    if (!nodeId) return
+    patchData(nodeId, (d) => ({ ...d, settings, inputs }))
+    edges.value = fittingEdges(types.value, nodes.value, edges.value)
+    decorateEdges()
+}
+
+// The node each wired value input of the selected node gets its value from.
+const selectedWiredFrom = computed(() => {
+    const out: Record<string, string> = {}
+    for (const e of edges.value) {
+        if (e.target !== selectedId.value) continue
+        out[e.targetHandle] = nodeLabels.value[e.source] ?? e.source
+    }
     return out
-}
-
-function setSetting(nodeId: string, key: string, value: unknown) {
-    patchData(nodeId, (d) => ({ ...d, settings: withValue(d.settings, key, value) }))
-}
-
-function setInput(nodeId: string, port: string, value: unknown) {
-    patchData(nodeId, (d) => ({ ...d, inputs: withValue(d.inputs, port, value) }))
-}
+})
 
 function removeNode(nodeId: string) {
     nodes.value = nodes.value.filter((n) => n.id !== nodeId)
@@ -339,10 +362,10 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
     <div class="editor">
         <header class="editor-head">
             <RouterLink
-                :to="{ name: 'settings-pipelines' }"
+                :to="{ name: 'pipeline', params: { id } }"
                 class="back"
-                aria-label="Back to the pipelines"
-                title="Back to the pipelines"
+                aria-label="Back to the pipeline"
+                title="Back to the pipeline"
             >
                 <i class="pi pi-arrow-left" aria-hidden="true" />
             </RouterLink>
@@ -411,6 +434,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
                     @update:edges="onEdges"
                     @connect="onConnect"
                     @node-click="selectedId = $event.node.id"
+                    @node-double-click="openEdit($event.node.id)"
                     @pane-click="selectedId = undefined"
                     @init="onInit"
                 >
@@ -422,27 +446,35 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
                             :node-type="typeById.get(np.data.nodeType)"
                             :wired="wiredInputs[np.id] ?? []"
                             :problems="problemIndex.nodes[np.id] ?? []"
-                            @input="(port, value) => setInput(np.id, port, value)"
                         />
                     </template>
                 </VueFlow>
             </div>
 
             <aside class="side right">
-                <NodeSettingsPanel
+                <NodeDetailsPanel
                     v-if="selected"
-                    :node-id="selected.id"
+                    :node="selected"
                     :title="titleOf(selected)"
                     :node-type="typeById.get(selected.data.nodeType)"
-                    :settings="selected.data.settings"
-                    @update="(key, value) => setSetting(selected!.id, key, value)"
+                    :wired-from="selectedWiredFrom"
+                    @edit="openEdit(selected.id)"
                     @remove="removeNode(selected.id)"
                 />
                 <p v-else class="muted hint">
-                    Select a node to edit its settings. Drag between sockets of the same colour to
-                    wire nodes; Delete removes the selection.
+                    Select a node to see its settings; double-click it to edit them. Drag between
+                    sockets of the same colour to wire nodes; Delete removes the selection.
                 </p>
             </aside>
+
+            <NodeEditDialog
+                v-model:visible="editVisible"
+                :node="editing"
+                :node-type="editing && typeById.get(editing.data.nodeType)"
+                :title="editing ? titleOf(editing) : ''"
+                :wired="editing ? (wiredInputs[editing.id] ?? []) : []"
+                @apply="applyEdit"
+            />
 
             <footer class="bottom">
                 <ProblemsPanel

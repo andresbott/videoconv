@@ -1,0 +1,80 @@
+package jobs
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+
+	"github.com/go-bumbu/tempo"
+)
+
+// PipelineJob is the name of the hidden job that runs a pipeline.
+const PipelineJob = "pipeline"
+
+// pipelineParams are the params of a PipelineJob run.
+type pipelineParams struct {
+	Pipeline   string         `json:"pipeline"`
+	Properties map[string]any `json:"properties"`
+}
+
+// RunPipeline queues a run of the pipeline with the given property values.
+// While a run of the same pipeline is waiting or running, it returns that run
+// with reused true instead. It does not check that the pipeline exists.
+func (s *Service) RunPipeline(_ context.Context, pipelineID string, props map[string]any) (Run, bool, error) {
+	if props == nil {
+		props = map[string]any{}
+	}
+	params, err := json.Marshal(pipelineParams{Pipeline: pipelineID, Properties: props})
+	if err != nil {
+		return Run{}, false, fmt.Errorf("encode pipeline run: %w", err)
+	}
+	info, reused, err := s.enqueue(PipelineJob, params, func(t tempo.TaskInfo) bool {
+		return pipelineOf(t) == pipelineID
+	})
+	if err != nil {
+		return Run{}, false, err
+	}
+	return s.toRun(info), reused, nil
+}
+
+// PipelineRuns returns the runs of one pipeline, newest first.
+func (s *Service) PipelineRuns(ctx context.Context, pipelineID string) ([]Run, error) {
+	all, err := s.Runs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []Run{}
+	for _, r := range all {
+		if r.Job == PipelineJob && r.Pipeline == pipelineID {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// pipelineOf returns the pipeline id of a PipelineJob task, or "".
+func pipelineOf(t tempo.TaskInfo) string {
+	if t.Name != PipelineJob {
+		return ""
+	}
+	var p pipelineParams
+	if err := json.Unmarshal(t.Params, &p); err != nil {
+		return ""
+	}
+	return p.Pipeline
+}
+
+// runPipeline runs PipelineJob: the pipeline of params through the executor.
+func (s *Service) runPipeline(ctx context.Context, log *slog.Logger, prog tempo.Progress, params []byte) error {
+	var p pipelineParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return fmt.Errorf("decode pipeline run: %w", err)
+	}
+	if s.pipelines == nil {
+		return errors.New("pipelines are not available")
+	}
+	prog.SetStage("Running pipeline")
+	return s.pipelines.Execute(ctx, p.Pipeline, p.Properties, log)
+}

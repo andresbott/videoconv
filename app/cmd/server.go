@@ -144,12 +144,18 @@ type modules struct {
 // newModules instantiates the business modules on db; each migrates its own
 // tables. A module that needs another gets it here, through its interface.
 func newModules(cfg AppCfg, db *gorm.DB, l *slog.Logger) (modules, error) {
+	pipelinesSvc, err := pipelines.New(db, pipelines.Cfg{})
+	if err != nil {
+		return modules{}, fmt.Errorf("init pipelines: %w", err)
+	}
 	jobsSvc, err := jobs.New(db, jobs.Cfg{
 		LogDir:      cfg.Jobs.LogDir,
 		Parallelism: cfg.Jobs.Parallelism,
 		QueueSize:   cfg.Jobs.QueueSize,
 		HistorySize: cfg.Jobs.HistorySize,
 		Logger:      l,
+		// the pipeline job runs the pipelines of the pipelines module
+		Pipelines: pipelinesSvc,
 	})
 	if err != nil {
 		return modules{}, fmt.Errorf("init jobs: %w", err)
@@ -157,10 +163,6 @@ func newModules(cfg AppCfg, db *gorm.DB, l *slog.Logger) (modules, error) {
 	profilesSvc, err := profiles.New(db, profiles.Cfg{})
 	if err != nil {
 		return modules{}, fmt.Errorf("init profiles: %w", err)
-	}
-	pipelinesSvc, err := pipelines.New(db, pipelines.Cfg{})
-	if err != nil {
-		return modules{}, fmt.Errorf("init pipelines: %w", err)
 	}
 	return modules{jobs: jobsSvc, profiles: profilesSvc, pipelines: pipelinesSvc}, nil
 }

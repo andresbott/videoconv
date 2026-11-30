@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import {
     canConnect,
+    copyName,
+    displayValue,
+    fittingEdges,
     fromFlow,
     groupByCategory,
     newNode,
+    nodeFields,
     nodeTitle,
+    outputsOf,
     problemsByElement,
+    propertiesOf,
+    propertyType,
     toFlow
 } from '@/lib/pipelines'
 import type { NodeType } from '@/lib/api/types'
@@ -53,9 +60,9 @@ describe('toFlow / fromFlow', () => {
         const graphEdges = edges.map((e) => ({ ...e, class: 'edge-file', animated: false }))
         expect(fromFlow(graphNodes, graphEdges).nodes[0]).toEqual({
             id: 'prop',
-            type: 'property.path',
+            type: 'property',
             position: { x: 0, y: 0 },
-            settings: { name: 'in' },
+            settings: { name: 'in', type: 'path' },
             inputs: {}
         })
         expect(fromFlow(graphNodes, graphEdges).edges[0]).toEqual({
@@ -124,9 +131,9 @@ describe('canConnect', () => {
                 ...userExample().nodes,
                 {
                     id: 'prop2',
-                    type: 'property.path',
+                    type: 'property',
                     position: { x: 0, y: 0 },
-                    settings: { name: 'other' },
+                    settings: { name: 'other', type: 'path' },
                     inputs: {}
                 }
             ]
@@ -222,17 +229,12 @@ describe('newNode', () => {
             tag: ''
         })
 
-        const f1 = newNode(typeOf('property.path'), { x: 0, y: 0 })
-        expect(f1.data.settings).toEqual({ name: 'folder' })
-        const f2 = newNode(typeOf('property.path'), { x: 0, y: 0 }, [load, f1])
-        expect(f2.data.settings).toEqual({ name: 'folder2' })
-        const f3 = newNode(typeOf('property.path'), { x: 0, y: 0 }, [f1, f2])
-        expect(f3.data.settings.name).toBe('folder3')
-        // names are unique across every property type
-        const t = newNode(typeOf('property.text'), { x: 0, y: 0 }, [f1, f2])
-        expect(t.data.settings.name).toBe('text')
-        const b = newNode(typeOf('property.bool'), { x: 0, y: 0 }, [f1, f2, t])
-        expect(b.data.settings.name).toBe('toggle')
+        const f1 = newNode(typeOf('property'), { x: 0, y: 0 })
+        expect(f1.data.settings).toEqual({ name: 'property', type: 'text' })
+        const f2 = newNode(typeOf('property'), { x: 0, y: 0 }, [load, f1])
+        expect(f2.data.settings).toEqual({ name: 'property2', type: 'text' })
+        const f3 = newNode(typeOf('property'), { x: 0, y: 0 }, [f1, f2])
+        expect(f3.data.settings.name).toBe('property3')
         expect(f2.id).not.toBe(f1.id)
     })
 })
@@ -268,7 +270,7 @@ describe('nodeTitle', () => {
     it('adds the key setting to the label', () => {
         expect(nodeTitle(typeOf('mock.reencode'), { quality: 'high' })).toBe('Re-encode · high')
         expect(nodeTitle(typeOf('mock.container'), { container: 'mkv' })).toBe('Container · mkv')
-        expect(nodeTitle(typeOf('property.path'), { name: 'in' })).toBe('Folder property · in')
+        expect(nodeTitle(typeOf('property'), { name: 'in' })).toBe('Property · in')
         expect(nodeTitle(typeOf('mock.save_folder'), {})).toBe('Save to folder')
         expect(nodeTitle(undefined, {}, 'gone.type')).toBe('gone.type')
     })
@@ -279,10 +281,109 @@ describe('groupByCategory', () => {
         expect(
             groupByCategory(nodeTypes).map((g) => [g.category, g.types.map((t) => t.id)])
         ).toEqual([
-            ['Properties', ['property.text', 'property.number', 'property.bool', 'property.path']],
+            ['Properties', ['property']],
             ['Sources', ['mock.load_folder']],
             ['Video', ['mock.reencode', 'mock.container']],
             ['Outputs', ['mock.save_folder']]
         ])
+    })
+})
+
+describe('property types', () => {
+    const prop = typeOf('property')
+
+    it('types a property by its type setting, else the setting default', () => {
+        expect(propertyType(prop, { type: 'number' })).toBe('number')
+        expect(propertyType(prop, {})).toBe('text')
+        expect(propertyType(prop, { type: 'file' })).toBe('text')
+        expect(outputsOf(prop, { type: 'bool' })[0]!.type).toBe('bool')
+        // other nodes keep their ports
+        expect(outputsOf(typeOf('mock.reencode'), {})).toBe(typeOf('mock.reencode').outputs)
+    })
+
+    it('lets canConnect follow the chosen type', () => {
+        const { nodes, edges } = toFlow(userExample())
+        const unwired = edges.filter((e) => e.id !== 'e1')
+        const wire = {
+            source: 'prop',
+            sourceHandle: 'value',
+            target: 'load',
+            targetHandle: 'folder'
+        }
+        expect(canConnect(nodeTypes, nodes, unwired, wire)).toBe(true)
+        nodes[0]!.data.settings = { name: 'in', type: 'number' }
+        expect(canConnect(nodeTypes, nodes, unwired, wire)).toBe(false)
+    })
+
+    it('drops the wires a type change breaks', () => {
+        const { nodes, edges } = toFlow(userExample())
+        expect(fittingEdges(nodeTypes, nodes, edges)).toHaveLength(edges.length)
+        nodes[0]!.data.settings = { name: 'in', type: 'text' }
+        expect(fittingEdges(nodeTypes, nodes, edges).map((e) => e.id)).not.toContain('e1')
+        expect(fittingEdges(nodeTypes, nodes, edges)).toHaveLength(edges.length - 1)
+    })
+})
+
+describe('propertiesOf', () => {
+    it('lists named properties with their type and a fitting default', () => {
+        const g = userExample()
+        g.nodes.push(
+            {
+                id: 'n',
+                type: 'property',
+                position: { x: 0, y: 0 },
+                settings: { name: 'n', type: 'number', default: 3 },
+                inputs: {}
+            },
+            {
+                id: 'bad',
+                type: 'property',
+                position: { x: 0, y: 0 },
+                settings: { name: 'b', type: 'bool', default: 'x' },
+                inputs: {}
+            },
+            { id: 'anon', type: 'property', position: { x: 0, y: 0 }, settings: {}, inputs: {} }
+        )
+        expect(propertiesOf(g, nodeTypes)).toEqual([
+            { name: 'in', type: 'path' },
+            { name: 'n', type: 'number', default: 3 },
+            { name: 'b', type: 'bool' }
+        ])
+    })
+})
+
+describe('copyName', () => {
+    it('finds a free copy name', () => {
+        expect(copyName('A', ['A'])).toBe('A (copy)')
+        expect(copyName('A', ['A', 'A (copy)', 'A (copy 2)'])).toBe('A (copy 3)')
+    })
+})
+
+describe('nodeFields', () => {
+    it('shows settings, the property type and value inputs read only', () => {
+        expect(
+            nodeFields(typeOf('property'), {
+                nodeType: 'property',
+                settings: { name: 'in', type: 'path' },
+                inputs: {}
+            })
+        ).toEqual([
+            { label: 'Name', value: 'in' },
+            { label: 'Type', value: 'Folder' },
+            { label: 'Default', value: '—' }
+        ])
+        const save = { nodeType: 'mock.save_folder', settings: {}, inputs: { folder: '/out' } }
+        expect(nodeFields(typeOf('mock.save_folder'), save)).toEqual([
+            { label: 'Pattern', value: '{name}{tags}.{ext}' },
+            { label: 'Folder', value: '/out' }
+        ])
+        expect(
+            nodeFields(typeOf('mock.save_folder'), save, { folder: 'Property · in' })[1]
+        ).toEqual({
+            label: 'Folder',
+            value: '← Property · in'
+        })
+        expect(displayValue(['a', 'b'])).toBe('a, b')
+        expect(displayValue(false)).toBe('Off')
     })
 })

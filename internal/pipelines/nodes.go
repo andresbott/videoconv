@@ -150,13 +150,14 @@ func saveFolder(rec *recorder) NodeType {
 
 func catalogue(rec *recorder) []NodeType {
 	return []NodeType{
-		fg.PropertyNodeType[video]("property.text", "Text property", fg.Text),
-		fg.PropertyNodeType[video]("property.number", "Number property", fg.Number),
-		fg.PropertyNodeType[video]("property.bool", "Toggle property", fg.Bool),
-		fg.PropertyNodeType[video]("property.path", "Folder property", fg.Path),
+		fg.PropertyNodeType[video](PropertyType, "Property", fg.Text),
 		loadFolder(), reencode(), container(), saveFolder(rec),
 	}
 }
 
-// Catalogue returns the node types: the property types, then the mock types.
+// PropertyType is the id of the property node type; its "type" setting chooses
+// the type of its value.
+const PropertyType = "property"
+
+// Catalogue returns the node types: the property type, then the mock types.
 func Catalogue() []NodeType { return catalogue(newRecorder()) }

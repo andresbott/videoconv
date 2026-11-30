@@ -91,6 +91,12 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   `valid` and `problems` on every read, so saving never fails for a broken rule (only the name and the document
   shape are a `422`). The engine (model, validation, runner) is `libs/flowgraph`, with no video words; the node
   catalogue is the module's. Only mock nodes ship, and pipelines built from them carry no compatibility promise.
+  There is one property node type; its `type` setting chooses the type of its value (`flowgraph.PropertyNodeType`,
+  resolved by the validator and the runner from the node, not the type).
+- **A pipeline runs as a job** (2026-11-30): `internal/jobs` has a hidden job `pipeline` (not listed, triggered or
+  scheduled by name) whose run params carry the pipeline id and property values; it calls the
+  `jobs.PipelineExecutor` interface, which `pipelines.Service.Execute` satisfies and `app/cmd` passes in. So a
+  pipeline run gets the jobs' queue, log, cancel and history; one pipeline has at most one waiting or running run.
 
 ## Known debt
 

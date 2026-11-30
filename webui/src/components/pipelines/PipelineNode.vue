@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Handle, Position } from '@vue-flow/core'
-import InputText from 'primevue/inputtext'
-import InputNumber from 'primevue/inputnumber'
-import ToggleSwitch from 'primevue/toggleswitch'
 import type { NodePort, NodeType } from '@/lib/api/types'
-import { nodeTitle, type FlowNode } from '@/lib/pipelines'
+import { displayValue, nodeTitle, outputsOf, type FlowNode } from '@/lib/pipelines'
 
-// One node on the canvas: a handle per port, coloured by the port's type, and
-// an inline field for each value input nothing is wired into.
+// One node on the canvas: a handle per port, coloured by the port's type (a
+// property's by the type it is set to), and the value of each value input
+// nothing is wired into, read only. A double click opens the edit dialog.
 const props = defineProps<{
     id: string
     data: FlowNode['data']
@@ -18,22 +16,14 @@ const props = defineProps<{
     wired: string[]
     problems: string[]
 }>()
-const emit = defineEmits<{ input: [port: string, value: unknown] }>()
 
 const title = computed(() => nodeTitle(props.nodeType, props.data.settings, props.data.nodeType))
+const outputs = computed(() =>
+    props.nodeType ? outputsOf(props.nodeType, props.data.settings) : []
+)
 
 function inline(p: NodePort) {
     return !p.stream && !props.wired.includes(p.name)
-}
-
-function text(port: string) {
-    const v = props.data.inputs[port]
-    return typeof v === 'string' ? v : ''
-}
-
-function num(port: string) {
-    const v = props.data.inputs[port]
-    return typeof v === 'number' ? v : null
 }
 </script>
 
@@ -55,37 +45,11 @@ function num(port: string) {
                 :class="['handle', `port-${p.type}`]"
             />
             <span class="port-label">{{ p.label }}</span>
-            <template v-if="inline(p)">
-                <InputNumber
-                    v-if="p.type === 'number'"
-                    class="inline nodrag"
-                    size="small"
-                    :model-value="num(p.name)"
-                    :input-props="{ 'data-test': `inline-${p.name}`, 'aria-label': p.label }"
-                    @update:model-value="emit('input', p.name, $event ?? undefined)"
-                />
-                <ToggleSwitch
-                    v-else-if="p.type === 'bool'"
-                    class="nodrag"
-                    :model-value="data.inputs[p.name] === true"
-                    :input-id="`${id}-${p.name}`"
-                    :aria-label="p.label"
-                    :data-test="`inline-${p.name}`"
-                    @update:model-value="emit('input', p.name, $event)"
-                />
-                <InputText
-                    v-else
-                    class="inline nodrag"
-                    size="small"
-                    :model-value="text(p.name)"
-                    :placeholder="p.type === 'path' ? '/path' : ''"
-                    :aria-label="p.label"
-                    :data-test="`inline-${p.name}`"
-                    @update:model-value="emit('input', p.name, $event || undefined)"
-                />
-            </template>
+            <span v-if="inline(p)" class="inline-value" :data-test="`inline-${p.name}`">
+                {{ displayValue(data.inputs[p.name]) }}
+            </span>
         </div>
-        <div v-for="p in nodeType?.outputs ?? []" :key="`out-${p.name}`" class="port out">
+        <div v-for="p in outputs" :key="`out-${p.name}`" class="port out">
             <span class="port-label">{{ p.label }}</span>
             <Handle
                 :id="p.name"
@@ -149,13 +113,11 @@ function num(port: string) {
 .port-label {
     color: var(--app-text-muted);
 }
-.inline {
-    width: 100%;
-}
-.inline :deep(input),
-.inline:is(input) {
-    width: 100%;
-    font-size: 0.8rem;
+.inline-value {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--app-font-mono, monospace);
 }
 
 .handle {

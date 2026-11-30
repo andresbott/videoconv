@@ -14,9 +14,11 @@ import {
     listJobRuns,
     listJobs,
     listNodeTypes,
+    listPipelineRuns,
     listPipelines,
     listProfiles,
     runJob,
+    runPipeline,
     updateJobSchedule,
     updatePipeline,
     updateProfile
@@ -41,6 +43,8 @@ export const queryKeys = {
     jobs: ['jobs'] as const,
     jobRuns: ['jobs', 'runs'] as const,
     jobRunLog: (id: string) => ['jobs', 'runs', id, 'log'] as const,
+    // A pipeline's runs sit under the runs key, so a cancel refetches them too.
+    pipelineRuns: (id: string) => ['jobs', 'runs', 'pipeline', id] as const,
     profiles: ['profiles'] as const,
     // A pipeline sits under the list key, so invalidating the list covers it.
     pipelines: ['pipelines'] as const,
@@ -214,5 +218,39 @@ export function useDeletePipeline() {
     return useMutation({
         mutationFn: (id: string) => deletePipeline(id),
         onSuccess: () => pipelinesChanged(qc)
+    })
+}
+
+// Copies a pipeline under `name`: its description and graph, read fresh.
+export function useDuplicatePipeline() {
+    const qc = useQueryClient()
+    return useMutation({
+        mutationFn: async ({ id, name }: { id: string; name: string }) => {
+            const p = await getPipeline(id)
+            return createPipeline({ name, description: p.description, graph: p.graph })
+        },
+        onSuccess: () => pipelinesChanged(qc)
+    })
+}
+
+// A pipeline's runs, polled while one of them is waiting or running.
+export function usePipelineRuns(id: MaybeRefOrGetter<string>) {
+    return useQuery({
+        queryKey: computed(() => queryKeys.pipelineRuns(toValue(id))),
+        queryFn: ({ signal }) => listPipelineRuns(toValue(id), signal),
+        enabled: computed(() => toValue(id) !== ''),
+        refetchInterval: (query) => (hasActiveRuns(query.state.data) ? JOB_RUNS_POLL_MS : false),
+        refetchIntervalInBackground: false
+    })
+}
+
+// Runs a pipeline; its runs (and every run list) are refetched whether the
+// run was queued or reused.
+export function useRunPipeline() {
+    const qc = useQueryClient()
+    return useMutation({
+        mutationFn: ({ id, properties }: { id: string; properties: Record<string, unknown> }) =>
+            runPipeline(id, properties),
+        onSettled: () => qc.invalidateQueries({ queryKey: queryKeys.jobRuns })
     })
 }

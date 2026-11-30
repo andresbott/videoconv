@@ -516,6 +516,71 @@ paths:
         '500':
           $ref: '#/components/responses/Internal'
 
+  /pipelines/{pipelineId}/runs:
+    parameters:
+      - $ref: '#/components/parameters/PipelineId'
+    post:
+      operationId: runPipeline
+      tags: [pipelines]
+      summary: Run a pipeline
+      description: >
+        Queues a run of the pipeline with the given property values, as a run
+        of the hidden job `pipeline`: its status, log and cancel are those of
+        `/job-runs`. A property without a value uses the property's default.
+        While a run of the pipeline is waiting or running, no second one is
+        queued: the answer is `200` with that run. A pipeline with problems is
+        a `422`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineRunInput'
+      responses:
+        '202':
+          description: The queued run.
+          headers:
+            Location:
+              description: URL of the run under `/job-runs`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobRun'
+        '200':
+          description: The run of the pipeline already waiting or running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobRun'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/QueueFull'
+        '500':
+          $ref: '#/components/responses/Internal'
+    get:
+      operationId: listPipelineRuns
+      tags: [pipelines]
+      summary: List a pipeline's runs
+      description: The runs of the pipeline the job history still holds, newest first.
+      responses:
+        '200':
+          description: The runs.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobRunList'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+
   /pipeline-node-types:
     get:
       operationId: listPipelineNodeTypes
@@ -702,7 +767,12 @@ components:
           type: string
         job:
           type: string
-          description: Name of the job (`Job.name`).
+          description: >
+            Name of the job (`Job.name`), or `pipeline` for a pipeline run,
+            a hidden job that `/jobs` does not list.
+        pipelineId:
+          type: string
+          description: The pipeline a `pipeline` run runs; absent for the other jobs.
         status:
           type: string
           description: >
@@ -1114,7 +1184,11 @@ components:
           type: string
         kind:
           type: string
-          enum: [text, number, bool, path, select, textList]
+          enum: [text, number, bool, path, select, textList, value]
+          description: >
+            `value` is a value of the node's own type: on a property node, the
+            type its `type` setting chooses (`text`, `number`, `bool` or `path`),
+            which is also the type of its `value` output.
         options:
           type: array
           items:
@@ -1124,6 +1198,15 @@ components:
           description: Default value; its type depends on `kind`.
         required:
           type: boolean
+
+    PipelineRunInput:
+      type: object
+      additionalProperties: false
+      properties:
+        properties:
+          type: object
+          description: Property values by property name; a missing one uses the property's default.
+          additionalProperties: true
 
     NodeTypeList:
       type: object

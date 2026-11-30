@@ -245,3 +245,32 @@ func TestValidateReportsBadIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestValidatePropertyTypeSetting(t *testing.T) {
+	cases := []struct {
+		name     string
+		settings map[string]any
+		want     []string
+	}{
+		{"default type fits", map[string]any{"name": "dir"}, []string{}},
+		{"path default ok", map[string]any{"name": "dir", "default": "/in"}, []string{}},
+		{"text type wires into nothing typed path", map[string]any{"name": "dir", "type": "text"}, []string{"/edges/1", "/nodes/1/inputs/dir", "/nodes/2"}},
+		{"default of wrong type", map[string]any{"name": "dir", "default": 3}, []string{"/nodes/2/settings/default"}},
+		{"number default for number type", map[string]any{"name": "dir", "type": "number", "default": 3},
+			[]string{"/edges/1", "/nodes/1/inputs/dir", "/nodes/2"}},
+		{"unknown type", map[string]any{"name": "dir", "type": "file"}, []string{"/nodes/2/settings/type"}},
+	}
+	r := testRegistry(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := Graph{
+				Nodes: []Node{srcNode(), n("k", "sink"), nodeWith("p", "prop.path", tc.settings, nil)},
+				Edges: []Edge{e("e0", "s", "x", "k", "x"), e("e1", "p", "value", "k", "dir")},
+			}
+			got := pointers(r.Validate(g))
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("pointers = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

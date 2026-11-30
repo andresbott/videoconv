@@ -3,7 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import Toast from 'primevue/toast'
 import ConfirmDialog from 'primevue/confirmdialog'
-import PipelinesView from '@/views/settings/PipelinesView.vue'
+import PipelinesView from '@/views/PipelinesView.vue'
 import type { Pipeline, PipelineListItem } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
 import { mountWithApp, problem } from './helpers'
@@ -44,7 +44,7 @@ function type(selector: string, value: string) {
     input.dispatchEvent(new Event('input'))
 }
 
-describe('Settings → Pipelines', () => {
+describe('Home → Pipelines', () => {
     beforeEach(() => {
         vi.resetAllMocks()
         document.body.innerHTML = ''
@@ -55,29 +55,84 @@ describe('Settings → Pipelines', () => {
         const w = await mountWithApp(Host)
         const row = w.find('[data-test="pipeline-a1"]')
         expect(row.text()).toContain('Reencode all')
-        expect(row.text()).toContain('3 nodes')
+        expect(row.find('td.num').text()).toBe('3')
         expect(row.text()).not.toContain('Invalid')
         const other = w.find('[data-test="pipeline-b2"]')
         expect(other.text()).toContain('Half done')
         expect(other.text()).toContain('Invalid')
     })
 
-    it('opens the editor when a row is clicked', async () => {
+    it('is the home page, with a count of the pipelines and the invalid ones', async () => {
+        const w = await mountWithApp(Host)
+        expect(w.find('h1').text()).toBe('Pipelines')
+        expect(w.find('[data-test="pipelines-summary"]').text()).toBe('2 pipelines, 1 invalid')
+        expect(w.find('[data-test="pipeline-a1"]').text()).toContain('Valid')
+    })
+
+    it('says how to start when there are no pipelines', async () => {
+        vi.mocked(api.listPipelines).mockResolvedValue([])
+        const w = await mountWithApp(Host)
+        expect(w.find('[data-test="pipelines-summary"]').text()).toBe('0 pipelines')
+        expect(w.text()).toContain('No pipelines yet.')
+    })
+
+    it('opens the editor from the edit action', async () => {
+        const w = await mountWithApp(Host)
+        await w.find('[data-test="edit-pipeline-b2"]').trigger('click')
+        await flushPromises()
+        expect(w.vm.$router.currentRoute.value.name).toBe('pipeline-editor')
+        expect(w.vm.$router.currentRoute.value.params.id).toBe('b2')
+    })
+
+    it('opens the pipeline’s page when a row is clicked', async () => {
         const w = await mountWithApp(Host)
         await w.find('[data-test="pipeline-a1"]').trigger('click')
         await flushPromises()
-        expect(w.vm.$router.currentRoute.value.name).toBe('pipeline-editor')
+        expect(w.vm.$router.currentRoute.value.name).toBe('pipeline')
         expect(w.vm.$router.currentRoute.value.params.id).toBe('a1')
     })
 
-    it('opens the editor from the name link, which a keyboard can reach', async () => {
+    it('opens the pipeline’s page from the name link, which a keyboard can reach', async () => {
         const w = await mountWithApp(Host)
         const link = w.find('[data-test="open-pipeline-a1"]')
         expect(link.element.tagName).toBe('A')
         expect(link.attributes('href')).toBe('/pipelines/a1')
         await link.trigger('click')
         await flushPromises()
+        expect(w.vm.$router.currentRoute.value.name).toBe('pipeline')
         expect(w.vm.$router.currentRoute.value.params.id).toBe('a1')
+    })
+
+    it('duplicates a pipeline under a free copy name', async () => {
+        const full: Pipeline = {
+            ...good,
+            graph: { version: 1, nodes: [], edges: [] },
+            problems: [],
+            createdAt: good.updatedAt
+        }
+        vi.mocked(api.listPipelines).mockResolvedValue([
+            good,
+            bad,
+            { ...good, id: 'c3', name: 'Reencode all (copy)' }
+        ])
+        vi.mocked(api.getPipeline).mockResolvedValue(full)
+        vi.mocked(api.createPipeline).mockResolvedValue({
+            ...full,
+            id: 'd4',
+            name: 'Reencode all (copy 2)'
+        })
+        const w = await mountWithApp(Host)
+        await w.find('[data-test="duplicate-pipeline-a1"]').trigger('click')
+        await flushPromises()
+        expect(api.getPipeline).toHaveBeenCalledWith('a1')
+        expect(api.createPipeline).toHaveBeenCalledWith({
+            name: 'Reencode all (copy 2)',
+            description: 'Everything to HEVC',
+            graph: full.graph
+        })
+        expect(document.body.textContent).toContain('Copied as Reencode all (copy 2)')
+        // the click must not have opened the pipeline
+        expect(w.vm.$router.currentRoute.value.name).not.toBe('pipeline')
     })
 
     it('shows the server’s message for a refused name', async () => {

@@ -20,7 +20,15 @@ vi.mock('@vue-flow/core', async () => {
     const VueFlow = defineComponent({
         name: 'VueFlow',
         props: { nodes: { type: Array, default: () => [] }, edges: Array },
-        emits: ['update:nodes', 'update:edges', 'connect', 'node-click', 'pane-click', 'init'],
+        emits: [
+            'update:nodes',
+            'update:edges',
+            'connect',
+            'node-click',
+            'node-double-click',
+            'pane-click',
+            'init'
+        ],
         setup(props, { slots }) {
             return () =>
                 h('div', { 'data-test': 'vue-flow' }, [
@@ -74,8 +82,22 @@ function mountEditor() {
     return mountWithApp(
         Host,
         {},
-        { views: { 'pipeline-editor': PipelineEditorView }, path: '/pipelines/p1' }
+        { views: { 'pipeline-editor': PipelineEditorView }, path: '/pipelines/p1/edit' }
     )
+}
+
+// The edit dialog is teleported to the body.
+function typeIn(selector: string, value: string) {
+    const input = document.body.querySelector<HTMLInputElement>(selector)
+    if (!input) throw new Error(`no input ${selector}`)
+    input.value = value
+    input.dispatchEvent(new Event('input'))
+}
+
+function clickIn(selector: string) {
+    const el = document.body.querySelector<HTMLElement>(selector)
+    if (!el) throw new Error(`no element ${selector}`)
+    el.click()
 }
 
 async function type(w: VueWrapper, selector: string, value: string) {
@@ -100,15 +122,12 @@ describe('Pipeline editor', () => {
             'Video',
             'Outputs'
         ])
-        expect(groups[0]!.text()).toContain('Text property')
-        expect(groups[0]!.text()).toContain('Number property')
-        expect(groups[0]!.text()).toContain('Toggle property')
-        expect(groups[0]!.text()).toContain('Folder property')
+        expect(groups[0]!.text()).toContain('Property')
         expect(groups[1]!.text()).toContain('Load videos from folder')
         expect(groups[2]!.text()).toContain('Re-encode')
         expect(groups[2]!.text()).toContain('Container')
         expect(groups[3]!.text()).toContain('Save to folder')
-        expect(w.findAll('[data-test^="palette-item-"]')).toHaveLength(8)
+        expect(w.findAll('[data-test^="palette-item-"]')).toHaveLength(5)
     })
 
     it('loads the pipeline into the header and the canvas', async () => {
@@ -122,12 +141,13 @@ describe('Pipeline editor', () => {
         expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
     })
 
-    it('shows an inline field only for an unwired value input', async () => {
+    it('shows the inline value only of an unwired value input, read only', async () => {
         const w = await mountEditor()
-        // Save's folder is unwired: its field shows the inline value.
+        // Save's folder is unwired: the node shows its inline value as text.
         const save = w.find('[data-node="save"] [data-test="inline-folder"]')
         expect(save.exists()).toBe(true)
-        expect((save.element as HTMLInputElement).value).toBe('/out')
+        expect(save.element.tagName).toBe('SPAN')
+        expect(save.text()).toBe('/out')
         // Load's folder is wired from the property: no field.
         expect(w.find('[data-node="load"] [data-test="inline-folder"]').exists()).toBe(false)
         expect(w.find('[data-node="load"] [data-handle="target:folder"]').exists()).toBe(true)
@@ -151,16 +171,33 @@ describe('Pipeline editor', () => {
         expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
     })
 
-    it('edits the selected node’s settings and inline values', async () => {
+    it('shows the selected node read only on the right', async () => {
+        const w = await mountEditor()
+        w.findComponent({ name: 'VueFlow' }).vm.$emit('node-click', { node: { id: 'load' } })
+        await flushPromises()
+        const panel = w.find('[data-test="node-details"]')
+        expect(panel.text()).toContain('Load videos from folder')
+        expect(panel.find('[data-test="field-Files"]').text()).toBe('a.mkv, b.mkv')
+        // the folder comes from the property's wire
+        expect(panel.find('[data-test="field-Folder"]').text()).toBe('← Property · in')
+        expect(panel.find('input').exists()).toBe(false)
+    })
+
+    it('edits a node in the dialog from the panel’s Edit button', async () => {
         vi.mocked(api.updatePipeline).mockResolvedValue(pipeline())
         const w = await mountEditor()
         w.findComponent({ name: 'VueFlow' }).vm.$emit('node-click', { node: { id: 'high' } })
         await flushPromises()
-        const panel = w.find('[data-test="node-settings"]')
-        expect(panel.text()).toContain('Quality')
-        await type(w, '[data-test="setting-tag"]', 'hq')
-        await type(w, '[data-node="save"] [data-test="inline-folder"]', '/elsewhere')
+        await w.find('[data-test="node-edit"]').trigger('click')
+        await flushPromises()
+        typeIn('[data-test="node-edit-dialog"] [data-test="setting-tag"]', 'hq')
+        await flushPromises()
+        // nothing changes until Apply
+        expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+        clickIn('[data-test="node-edit-apply"]')
+        await flushPromises()
         expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+        expect(w.find('[data-test="field-Tag"]').text()).toBe('hq')
 
         await w.find('[data-test="pipeline-save"]').trigger('click')
         await flushPromises()
@@ -169,15 +206,45 @@ describe('Pipeline editor', () => {
             quality: 'high',
             tag: 'hq'
         })
+    })
+
+    it('edits a node’s inline values in the dialog opened by a double click', async () => {
+        vi.mocked(api.updatePipeline).mockResolvedValue(pipeline())
+        const w = await mountEditor()
+        w.findComponent({ name: 'VueFlow' }).vm.$emit('node-double-click', { node: { id: 'save' } })
+        await flushPromises()
+        typeIn('[data-test="node-edit-dialog"] [data-test="input-folder"]', '/elsewhere')
+        await flushPromises()
+        clickIn('[data-test="node-edit-apply"]')
+        await flushPromises()
+        expect(w.find('[data-node="save"] [data-test="inline-folder"]').text()).toBe('/elsewhere')
+
+        await w.find('[data-test="pipeline-save"]').trigger('click')
+        await flushPromises()
+        const graph = vi.mocked(api.updatePipeline).mock.calls[0]![1].graph!
         expect(graph.nodes.find((n) => n.id === 'save')!.inputs).toEqual({ folder: '/elsewhere' })
+    })
+
+    it('drops the dialog’s changes on Cancel', async () => {
+        const w = await mountEditor()
+        w.findComponent({ name: 'VueFlow' }).vm.$emit('node-double-click', { node: { id: 'high' } })
+        await flushPromises()
+        typeIn('[data-test="node-edit-dialog"] [data-test="setting-tag"]', 'hq')
+        await flushPromises()
+        const cancel = Array.from(document.body.querySelectorAll<HTMLElement>('button')).find(
+            (b) => b.textContent?.trim() === 'Cancel'
+        )
+        cancel!.click()
+        await flushPromises()
+        expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
     })
 
     it('adds a node from the palette', async () => {
         const w = await mountEditor()
-        await w.find('[data-test="palette-item-property.path"]').trigger('click')
+        await w.find('[data-test="palette-item-property"]').trigger('click')
         await flushPromises()
         expect(w.findAll('[data-node]')).toHaveLength(10)
-        expect(w.text()).toContain('Folder property · folder')
+        expect(w.text()).toContain('Property · property')
         expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
     })
 
@@ -229,7 +296,7 @@ describe('Pipeline editor', () => {
         const w = await mountEditor()
         expect(w.findAll('[data-node]')).toHaveLength(9)
 
-        await w.vm.$router.push('/pipelines/p2')
+        await w.vm.$router.push('/pipelines/p2/edit')
         await flushPromises()
         // p2 is still loading: nothing of p1 is left to edit or save.
         expect(w.findAll('[data-node]')).toHaveLength(0)

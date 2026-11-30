@@ -11,9 +11,14 @@ type Registry[T any] struct {
 	byID  map[string]int
 }
 
+// PropertyTypeSetting is the setting of a property node that chooses the type
+// of its value.
+const PropertyTypeSetting = "type"
+
 // PropertyNodeType returns a property node type: a named, user-set value that
-// can be wired into value inputs. It has the settings "name" (required) and
-// "default", and one value output "value" of type vt.
+// can be wired into value inputs. It has the settings "name" (required),
+// "type" (one of the ValueTypes, vt when unset) and "default" (a value of the
+// node's type), and one value output "value" whose type is the node's type.
 func PropertyNodeType[T any](id, label string, vt ValueType) NodeType[T] {
 	return NodeType[T]{
 		ID:       id,
@@ -23,22 +28,29 @@ func PropertyNodeType[T any](id, label string, vt ValueType) NodeType[T] {
 		Outputs:  []Port{{Name: "value", Label: "Value", Type: string(vt)}},
 		Settings: []Setting{
 			{Name: "name", Label: "Name", Kind: KindText, Required: true},
-			{Name: "default", Label: "Default", Kind: kindOf(vt)},
+			{Name: PropertyTypeSetting, Label: "Type", Kind: KindSelect,
+				Options: []string{string(Text), string(Number), string(Bool), string(Path)}, Default: string(vt)},
+			{Name: "default", Label: "Default", Kind: KindValue},
 		},
 	}
 }
 
-func kindOf(vt ValueType) SettingKind {
-	switch vt {
-	case Number:
-		return KindNumber
-	case Bool:
-		return KindBool
-	case Path:
-		return KindPath
-	default:
-		return KindText
+// propertyType returns the value type of a property node n of type t: its
+// "type" setting when that is a ValueType, else the setting's default, else
+// the type of t's value output.
+func propertyType[T any](t NodeType[T], n Node) ValueType {
+	if vt, ok := n.Settings[PropertyTypeSetting].(string); ok && ValueType(vt).valid() {
+		return ValueType(vt)
 	}
+	for _, s := range t.Settings {
+		if vt, ok := s.Default.(string); ok && s.Name == PropertyTypeSetting && ValueType(vt).valid() {
+			return ValueType(vt)
+		}
+	}
+	if len(t.Outputs) > 0 {
+		return ValueType(t.Outputs[0].Type)
+	}
+	return Text
 }
 
 // NewRegistry validates the given types and returns a registry of them.

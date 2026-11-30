@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -148,14 +149,40 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// Run runs a stored pipeline with the given property values. An invalid
-// pipeline returns a *flowgraph.InvalidGraphError.
-func (s *Service) Run(ctx context.Context, id string, props map[string]any) (RunResult, error) {
+// ErrInvalid is returned by Execute for a pipeline whose graph has problems.
+var ErrInvalid = errors.New("pipeline is not valid")
+
+// Execute runs a stored pipeline with the given property values and logs what
+// it does: one line per output written and per failed item. It fails when the
+// pipeline is missing (ErrNotFound) or not valid (ErrInvalid), when the run
+// cannot start, and when any item failed.
+func (s *Service) Execute(ctx context.Context, id string, props map[string]any, log *slog.Logger) error {
 	p, err := s.Get(ctx, id)
 	if err != nil {
-		return RunResult{}, err
+		return err
 	}
-	return RunDocument(ctx, p.Graph, props)
+	if !p.Valid {
+		for _, pr := range p.Problems {
+			log.Error("problem", slog.String("pointer", pr.Pointer), slog.String("detail", pr.Msg))
+		}
+		return fmt.Errorf("%s: %w", p.Name, ErrInvalid)
+	}
+	log.Info(fmt.Sprintf("running pipeline %q", p.Name))
+	res, err := RunDocument(ctx, p.Graph, props)
+	for _, o := range res.Outputs {
+		log.Info("wrote " + o)
+	}
+	for _, e := range res.Errors {
+		log.Error(fmt.Sprintf("item %d of %s failed in node %s: %s", e.Item, e.Source, e.NodeID, e.Msg))
+	}
+	switch {
+	case err != nil:
+		return err
+	case len(res.Errors) > 0:
+		return fmt.Errorf("%d item(s) failed", len(res.Errors))
+	}
+	log.Info(fmt.Sprintf("done: %d output(s)", len(res.Outputs)))
+	return nil
 }
 
 // checkNameFree fails when a pipeline other than exceptID has name.

@@ -1,0 +1,264 @@
+<script setup lang="ts">
+import { computed, reactive, watch } from 'vue'
+import InputNumber from 'primevue/inputnumber'
+import InputText from 'primevue/inputtext'
+import Select from 'primevue/select'
+import Textarea from 'primevue/textarea'
+import ToggleSwitch from 'primevue/toggleswitch'
+import type { NodePort, NodeSetting, NodeType } from '@/lib/api/types'
+import {
+    acceptsValue,
+    PROPERTY_TYPE_SETTING,
+    propertyType,
+    VALUE_TYPE_LABELS,
+    VALUE_TYPES
+} from '@/lib/pipelines'
+
+// A node's settings and the values of its unwired value inputs: a form
+// generated from its type's schema by kind. A `value` setting (a property's
+// default) takes the kind of the property's type. An emptied optional field
+// drops the setting (undefined).
+const props = defineProps<{
+    nodeId: string
+    nodeType: NodeType
+    settings: Record<string, unknown>
+    inputs?: Record<string, unknown>
+    // The input ports that have a wire; they get their value from it.
+    wired?: string[]
+}>()
+const emit = defineEmits<{
+    update: [name: string, value: unknown]
+    input: [port: string, value: unknown]
+}>()
+
+const valueType = computed(() =>
+    props.nodeType.role === 'property' ? propertyType(props.nodeType, props.settings) : 'text'
+)
+
+/** The kind a setting is edited as: a `value` setting takes the property's type. */
+function kindOf(s: NodeSetting) {
+    return s.kind === 'value' ? valueType.value : s.kind
+}
+
+const isTypeSetting = (s: NodeSetting) =>
+    props.nodeType.role === 'property' && s.name === PROPERTY_TYPE_SETTING
+
+const TYPE_OPTIONS = VALUE_TYPES.map((v) => ({ label: VALUE_TYPE_LABELS[v], value: v }))
+
+// Changing a property's type drops a default the new type cannot hold.
+function setType(v: string) {
+    emit('update', PROPERTY_TYPE_SETTING, v)
+    const def = props.settings.default
+    const vt = VALUE_TYPES.find((x) => x === v)
+    if (def !== undefined && vt && !acceptsValue(vt, def)) emit('update', 'default', undefined)
+}
+
+// A textList is edited as one value per line. The text is kept as typed, so a
+// fresh empty line survives; it is rebuilt only when the value changes elsewhere.
+const lists = reactive<Record<string, string>>({})
+
+function parseList(text: string) {
+    return text
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l !== '')
+}
+
+function asList(v: unknown): string[] {
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+}
+
+watch(
+    () => [props.nodeId, props.settings, props.nodeType] as const,
+    ([id, settings, t], old) => {
+        // Another node: the drafts were the previous one's.
+        if (old && old[0] !== id) for (const k of Object.keys(lists)) delete lists[k]
+        for (const s of t.settings) {
+            if (s.kind !== 'textList') continue
+            const value = asList(settings[s.name])
+            const draft = lists[s.name]
+            if (draft === undefined || JSON.stringify(parseList(draft)) !== JSON.stringify(value)) {
+                lists[s.name] = value.join('\n')
+            }
+        }
+    },
+    { immediate: true, deep: true }
+)
+
+function setList(s: NodeSetting, text: string) {
+    lists[s.name] = text
+    emit('update', s.name, parseList(text))
+}
+
+function text(s: NodeSetting) {
+    const v = props.settings[s.name]
+    return typeof v === 'string' ? v : ''
+}
+
+function setText(s: NodeSetting, v: string | undefined) {
+    emit('update', s.name, !v && !s.required && s.default === undefined ? undefined : (v ?? ''))
+}
+
+// An optional toggle has three states: no value, on and off.
+const TRI_STATE = [
+    { label: 'No default', value: 'none' },
+    { label: 'On', value: 'on' },
+    { label: 'Off', value: 'off' }
+]
+
+function triState(s: NodeSetting) {
+    const v = props.settings[s.name]
+    return v === true ? 'on' : v === false ? 'off' : 'none'
+}
+
+function fromTriState(v: string) {
+    return v === 'on' ? true : v === 'off' ? false : undefined
+}
+
+function num(s: NodeSetting) {
+    const v = props.settings[s.name]
+    return typeof v === 'number' ? v : null
+}
+
+// --- Value inputs without a wire ---
+
+const valueInputs = computed(() =>
+    props.nodeType.inputs.filter((p) => !p.stream && !(props.wired ?? []).includes(p.name))
+)
+
+function inputText(p: NodePort) {
+    const v = props.inputs?.[p.name]
+    return typeof v === 'string' ? v : ''
+}
+
+function inputNum(p: NodePort) {
+    const v = props.inputs?.[p.name]
+    return typeof v === 'number' ? v : null
+}
+</script>
+
+<template>
+    <form class="fields" data-test="node-settings-form" @submit.prevent>
+        <div v-for="s in nodeType.settings" :key="s.name" class="field">
+            <label :for="`setting-${s.name}`">
+                {{ s.label }}<span v-if="s.required" class="required" aria-hidden="true">*</span>
+            </label>
+            <Select
+                v-if="isTypeSetting(s)"
+                :input-id="`setting-${s.name}`"
+                :model-value="valueType"
+                :options="TYPE_OPTIONS"
+                option-label="label"
+                option-value="value"
+                :data-test="`setting-${s.name}`"
+                fluid
+                @update:model-value="setType($event)"
+            />
+            <InputNumber
+                v-else-if="kindOf(s) === 'number'"
+                :input-id="`setting-${s.name}`"
+                :model-value="num(s)"
+                :input-props="{ 'data-test': `setting-${s.name}` }"
+                fluid
+                @update:model-value="emit('update', s.name, $event ?? undefined)"
+            />
+            <Select
+                v-else-if="kindOf(s) === 'bool' && !s.required"
+                :input-id="`setting-${s.name}`"
+                :model-value="triState(s)"
+                :options="TRI_STATE"
+                option-label="label"
+                option-value="value"
+                :data-test="`setting-${s.name}`"
+                fluid
+                @update:model-value="emit('update', s.name, fromTriState($event))"
+            />
+            <ToggleSwitch
+                v-else-if="kindOf(s) === 'bool'"
+                :input-id="`setting-${s.name}`"
+                :model-value="settings[s.name] === true"
+                :data-test="`setting-${s.name}`"
+                @update:model-value="emit('update', s.name, $event)"
+            />
+            <Select
+                v-else-if="kindOf(s) === 'select'"
+                :input-id="`setting-${s.name}`"
+                :model-value="settings[s.name]"
+                :options="s.options ?? []"
+                :data-test="`setting-${s.name}`"
+                fluid
+                @update:model-value="emit('update', s.name, $event)"
+            />
+            <Textarea
+                v-else-if="kindOf(s) === 'textList'"
+                :id="`setting-${s.name}`"
+                :model-value="lists[s.name] ?? ''"
+                rows="4"
+                auto-resize
+                fluid
+                :data-test="`setting-${s.name}`"
+                @update:model-value="setList(s, $event ?? '')"
+            />
+            <InputText
+                v-else
+                :id="`setting-${s.name}`"
+                :model-value="text(s)"
+                :placeholder="kindOf(s) === 'path' ? '/path' : ''"
+                fluid
+                :data-test="`setting-${s.name}`"
+                @update:model-value="setText(s, $event)"
+            />
+            <small v-if="kindOf(s) === 'textList'" class="muted">One per line.</small>
+        </div>
+
+        <div v-for="p in valueInputs" :key="`input-${p.name}`" class="field">
+            <label :for="`input-${p.name}`">{{ p.label }}</label>
+            <InputNumber
+                v-if="p.type === 'number'"
+                :input-id="`input-${p.name}`"
+                :model-value="inputNum(p)"
+                :input-props="{ 'data-test': `input-${p.name}` }"
+                fluid
+                @update:model-value="emit('input', p.name, $event ?? undefined)"
+            />
+            <ToggleSwitch
+                v-else-if="p.type === 'bool'"
+                :input-id="`input-${p.name}`"
+                :model-value="inputs?.[p.name] === true"
+                :data-test="`input-${p.name}`"
+                @update:model-value="emit('input', p.name, $event)"
+            />
+            <InputText
+                v-else
+                :id="`input-${p.name}`"
+                :model-value="inputText(p)"
+                :placeholder="p.type === 'path' ? '/path' : ''"
+                fluid
+                :data-test="`input-${p.name}`"
+                @update:model-value="emit('input', p.name, $event || undefined)"
+            />
+            <small class="muted">Or wire a property into it on the canvas.</small>
+        </div>
+    </form>
+</template>
+
+<style scoped>
+.fields {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+}
+.field label {
+    font-size: 0.85rem;
+    font-weight: 500;
+}
+.required {
+    margin-left: 0.15rem;
+    color: var(--app-danger);
+}
+</style>

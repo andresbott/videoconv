@@ -11,13 +11,18 @@ import { formatDate } from '@/lib/format'
 // The runs, after aether's ExecutionHistory: a count per status
 // over a table, newest first. A row (or its info button, the keyboard's way)
 // opens the run's log; a waiting or running run can be canceled.
-const props = defineProps<{
-    runs: JobRun[]
-    jobs: Job[]
-    loading: boolean
-    // the id of the run whose cancel is in flight
-    cancelingId?: string | null
-}>()
+const props = withDefaults(
+    defineProps<{
+        runs: JobRun[]
+        jobs: Job[]
+        loading: boolean
+        // the id of the run whose cancel is in flight
+        cancelingId?: string | null
+        // false drops the Job column, for a list of one job's runs
+        showJob?: boolean
+    }>(),
+    { cancelingId: null, showJob: true }
+)
 
 const emit = defineEmits<{
     cancel: [runId: string]
@@ -35,8 +40,10 @@ const counts = computed(() => {
     }
 })
 
-// The job's title for a run, its name if the server no longer defines it.
-const jobTitle = (name: string) => props.jobs.find((j) => j.name === name)?.title ?? name
+// The job's title for a run, its name if the server no longer defines it. The
+// pipeline job is hidden from the job list, so it gets its title here.
+const jobTitle = (name: string) =>
+    props.jobs.find((j) => j.name === name)?.title ?? (name === 'pipeline' ? 'Pipeline' : name)
 </script>
 
 <template>
@@ -59,13 +66,17 @@ const jobTitle = (name: string) => props.jobs.find((j) => j.name === name)?.titl
                 @rowClick="(e: DataTableRowClickEvent) => emit('open', e.data as JobRun)"
             >
                 <template #empty><div class="empty-table">No runs yet</div></template>
-                <Column header="Job">
+                <Column v-if="showJob" header="Job">
                     <template #body="{ data }">
                         <span :data-test="`run-${data.id}`">{{ jobTitle(data.job) }}</span>
                     </template>
                 </Column>
                 <Column header="Queued" headerClass="col-wide" bodyClass="col-wide">
-                    <template #body="{ data }">{{ formatDate(data.queuedAt) }}</template>
+                    <template #body="{ data }">
+                        <span :data-test="showJob ? undefined : `run-${data.id}`">
+                            {{ formatDate(data.queuedAt) }}
+                        </span>
+                    </template>
                 </Column>
                 <Column header="Duration" headerClass="col-wide" bodyClass="col-wide">
                     <template #body="{ data }">{{ runDuration(data) }}</template>

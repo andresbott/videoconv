@@ -6,8 +6,15 @@ describe('router', () => {
         expect(router.resolve('/').name).toBe('home')
     })
 
-    it('opens the pipeline editor full width', () => {
+    it('opens a pipeline’s page in the centred column', () => {
         const r = router.resolve('/pipelines/a1')
+        expect(r.name).toBe('pipeline')
+        expect(r.params.id).toBe('a1')
+        expect(r.meta.fullWidth).toBeFalsy()
+    })
+
+    it('opens the pipeline editor full width', () => {
+        const r = router.resolve('/pipelines/a1/edit')
         expect(r.name).toBe('pipeline-editor')
         expect(r.params.id).toBe('a1')
         expect(r.meta.fullWidth).toBe(true)

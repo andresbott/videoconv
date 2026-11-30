@@ -111,6 +111,12 @@ func (v *validator[T]) checkSetting(i int, s Setting) {
 		}
 		return
 	}
+	if s.Kind == KindValue {
+		if vt := propertyType(v.types[i], v.g.Nodes[i]); !vt.accepts(val) {
+			v.add(ptr, "setting %q: expected %s, got %T", s.Name, vt, val)
+		}
+		return
+	}
 	if err := checkSettingValue(s, val); err != nil {
 		v.add(ptr, "setting %q: %s", s.Name, err)
 		return
@@ -179,6 +185,9 @@ func (v *validator[T]) resolveEdges() {
 			continue // unknown types are already reported
 		}
 		out, okOut := findPort(v.types[from].Outputs, e.From.Port)
+		if okOut && v.types[from].Role == RoleProperty {
+			out.Type = string(propertyType(v.types[from], v.g.Nodes[from]))
+		}
 		in, okIn := findPort(v.types[to].Inputs, e.To.Port)
 		switch {
 		case !okOut:

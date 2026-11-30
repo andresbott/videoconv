@@ -1,9 +1,12 @@
 package pipelines
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"reflect"
 	"strings"
@@ -13,8 +16,6 @@ import (
 	"github.com/go-bumbu/testdbs"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
-
-	"github.com/AndresBott/videoconv/libs/flowgraph"
 )
 
 // TestMain prepares the databases every test runs against: SQLite always, and
@@ -270,8 +271,8 @@ func TestNotFound(t *testing.T) {
 			if err := s.Delete(ctx, id); !errors.Is(err, ErrNotFound) {
 				t.Errorf("Delete %q: %v", id, err)
 			}
-			if _, err := s.Run(ctx, id, nil); !errors.Is(err, ErrNotFound) {
-				t.Errorf("Run %q: %v", id, err)
+			if err := s.Execute(ctx, id, nil, discard()); !errors.Is(err, ErrNotFound) {
+				t.Errorf("Execute %q: %v", id, err)
 			}
 		}
 	})
@@ -335,7 +336,9 @@ func TestCatalogue(t *testing.T) {
 	})
 }
 
-func TestRunByID(t *testing.T) {
+func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+func TestExecute(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB) {
 		ctx := context.Background()
 		s, _ := newSvc(t, db)
@@ -343,18 +346,50 @@ func TestRunByID(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		res, err := s.Run(ctx, p.ID, map[string]any{"in": "/videos"})
-		if err != nil || len(res.Outputs) != 8 || len(res.Errors) != 0 {
-			t.Fatalf("outputs=%v errors=%v err=%v", res.Outputs, res.Errors, err)
+		var buf bytes.Buffer
+		log := slog.New(slog.NewTextHandler(&buf, nil))
+		if err := s.Execute(ctx, p.ID, map[string]any{"in": "/videos"}, log); err != nil {
+			t.Fatal(err)
 		}
+		for _, want := range []string{`running pipeline \"Example\"`, "wrote /out/movie.high.mp4", "done: 8 output(s)"} {
+			if !strings.Contains(buf.String(), want) {
+				t.Errorf("log lacks %q:\n%s", want, buf.String())
+			}
+		}
+
+		if err := s.Execute(ctx, p.ID, map[string]any{"in": 5}, discard()); err == nil {
+			t.Error("a property of the wrong type should fail the run")
+		}
+
 		d, err := s.Create(ctx, draft("Draft"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = s.Run(ctx, d.ID, nil)
-		var inv *flowgraph.InvalidGraphError
-		if !errors.As(err, &inv) {
-			t.Fatalf("want *InvalidGraphError, got %T %v", err, err)
+		buf.Reset()
+		if err := s.Execute(ctx, d.ID, nil, log); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("want ErrInvalid, got %v", err)
+		}
+		if !strings.Contains(buf.String(), "problem") {
+			t.Errorf("problems not logged:\n%s", buf.String())
+		}
+	})
+}
+
+func TestExecuteLogsFailedItems(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		doc := userExample()
+		// two loaded files with the same name write the same outputs twice
+		doc.Nodes[1].Settings = map[string]any{"files": []any{"movie.mkv", "movie.mkv"}}
+		p, err := s.Create(ctx, Input{Name: "Dup", Graph: doc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		err = s.Execute(ctx, p.ID, map[string]any{"in": "/videos"}, slog.New(slog.NewTextHandler(&buf, nil)))
+		if err == nil || !strings.Contains(err.Error(), "failed") || !strings.Contains(buf.String(), "already written") {
+			t.Fatalf("err=%v log=%s", err, buf.String())
 		}
 	})
 }

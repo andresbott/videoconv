@@ -45,8 +45,11 @@ type JobRun struct {
 	ID  string `json:"id"`
 	Job string `json:"job"`
 	// Status is waiting, running, complete, failed, panicked, canceled or cancel_error.
-	Status   string    `json:"status"`
-	QueuedAt time.Time `json:"queuedAt"`
+	Status string `json:"status"`
+	// PipelineID is the pipeline a run of the "pipeline" job runs; empty for
+	// the other jobs.
+	PipelineID string    `json:"pipelineId,omitempty"`
+	QueuedAt   time.Time `json:"queuedAt"`
 	// StartedAt and EndedAt are nil until the run starts and ends.
 	StartedAt *time.Time `json:"startedAt,omitempty"`
 	EndedAt   *time.Time `json:"endedAt,omitempty"`

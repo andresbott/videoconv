@@ -24,7 +24,9 @@ spec documents no `401` or `403`.
 | `GET` / `PUT` / `DELETE /api/v0/profiles/{profileId}` | one profile; `PUT` replaces every setting (the numbers of other quality modes are cleared); delete, `204` |
 | `GET` / `POST /api/v0/pipelines` | the pipelines (without graph), ordered by name then id; create one (experimental): `201` + `Location`, a missing `graph` is an empty one, `422` only for the name, the description length and the document shape |
 | `GET` / `PUT` / `DELETE /api/v0/pipelines/{pipelineId}` | one pipeline with its graph, `valid` and `problems` (computed on read); `PUT` replaces name, description and graph; delete, `204` |
-| `GET /api/v0/pipeline-node-types` | the catalogue of node types (ports and settings); only the mock nodes ship |
+| `POST /api/v0/pipelines/{pipelineId}/runs` | run a pipeline with `{"properties": {name: value}}` (a missing one uses its default), as a run of the hidden job `pipeline`: `202` + `Location` under `/job-runs`, or `200` with the pipeline's run already waiting or running; `422` when the pipeline has problems; `429` when the queue is full |
+| `GET /api/v0/pipelines/{pipelineId}/runs` | the pipeline's runs (`JobRun` with `pipelineId`), newest first; their log and cancel are the `/job-runs` ones |
+| `GET /api/v0/pipeline-node-types` | the catalogue of node types (ports and settings); only the mock nodes ship. One `property` type: its `type` setting (`text`, `number`, `bool`, `path`) types its `value` output and its `default` (setting kind `value`) |
 
 Run and schedule ids are tempo's UUID strings, profile ids the profiles module's; a malformed one is a `404`, like
 an unknown one.
@@ -69,6 +71,7 @@ an unknown one.
 | `profiles.*ValidationError` (one pointer `/<field>` per broken rule) | 422 | `validation_error` |
 | `pipelines.ErrNotFound` (an unknown or malformed id) | 404 | `not_found` |
 | `pipelines.*ValidationError` (pointer `/<field>`, e.g. `/name`, `/graph/edges/0/to/node`) | 422 | `validation_error` |
+| running a pipeline that is not `valid` (`PipelinesHandler.Run`, pointer `/graph`) | 422 | `validation_error` |
 | anything else | 500 | `internal` |
 
 The jobs handler maps every `internal/jobs` error in one place, `JobsHandler.writeError`
@@ -98,7 +101,8 @@ Hand-written against the spec, stdlib only, shares no types with the server. It 
 - the server: `Info`;
 - jobs: `Jobs`, `RunJob`, `JobRuns`, `JobRun`, `CancelJobRun`, `JobRunLog` and the schedule methods;
 - profiles: `Profiles`, `Profile`, `CreateProfile`, `UpdateProfile`, `DeleteProfile`;
-- pipelines: `Pipelines`, `Pipeline`, `CreatePipeline`, `UpdatePipeline`, `DeletePipeline`, `PipelineNodeTypes`.
+- pipelines: `Pipelines`, `Pipeline`, `CreatePipeline`, `UpdatePipeline`, `DeletePipeline`, `PipelineNodeTypes`,
+  `RunPipeline`, `PipelineRuns` (a run is a `JobRun` with `PipelineID`; follow it with `JobRun` / `JobRunLog`).
   `PipelineInput.Graph` is omitted when nil, and `UpdatePipeline` needs it. A graph is sent with `{}` and `[]`
   where its maps and slices are nil, never `null`.
 

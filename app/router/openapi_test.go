@@ -81,7 +81,11 @@ func newDeps(t *testing.T) testDeps {
 	// closed by the helper when the test ends; GORM's logger is discarded, as a
 	// miss is a normal outcome here, not log noise
 	db := gormdbtest.Sqlite(t, sqlite.Driver{})
-	jobsSvc, err := jobs.New(db, jobs.Cfg{LogDir: t.TempDir(), ExampleStep: holdUntilStopped})
+	pipelinesSvc, err := pipelines.New(db, pipelines.Cfg{})
+	if err != nil {
+		t.Fatalf("pipelines.New: %v", err)
+	}
+	jobsSvc, err := jobs.New(db, jobs.Cfg{LogDir: t.TempDir(), ExampleStep: holdUntilStopped, Pipelines: pipelinesSvc})
 	if err != nil {
 		t.Fatalf("jobs.New: %v", err)
 	}
@@ -98,10 +102,6 @@ func newDeps(t *testing.T) testDeps {
 	profilesSvc, err := profiles.New(db, profiles.Cfg{})
 	if err != nil {
 		t.Fatalf("profiles.New: %v", err)
-	}
-	pipelinesSvc, err := pipelines.New(db, pipelines.Cfg{})
-	if err != nil {
-		t.Fatalf("pipelines.New: %v", err)
 	}
 	return testDeps{jobs: jobsSvc, profiles: profilesSvc, pipelines: pipelinesSvc}
 }
@@ -219,6 +219,10 @@ func TestOpenAPIResponseContract(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			draft, err := deps.pipelines.Create(ctx, pipelines.Input{Name: "Draft runs"})
+			if err != nil {
+				t.Fatal(err)
+			}
 			const pls = "/pipelines/"
 			const profs = "/profiles/"
 			const goodProfile = `{"name":"Fast","videoCodec":"h265","encoder":"vaapi","container":"mkv",` +
@@ -322,6 +326,19 @@ func TestOpenAPIResponseContract(t *testing.T) {
 				{name: "update missing pipeline", method: http.MethodPut, path: pls + "missing",
 					specPath: "/pipelines/{pipelineId}", body: `{"name":"A","graph":{"version":1,"nodes":[],"edges":[]}}`,
 					wantStatus: http.StatusNotFound},
+				{name: "run pipeline", method: http.MethodPost, path: pls + pl.ID + "/runs",
+					specPath: "/pipelines/{pipelineId}/runs", body: `{"properties":{"in":"/videos"}}`,
+					wantStatus: http.StatusAccepted},
+				{name: "run invalid pipeline", method: http.MethodPost, path: pls + draft.ID + "/runs",
+					specPath: "/pipelines/{pipelineId}/runs", body: `{}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "run pipeline malformed json", method: http.MethodPost, path: pls + pl.ID + "/runs",
+					specPath: "/pipelines/{pipelineId}/runs", body: `{"properties":`, wantStatus: http.StatusBadRequest},
+				{name: "run missing pipeline", method: http.MethodPost, path: pls + "missing/runs",
+					specPath: "/pipelines/{pipelineId}/runs", body: `{}`, wantStatus: http.StatusNotFound},
+				{name: "list pipeline runs", method: http.MethodGet, path: pls + pl.ID + "/runs",
+					specPath: "/pipelines/{pipelineId}/runs", wantStatus: http.StatusOK},
+				{name: "list runs of missing pipeline", method: http.MethodGet, path: pls + "missing/runs",
+					specPath: "/pipelines/{pipelineId}/runs", wantStatus: http.StatusNotFound},
 				{name: "delete pipeline", method: http.MethodDelete, path: pls + pl.ID, specPath: "/pipelines/{pipelineId}",
 					wantStatus: http.StatusNoContent},
 				{name: "delete missing pipeline", method: http.MethodDelete, path: pls + pl.ID,
@@ -576,6 +593,12 @@ func (f failingJobs) DeleteSchedule(context.Context, string, string) error {
 	return f.fail()
 }
 
+func (f failingJobs) RunPipeline(context.Context, string, map[string]any) (jobs.Run, bool, error) {
+	return jobs.Run{}, false, f.fail()
+}
+
+func (f failingJobs) PipelineRuns(context.Context, string) ([]jobs.Run, error) { return nil, f.fail() }
+
 // failingProfiles is a profiles module whose every call fails like a broken db.
 type failingProfiles struct{}
 
@@ -630,6 +653,8 @@ var pipelinesCases = []contractCase{
 	{method: http.MethodPut, path: "/pipelines/x", specPath: "/pipelines/{pipelineId}",
 		body: `{"name":"A","graph":{"version":1,"nodes":[],"edges":[]}}`},
 	{method: http.MethodDelete, path: "/pipelines/x", specPath: "/pipelines/{pipelineId}"},
+	{method: http.MethodPost, path: "/pipelines/x/runs", specPath: "/pipelines/{pipelineId}/runs", body: `{}`},
+	{method: http.MethodGet, path: "/pipelines/x/runs", specPath: "/pipelines/{pipelineId}/runs"},
 }
 
 // failingPipelines is a pipelines module whose every call fails like a broken db.
@@ -665,7 +690,7 @@ var userExamplePipeline = func() string {
 		return `{"id":"` + id + `","from":{"node":"` + from + `","port":"` + fromPort + `"},"to":{"node":"` + to + `","port":"` + toPort + `"}}`
 	}
 	nodes := []string{
-		node("in", "property.path", `{"name":"in"}`, `{}`),
+		node("in", "property", `{"name":"in","type":"path"}`, `{}`),
 		node("load", "mock.load_folder", `{}`, `{}`),
 		node("hi", "mock.reencode", `{"quality":"high"}`, `{}`),
 		node("lo", "mock.reencode", `{"quality":"low"}`, `{}`),
@@ -736,7 +761,65 @@ func TestPipelineContractDetails(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil {
 		t.Fatal(err)
 	}
-	if len(cat.Items) != 8 {
-		t.Errorf("catalogue: got %d node types, want 8", len(cat.Items))
+	if len(cat.Items) != 5 {
+		t.Errorf("catalogue: got %d node types, want 5", len(cat.Items))
+	}
+}
+
+// TestRunPipeline runs a pipeline through the API: the Location names the run,
+// a second run while the first is going is coalesced, the run completes and
+// is listed under the pipeline with its log.
+func TestRunPipeline(t *testing.T) {
+	deps := newDeps(t)
+	r := newTestRouter(t, deps, false)
+	rec := serve(r, http.MethodPost, "/pipelines", userExamplePipeline)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/runs", `{"properties":{"in":"/videos"}}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("run: %d %s", rec.Code, rec.Body.String())
+	}
+	var run struct {
+		ID       string `json:"id"`
+		Job      string `json:"job"`
+		Pipeline string `json:"pipelineId"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &run); err != nil {
+		t.Fatal(err)
+	}
+	if run.Job != jobs.PipelineJob || run.Pipeline != p.ID {
+		t.Errorf("run = %+v", run)
+	}
+	if want := apiV0MountPrefix + "/job-runs/" + run.ID; rec.Header().Get("Location") != want {
+		t.Errorf("Location: got %q, want %q", rec.Header().Get("Location"), want)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got, err := deps.jobs.Run(context.Background(), run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status == "complete" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("run did not complete: %+v", got)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	rec = serve(r, http.MethodGet, "/pipelines/"+p.ID+"/runs", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), run.ID) {
+		t.Errorf("list: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = serve(r, http.MethodGet, "/job-runs/"+run.ID+"/log", "")
+	if !strings.Contains(rec.Body.String(), "wrote /out/movie.high.mp4") {
+		t.Errorf("log: %s", rec.Body.String())
 	}
 }

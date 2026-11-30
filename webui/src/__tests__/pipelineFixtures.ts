@@ -1,23 +1,25 @@
 import type { Graph, NodeType } from '@/lib/api/types'
 
-function property(
-    id: string,
-    label: string,
-    type: string,
-    kind: NodeType['settings'][number]['kind']
-): NodeType {
-    return {
-        id,
-        label,
-        category: 'Properties',
-        role: 'property',
-        inputs: [],
-        outputs: [{ name: 'value', label: 'Value', type, stream: false }],
-        settings: [
-            { name: 'name', label: 'Name', kind: 'text', required: true },
-            { name: 'default', label: 'Default', kind, required: false }
-        ]
-    }
+/** The one property type: its "type" setting chooses the type of its value. */
+const property: NodeType = {
+    id: 'property',
+    label: 'Property',
+    category: 'Properties',
+    role: 'property',
+    inputs: [],
+    outputs: [{ name: 'value', label: 'Value', type: 'text', stream: false }],
+    settings: [
+        { name: 'name', label: 'Name', kind: 'text', required: true },
+        {
+            name: 'type',
+            label: 'Type',
+            kind: 'select',
+            options: ['text', 'number', 'bool', 'path'],
+            default: 'text',
+            required: false
+        },
+        { name: 'default', label: 'Default', kind: 'value', required: false }
+    ]
 }
 
 const fileIn = { name: 'in', label: 'In', type: 'file', stream: true }
@@ -25,10 +27,7 @@ const fileOut = { name: 'out', label: 'Out', type: 'file', stream: true }
 
 /** The server's catalogue (GET /pipeline-node-types), in the server's order. */
 export const nodeTypes: NodeType[] = [
-    property('property.text', 'Text property', 'text', 'text'),
-    property('property.number', 'Number property', 'number', 'number'),
-    property('property.bool', 'Toggle property', 'bool', 'bool'),
-    property('property.path', 'Folder property', 'path', 'path'),
+    property,
     {
         id: 'mock.load_folder',
         label: 'Load videos from folder',
@@ -118,7 +117,7 @@ function edge(id: string, from: string, fromPort: string, to: string, toPort: st
 }
 
 /**
- * The user's example: a Folder property `in` into Load, two Re-encodes (high,
+ * The user's example: a folder (path) property `in` into Load, two Re-encodes (high,
  * low), four Containers, one Save. Load's folder carries a stale inline value
  * although it is wired; Save's folder is inline.
  */
@@ -126,7 +125,7 @@ export function userExample(): Graph {
     return {
         version: 1,
         nodes: [
-            node('prop', 'property.path', 0, 0, { name: 'in' }),
+            node('prop', 'property', 0, 0, { name: 'in', type: 'path' }),
             node(
                 'load',
                 'mock.load_folder',
