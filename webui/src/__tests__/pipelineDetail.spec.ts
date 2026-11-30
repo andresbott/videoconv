@@ -50,12 +50,13 @@ const done: JobRun = {
 
 const Host = defineComponent({ render: () => [h(RouterView), h(Toast)] })
 
-function mountDetail() {
-    return mountWithApp(
-        Host,
-        {},
-        { views: { pipeline: PipelineDetailView }, path: '/pipelines/p1' }
-    )
+function mountDetail(path = '/pipelines/p1') {
+    return mountWithApp(Host, {}, { views: { pipeline: PipelineDetailView }, path })
+}
+
+/** The tab PrimeVue marks as selected. */
+function activeTab(w: Awaited<ReturnType<typeof mountDetail>>) {
+    return w.find('[role="tab"][aria-selected="true"]').attributes('data-test')
 }
 
 describe('Pipeline page', () => {
@@ -99,6 +100,65 @@ describe('Pipeline page', () => {
         expect(document.body.textContent).toContain('Run queued')
     })
 
+    it('opens on the Run tab', async () => {
+        const w = await mountDetail()
+        expect(activeTab(w)).toBe('tab-run')
+        expect(w.find('[data-test="run-form"]').isVisible()).toBe(true)
+    })
+
+    it('opens the Runs tab from ?tab=runs', async () => {
+        const w = await mountDetail('/pipelines/p1?tab=runs')
+        expect(activeTab(w)).toBe('tab-runs')
+        expect(w.find('[data-test="run-r1"]').isVisible()).toBe(true)
+    })
+
+    it('falls back to the Run tab on an unknown ?tab=', async () => {
+        const w = await mountDetail('/pipelines/p1?tab=nope')
+        expect(activeTab(w)).toBe('tab-run')
+    })
+
+    it('keeps the chosen tab in the URL', async () => {
+        const w = await mountDetail()
+        await w.find('[data-test="tab-runs"]').trigger('click')
+        await flushPromises()
+        expect(w.vm.$router.currentRoute.value.query.tab).toBe('runs')
+        expect(activeTab(w)).toBe('tab-runs')
+    })
+
+    it('keeps the form’s values across tab switches', async () => {
+        const w = await mountDetail()
+        await w.find('[data-test="prop-in"]').setValue('/videos')
+        await w.find('[data-test="tab-runs"]').trigger('click')
+        await flushPromises()
+        await w.find('[data-test="tab-run"]').trigger('click')
+        await flushPromises()
+        expect((w.find('[data-test="prop-in"]').element as HTMLInputElement).value).toBe(
+            '/videos'
+        )
+    })
+
+    it('switches to the Runs tab once the run is queued', async () => {
+        vi.mocked(api.runPipeline).mockResolvedValue({
+            run: { ...done, status: 'waiting' },
+            reused: false
+        })
+        const w = await mountDetail()
+        await w.find('[data-test="prop-in"]').setValue('/videos')
+        await w.find('[data-test="run-form"]').trigger('submit')
+        await flushPromises()
+        expect(w.vm.$router.currentRoute.value.query.tab).toBe('runs')
+        expect(activeTab(w)).toBe('tab-runs')
+    })
+
+    it('stays on the Run tab when the run fails to start', async () => {
+        vi.mocked(api.runPipeline).mockRejectedValue(new Error('boom'))
+        const w = await mountDetail()
+        await w.find('[data-test="prop-in"]').setValue('/videos')
+        await w.find('[data-test="run-form"]').trigger('submit')
+        await flushPromises()
+        expect(activeTab(w)).toBe('tab-run')
+    })
+
     it('asks for a property that has no value and no default', async () => {
         const w = await mountDetail()
         await w.find('[data-test="run-form"]').trigger('submit')
@@ -129,8 +189,10 @@ describe('Pipeline page', () => {
         vi.mocked(api.getJobRunLog).mockResolvedValue('wrote /out/a.high.mp4\n')
         const w = await mountDetail()
         expect(api.listPipelineRuns).toHaveBeenCalledWith('p1', expect.anything())
+        await w.find('[data-test="tab-runs"]').trigger('click')
+        await flushPromises()
         const row = w.find('[data-test="run-r1"]')
-        expect(row.exists()).toBe(true)
+        expect(row.isVisible()).toBe(true)
         await w.find('[data-test="log-r1"]').trigger('click')
         await flushPromises()
         expect(document.body.textContent).toContain('wrote /out/a.high.mp4')

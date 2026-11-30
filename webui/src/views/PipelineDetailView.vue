@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
 import Message from 'primevue/message'
+import Tab from 'primevue/tab'
+import TabList from 'primevue/tablist'
+import TabPanel from 'primevue/tabpanel'
+import TabPanels from 'primevue/tabpanels'
+import Tabs from 'primevue/tabs'
 import Tag from 'primevue/tag'
 import ToggleSwitch from 'primevue/toggleswitch'
 import { useToast } from 'primevue/usetoast'
@@ -21,11 +26,31 @@ import { apiErrorMessage, apiErrorStatus } from '@/lib/apiError'
 import type { JobRun } from '@/lib/api/types'
 import { propertiesOf, VALUE_TYPE_LABELS, type PipelineProperty } from '@/lib/pipelines'
 
-// A pipeline's page: what it is, a form with a field per property (filled
-// with the property's default) and Run, and the pipeline's runs with their
-// logs. The graph is changed in the editor, one click away.
+// A pipeline's page: what it is, then two tabs: Run, a form with a field per
+// property (filled with the property's default) and Run, and Runs, the
+// pipeline's runs with their logs. The graph is changed in the editor, one
+// click away. The form's state and the runs query live here, not in the tab
+// panels, so they outlive a tab switch and the runs keep polling.
 const route = useRoute()
+const router = useRouter()
 const toast = useToast()
+
+// --- The tabs ---
+
+// The open tab is in the URL (?tab=run|runs) so it can be linked to; anything
+// else is the Run tab.
+const TABS = ['run', 'runs'] as const
+type DetailTab = (typeof TABS)[number]
+
+const activeTab = computed<DetailTab>({
+    get: () => {
+        const t = route.query.tab
+        return TABS.find((x) => x === t) ?? 'run'
+    },
+    set: (tab) => {
+        if (tab !== activeTab.value) void router.replace({ query: { ...route.query, tab } })
+    }
+})
 
 const id = computed(() => String(route.params.id ?? ''))
 const query = usePipeline(id)
@@ -91,6 +116,7 @@ async function run() {
             detail: reused ? 'This pipeline has a run waiting or running.' : undefined,
             life: 3000
         })
+        activeTab.value = 'runs'
     } catch (err) {
         toast.add({
             severity: 'error',
@@ -178,76 +204,81 @@ async function cancel(runId: string) {
                 it.
             </Message>
 
-            <section class="card" aria-labelledby="run-title">
-                <h2 id="run-title" class="card-title">Run</h2>
-                <form class="run-form" data-test="run-form" @submit.prevent="run">
-                    <p v-if="!properties.length" class="muted">
-                        This pipeline has no properties: it runs as it is.
-                    </p>
-                    <div v-for="p in properties" :key="p.name" class="field">
-                        <label :for="`prop-${p.name}`">
-                            {{ p.name }}
-                            <span class="type">{{ VALUE_TYPE_LABELS[p.type] }}</span>
-                        </label>
-                        <InputNumber
-                            v-if="p.type === 'number'"
-                            :input-id="`prop-${p.name}`"
-                            :model-value="num(p.name)"
-                            :invalid="!!errors[p.name]"
-                            :data-test="`prop-${p.name}`"
-                            fluid
-                            @update:model-value="setValue(p.name, $event)"
+            <Tabs v-model:value="activeTab">
+                <TabList>
+                    <Tab value="run" data-test="tab-run">Run</Tab>
+                    <Tab value="runs" data-test="tab-runs">Runs</Tab>
+                </TabList>
+                <TabPanels>
+                    <TabPanel value="run">
+                        <form class="run-form" data-test="run-form" @submit.prevent="run">
+                            <p v-if="!properties.length" class="muted">
+                                This pipeline has no properties: it runs as it is.
+                            </p>
+                            <div v-for="p in properties" :key="p.name" class="field">
+                                <label :for="`prop-${p.name}`">
+                                    {{ p.name }}
+                                    <span class="type">{{ VALUE_TYPE_LABELS[p.type] }}</span>
+                                </label>
+                                <InputNumber
+                                    v-if="p.type === 'number'"
+                                    :input-id="`prop-${p.name}`"
+                                    :model-value="num(p.name)"
+                                    :invalid="!!errors[p.name]"
+                                    :data-test="`prop-${p.name}`"
+                                    fluid
+                                    @update:model-value="setValue(p.name, $event)"
+                                />
+                                <ToggleSwitch
+                                    v-else-if="p.type === 'bool'"
+                                    :input-id="`prop-${p.name}`"
+                                    :model-value="values[p.name] === true"
+                                    :data-test="`prop-${p.name}`"
+                                    @update:model-value="setValue(p.name, $event)"
+                                />
+                                <InputText
+                                    v-else
+                                    :id="`prop-${p.name}`"
+                                    :model-value="text(p.name)"
+                                    :placeholder="p.type === 'path' ? '/path' : ''"
+                                    :invalid="!!errors[p.name]"
+                                    fluid
+                                    :data-test="`prop-${p.name}`"
+                                    @update:model-value="setValue(p.name, $event)"
+                                />
+                                <small
+                                    v-if="errors[p.name]"
+                                    class="error"
+                                    :data-test="`prop-${p.name}-error`"
+                                >
+                                    {{ errors[p.name] }}
+                                </small>
+                            </div>
+                            <div class="run-actions">
+                                <Button
+                                    type="submit"
+                                    label="Run"
+                                    icon="pi pi-play"
+                                    :disabled="!pipeline.valid"
+                                    :loading="runPipeline.isPending.value"
+                                    data-test="run-pipeline"
+                                />
+                            </div>
+                        </form>
+                    </TabPanel>
+                    <TabPanel value="runs">
+                        <JobRunsTable
+                            :runs="runs"
+                            :jobs="[]"
+                            :loading="runsQuery.isLoading.value"
+                            :canceling-id="cancelingId"
+                            :show-job="false"
+                            @cancel="cancel"
+                            @open="openLog"
                         />
-                        <ToggleSwitch
-                            v-else-if="p.type === 'bool'"
-                            :input-id="`prop-${p.name}`"
-                            :model-value="values[p.name] === true"
-                            :data-test="`prop-${p.name}`"
-                            @update:model-value="setValue(p.name, $event)"
-                        />
-                        <InputText
-                            v-else
-                            :id="`prop-${p.name}`"
-                            :model-value="text(p.name)"
-                            :placeholder="p.type === 'path' ? '/path' : ''"
-                            :invalid="!!errors[p.name]"
-                            fluid
-                            :data-test="`prop-${p.name}`"
-                            @update:model-value="setValue(p.name, $event)"
-                        />
-                        <small
-                            v-if="errors[p.name]"
-                            class="error"
-                            :data-test="`prop-${p.name}-error`"
-                        >
-                            {{ errors[p.name] }}
-                        </small>
-                    </div>
-                    <div class="run-actions">
-                        <Button
-                            type="submit"
-                            label="Run"
-                            icon="pi pi-play"
-                            :disabled="!pipeline.valid"
-                            :loading="runPipeline.isPending.value"
-                            data-test="run-pipeline"
-                        />
-                    </div>
-                </form>
-            </section>
-
-            <section class="card" aria-labelledby="runs-title">
-                <h2 id="runs-title" class="card-title">Runs</h2>
-                <JobRunsTable
-                    :runs="runs"
-                    :jobs="[]"
-                    :loading="runsQuery.isLoading.value"
-                    :canceling-id="cancelingId"
-                    :show-job="false"
-                    @cancel="cancel"
-                    @open="openLog"
-                />
-            </section>
+                    </TabPanel>
+                </TabPanels>
+            </Tabs>
 
             <JobRunLogDialog v-model:visible="logVisible" :run="openRun" :title="pipeline.name" />
         </template>
@@ -295,21 +326,15 @@ async function cancel(runId: string) {
     gap: 0.5rem;
     flex-shrink: 0;
 }
-.card {
-    padding: 1rem 1.25rem;
-    background: var(--app-panel);
-    border: 1px solid var(--app-border);
-    border-radius: var(--app-radius-lg);
-}
-.card-title {
-    margin: 0 0 0.75rem;
-    font-size: 1.1rem;
-}
 .run-form {
     display: flex;
     flex-direction: column;
     gap: 0.9rem;
     max-width: 32rem;
+}
+.run-actions {
+    display: flex;
+    gap: 0.5rem;
 }
 .field {
     display: flex;
