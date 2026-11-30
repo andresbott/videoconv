@@ -170,6 +170,24 @@ describe('Settings → Profiles', () => {
         expect(toggle?.checked).toBe(false)
     })
 
+    it('keeps subtitle copy after a look at MP4 and back to MKV', async () => {
+        vi.mocked(api.updateProfile).mockResolvedValue(vaapi)
+        const w = await mountWithApp(Host)
+        await w.find('[data-test="edit-profile-p1"]').trigger('click')
+        await flushPromises()
+        clickText('MP4')
+        await flushPromises()
+        clickText('MKV')
+        await flushPromises()
+        click('[data-test="profile-save"]')
+        await flushPromises()
+
+        expect(api.updateProfile).toHaveBeenCalledWith(
+            'p1',
+            expect.objectContaining({ container: 'mkv', copySubtitles: true })
+        )
+    })
+
     it('shows the server’s field error under the name', async () => {
         vi.mocked(api.updateProfile).mockRejectedValue(
             problem(422, {

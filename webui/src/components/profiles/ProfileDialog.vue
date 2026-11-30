@@ -43,13 +43,16 @@ watch(visible, (v) => {
     formError.value = ''
 })
 
-// MP4 cannot hold most subtitle formats: the toggle is off and disabled.
-watch(
-    () => form.value.container,
-    (c) => {
-        if (c === 'mp4') form.value.copySubtitles = false
+// MP4 cannot hold most subtitle formats: the toggle shows off and is disabled,
+// but the form keeps its value, so a look at MP4 and back loses nothing;
+// toProfileInput sends false for MP4.
+const isMp4 = computed(() => form.value.container === 'mp4')
+const subtitles = computed({
+    get: () => !isMp4.value && form.value.copySubtitles,
+    set: (v: boolean) => {
+        if (!isMp4.value) form.value.copySubtitles = v
     }
-)
+})
 
 const options = <K extends string>(labels: Record<K, string>) =>
     (Object.keys(labels) as K[]).map((value) => ({ value, label: labels[value] }))
@@ -267,9 +270,9 @@ async function save() {
 
             <div class="field-inline" data-test="profile-subtitles">
                 <ToggleSwitch
-                    v-model="form.copySubtitles"
+                    v-model="subtitles"
                     input-id="profile-subtitles"
-                    :disabled="form.container === 'mp4'"
+                    :disabled="isMp4"
                 />
                 <label for="profile-subtitles">Copy subtitles</label>
                 <small v-if="form.container === 'mp4'" class="muted">
