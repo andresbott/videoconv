@@ -100,6 +100,38 @@ describe('Pipeline page', () => {
         expect(document.body.textContent).toContain('Run queued')
     })
 
+    it('fills a folder property from the folder picker and saves it at once', async () => {
+        vi.mocked(api.listDirectories).mockImplementation(async (path) =>
+            path === '/data'
+                ? { path: '/data', parent: '', entries: [] }
+                : { path: '', parent: '', entries: [{ name: '/data', path: '/data' }] }
+        )
+        const w = await mountDetail()
+        expect(w.find('[data-test="prop-count-browse"]').exists()).toBe(false)
+        await w.find('[data-test="prop-in-browse"]').trigger('click')
+        await flushPromises()
+        expect(api.listDirectories).toHaveBeenCalledWith('', false)
+        document.body.querySelector<HTMLElement>('[data-test="folder-entry"]')!.click()
+        await flushPromises()
+        document.body.querySelector<HTMLElement>('[data-test="folder-select"]')!.click()
+        await flushPromises()
+        expect((w.find('[data-test="prop-in"]').element as HTMLInputElement).value).toBe('/data')
+        expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { in: '/data' })
+    })
+
+    it('opens the folder picker at the folder already typed', async () => {
+        vi.mocked(api.listDirectories).mockResolvedValue({
+            path: '/videos',
+            parent: '',
+            entries: []
+        })
+        const w = await mountDetail()
+        await w.find('[data-test="prop-in"]').setValue('/videos')
+        await w.find('[data-test="prop-in-browse"]').trigger('click')
+        await flushPromises()
+        expect(api.listDirectories).toHaveBeenCalledWith('/videos', false)
+    })
+
     it('opens on the Run tab', async () => {
         const w = await mountDetail()
         expect(activeTab(w)).toBe('tab-run')

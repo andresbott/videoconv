@@ -199,3 +199,18 @@ export interface NodeType {
     outputs: NodePort[]
     settings: NodeSetting[]
 }
+
+// GET /fs/directories: the subfolders of a server folder, or the roots.
+export interface DirectoryListing {
+    // The folder listed; '' for the list of roots.
+    path: string
+    // The folder above path; '' at a root and for the roots (up is the roots).
+    parent: string
+    entries: DirectoryEntry[]
+}
+
+export interface DirectoryEntry {
+    // The folder's name; for a root, its whole path.
+    name: string
+    path: string
+}

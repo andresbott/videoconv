@@ -1,5 +1,6 @@
 import { apiClient } from './client'
 import type {
+    DirectoryListing,
     Info,
     Job,
     JobRun,
@@ -148,4 +149,13 @@ export async function listPipelineRuns(id: string, signal?: AbortSignal): Promis
 
 export async function listNodeTypes(): Promise<NodeType[]> {
     return (await apiClient.get<{ items: NodeType[] }>('/pipeline-node-types')).data.items
+}
+
+// The subfolders of a server folder, inside the configured roots; '' lists the
+// roots. hidden includes the folders whose name starts with a dot.
+export async function listDirectories(path: string, hidden = false): Promise<DirectoryListing> {
+    const params: Record<string, string> = {}
+    if (path) params.path = path
+    if (hidden) params.hidden = 'true'
+    return (await apiClient.get<DirectoryListing>('/fs/directories', { params })).data
 }

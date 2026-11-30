@@ -13,6 +13,7 @@ import Tabs from 'primevue/tabs'
 import Tag from 'primevue/tag'
 import ToggleSwitch from 'primevue/toggleswitch'
 import { useToast } from 'primevue/usetoast'
+import FolderPickerDialog from '@/components/files/FolderPickerDialog.vue'
 import JobRunLogDialog from '@/components/jobs/JobRunLogDialog.vue'
 import JobRunsTable from '@/components/jobs/JobRunsTable.vue'
 import {
@@ -138,6 +139,20 @@ const text = (name: string) => {
 const num = (name: string) => {
     const v = values.value[name]
     return typeof v === 'number' ? v : null
+}
+
+// The folder picker of a folder (path) property: it opens at the typed folder,
+// and a selection is saved at once, like a toggle.
+const pickerVisible = ref(false)
+const pickerFor = ref('')
+
+function browse(name: string) {
+    pickerFor.value = name
+    pickerVisible.value = true
+}
+
+function pickFolder(path: string) {
+    if (pickerFor.value) setValue(pickerFor.value, path, true)
 }
 
 async function run() {
@@ -277,11 +292,30 @@ async function cancel(runId: string) {
                                     :data-test="`prop-${p.name}`"
                                     @update:model-value="setValue(p.name, $event, true)"
                                 />
+                                <div v-else-if="p.type === 'path'" class="path-input">
+                                    <InputText
+                                        :id="`prop-${p.name}`"
+                                        :model-value="text(p.name)"
+                                        placeholder="/path"
+                                        :invalid="!!errors[p.name]"
+                                        fluid
+                                        :data-test="`prop-${p.name}`"
+                                        @update:model-value="setValue(p.name, $event)"
+                                        @blur="saveAfterBlur"
+                                    />
+                                    <Button
+                                        icon="pi pi-folder-open"
+                                        severity="secondary"
+                                        outlined
+                                        :aria-label="`Browse folders for ${p.name}`"
+                                        :data-test="`prop-${p.name}-browse`"
+                                        @click="browse(p.name)"
+                                    />
+                                </div>
                                 <InputText
                                     v-else
                                     :id="`prop-${p.name}`"
                                     :model-value="text(p.name)"
-                                    :placeholder="p.type === 'path' ? '/path' : ''"
                                     :invalid="!!errors[p.name]"
                                     fluid
                                     :data-test="`prop-${p.name}`"
@@ -323,6 +357,11 @@ async function cancel(runId: string) {
             </Tabs>
 
             <JobRunLogDialog v-model:visible="logVisible" :run="openRun" :title="pipeline.name" />
+            <FolderPickerDialog
+                v-model:visible="pickerVisible"
+                :start="text(pickerFor)"
+                @select="pickFolder"
+            />
         </template>
     </section>
 </template>
@@ -385,6 +424,10 @@ async function cancel(runId: string) {
 }
 .field label {
     font-weight: 500;
+}
+.path-input {
+    display: flex;
+    gap: 0.5rem;
 }
 .type {
     margin-left: 0.4rem;

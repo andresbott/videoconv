@@ -11,6 +11,7 @@ import {
     getInfo,
     getJobRunLog,
     getPipeline,
+    listDirectories,
     listJobRuns,
     listJobs,
     listNodeTypes,
@@ -51,7 +52,9 @@ export const queryKeys = {
     // A pipeline sits under the list key, so invalidating the list covers it.
     pipelines: ['pipelines'] as const,
     pipeline: (id: string) => ['pipelines', id] as const,
-    nodeTypes: ['pipeline-node-types'] as const
+    nodeTypes: ['pipeline-node-types'] as const,
+    // The server's folders, by path and whether dot-folders are included.
+    directories: (path: string, hidden: boolean) => ['fs', 'directories', path, hidden] as const
 }
 
 export function useInfo() {
@@ -189,6 +192,24 @@ export function useNodeTypes() {
         queryKey: queryKeys.nodeTypes,
         queryFn: listNodeTypes,
         staleTime: Infinity
+    })
+}
+
+// A server folder's subfolders ('' lists the roots), fetched while `enabled`
+// (the folder picker is open). Never retried: a missing folder or one outside
+// the roots is an answer, which the picker falls back from at once. Always
+// refetched on open, as folders change outside the app.
+export function useDirectories(
+    path: MaybeRefOrGetter<string>,
+    hidden: MaybeRefOrGetter<boolean>,
+    enabled: MaybeRefOrGetter<boolean>
+) {
+    return useQuery({
+        queryKey: computed(() => queryKeys.directories(toValue(path), toValue(hidden))),
+        queryFn: () => listDirectories(toValue(path), toValue(hidden)),
+        enabled: computed(() => toValue(enabled)),
+        staleTime: 0,
+        retry: false
     })
 }
 
