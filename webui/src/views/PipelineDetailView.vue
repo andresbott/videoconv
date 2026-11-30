@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import InputNumber from 'primevue/inputnumber'
@@ -155,6 +155,13 @@ function pickFolder(path: string) {
     if (pickerFor.value) setValue(pickerFor.value, path, true)
 }
 
+// Cleared when the page goes away, so a run accepted afterwards does not switch
+// the tab of the page shown then (even a new page of the same pipeline).
+let mounted = true
+onBeforeUnmount(() => {
+    mounted = false
+})
+
 async function run() {
     const p = pipeline.value
     if (!p) return
@@ -170,8 +177,9 @@ async function run() {
             detail: reused ? 'This pipeline has a run waiting or running.' : undefined,
             life: 3000
         })
-        // Show the run, unless the user left this pipeline's page while it was queued.
-        if (route.name === 'pipeline' && id.value === p.id) activeTab.value = 'runs'
+        // Show the run, unless the user left this page or moved to another
+        // pipeline while it was queued.
+        if (mounted && id.value === p.id) activeTab.value = 'runs'
     } catch (err) {
         toast.add({
             severity: 'error',

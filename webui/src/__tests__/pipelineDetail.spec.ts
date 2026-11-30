@@ -196,6 +196,23 @@ describe('Pipeline page', () => {
         expect(current.query).toEqual({})
     })
 
+    it('leaves a new page of the same pipeline on the Run tab when the old one’s run is queued', async () => {
+        let queued: (v: Awaited<ReturnType<typeof api.runPipeline>>) => void = () => {}
+        vi.mocked(api.runPipeline).mockReturnValue(new Promise((resolve) => (queued = resolve)))
+        const w = await mountDetail()
+        await w.find('[data-test="prop-in"]').setValue('/videos')
+        await w.find('[data-test="run-form"]').trigger('submit')
+        await flushPromises()
+        await w.vm.$router.push({ name: 'home' })
+        await flushPromises()
+        await w.vm.$router.push('/pipelines/p1')
+        await flushPromises()
+        queued({ run: { ...done, status: 'waiting' }, reused: false })
+        await flushPromises()
+        expect(w.vm.$router.currentRoute.value.query).toEqual({})
+        expect(activeTab(w)).toBe('tab-run')
+    })
+
     it('stays on the Run tab when the run fails to start', async () => {
         vi.mocked(api.runPipeline).mockRejectedValue(new Error('boom'))
         const w = await mountDetail()
