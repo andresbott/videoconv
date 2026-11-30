@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import Button from 'primevue/button'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
@@ -25,6 +25,7 @@ import {
     useSetPipelineDefaults
 } from '@/composables/useApi'
 import { useDebouncedSave } from '@/composables/useDebouncedSave'
+import { useQueryTab } from '@/composables/useQueryTab'
 import { apiErrorMessage, apiErrorStatus } from '@/lib/apiError'
 import type { JobRun } from '@/lib/api/types'
 import { propertiesOf, VALUE_TYPE_LABELS, type PipelineProperty } from '@/lib/pipelines'
@@ -36,25 +37,13 @@ import { propertiesOf, VALUE_TYPE_LABELS, type PipelineProperty } from '@/lib/pi
 // click away. The form's state and the runs query live here, not in the tab
 // panels, so they outlive a tab switch and the runs keep polling.
 const route = useRoute()
-const router = useRouter()
 const toast = useToast()
 
 // --- The tabs ---
 
 // The open tab is in the URL (?tab=run|runs) so it can be linked to; anything
 // else is the Run tab.
-const TABS = ['run', 'runs'] as const
-type DetailTab = (typeof TABS)[number]
-
-const activeTab = computed<DetailTab>({
-    get: () => {
-        const t = route.query.tab
-        return TABS.find((x) => x === t) ?? 'run'
-    },
-    set: (tab) => {
-        if (tab !== activeTab.value) void router.replace({ query: { ...route.query, tab } })
-    }
-})
+const activeTab = useQueryTab(['run', 'runs'] as const, 'run')
 
 const id = computed(() => String(route.params.id ?? ''))
 const query = usePipeline(id)

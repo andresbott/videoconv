@@ -162,6 +162,22 @@ describe('Settings → Jobs', () => {
         expect(api.cancelJobRun).toHaveBeenCalledWith('run-1')
     })
 
+    it('keeps the open tab in the URL', async () => {
+        const w = await mountWithApp(WithToast, {}, { path: '/settings/jobs' })
+        await w.find('[data-test="tab-runs"]').trigger('click')
+        await flushPromises()
+        expect(w.vm.$router.currentRoute.value.query.tab).toBe('runs')
+    })
+
+    it('opens the Runs tab from ?tab=runs', async () => {
+        vi.mocked(api.listJobRuns).mockResolvedValue([done])
+        const w = await mountWithApp(WithToast, {}, { path: '/settings/jobs?tab=runs' })
+        expect(w.find('[role="tab"][aria-selected="true"]').attributes('data-test')).toBe(
+            'tab-runs'
+        )
+        expect(w.find('[data-test="run-run-0"]').isVisible()).toBe(true)
+    })
+
     it('opens a run’s log', async () => {
         vi.mocked(api.listJobRuns).mockResolvedValue([done])
         vi.mocked(api.getJobRunLog).mockResolvedValue('2026-11-10T09:00:01Z INFO task started\n')

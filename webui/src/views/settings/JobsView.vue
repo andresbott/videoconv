@@ -14,6 +14,7 @@ import JobRunsTable from '@/components/jobs/JobRunsTable.vue'
 import JobRunLogDialog from '@/components/jobs/JobRunLogDialog.vue'
 import JobScheduleDialog from '@/components/jobs/JobScheduleDialog.vue'
 import { useCancelJobRun, useJobRuns, useJobs, useRunJob } from '@/composables/useApi'
+import { useQueryTab } from '@/composables/useQueryTab'
 import { apiErrorMessage } from '@/lib/apiError'
 import type { JobRun } from '@/lib/api/types'
 import { formatDate } from '@/lib/format'
@@ -31,7 +32,8 @@ import {
 // with its log, and cancels the ones still going. The runs are polled while one
 // is waiting or running, so the Run button follows its progress.
 const toast = useToast()
-const activeTab = ref('jobs')
+// The open tab is in the URL (?tab=jobs|runs); anything else is the Jobs tab.
+const activeTab = useQueryTab(['jobs', 'runs'] as const, 'jobs')
 
 const jobsQuery = useJobs()
 const runsQuery = useJobRuns()
