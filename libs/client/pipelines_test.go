@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -101,5 +102,21 @@ func TestPipelines(t *testing.T) {
 	if err != nil || len(types) != 1 || types[0].Role != "transform" || !types[0].Inputs[0].Stream ||
 		types[0].Settings[0].Options[1] != "low" || types[0].Settings[0].Default != "high" {
 		t.Errorf("node types: got %+v, %v", types, err)
+	}
+}
+
+func TestGraphMarshalNormalizesNil(t *testing.T) {
+	b, err := json.Marshal(Graph{Version: 1, Nodes: []GraphNode{{ID: "a", Type: "t"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"settings":{}`, `"inputs":{}`, `"edges":[]`} {
+		if !strings.Contains(string(b), want) {
+			t.Fatalf("%s missing in %s", want, b)
+		}
+	}
+	b, _ = json.Marshal(Graph{Version: 1})
+	if !strings.Contains(string(b), `"nodes":[]`) {
+		t.Fatalf("got %s", b)
 	}
 }

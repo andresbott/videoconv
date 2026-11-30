@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"time"
@@ -44,8 +45,7 @@ type Graph struct {
 	Edges   []GraphEdge `json:"edges"`
 }
 
-// GraphNode is one node of a graph. Settings and Inputs should be non-nil
-// maps: a nil one is sent as null.
+// GraphNode is one node of a graph. Nil Settings and Inputs are sent as {}.
 type GraphNode struct {
 	ID       string   `json:"id"`
 	Type     string   `json:"type"`
@@ -54,6 +54,30 @@ type GraphNode struct {
 	Settings map[string]any `json:"settings"`
 	// Inputs holds the inline values of value inputs by port name.
 	Inputs map[string]any `json:"inputs"`
+}
+
+// MarshalJSON sends nil Settings and Inputs as empty objects.
+func (n GraphNode) MarshalJSON() ([]byte, error) {
+	type plain GraphNode
+	if n.Settings == nil {
+		n.Settings = map[string]any{}
+	}
+	if n.Inputs == nil {
+		n.Inputs = map[string]any{}
+	}
+	return json.Marshal(plain(n))
+}
+
+// MarshalJSON sends nil Nodes and Edges as empty arrays.
+func (g Graph) MarshalJSON() ([]byte, error) {
+	type plain Graph
+	if g.Nodes == nil {
+		g.Nodes = []GraphNode{}
+	}
+	if g.Edges == nil {
+		g.Edges = []GraphEdge{}
+	}
+	return json.Marshal(plain(g))
 }
 
 // Position is where a node sits on the canvas.
