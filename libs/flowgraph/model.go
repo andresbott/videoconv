@@ -22,9 +22,9 @@ func (v ValueType) valid() bool {
 	return false
 }
 
-// accepts reports whether val is a Go value of this type: a string for text
+// Accepts reports whether val is a Go value of this type: a string for text
 // and path, a bool for bool, a float64 or any Go int type for number.
-func (v ValueType) accepts(val any) bool {
+func (v ValueType) Accepts(val any) bool {
 	switch v {
 	case Text, Path:
 		_, ok := val.(string)

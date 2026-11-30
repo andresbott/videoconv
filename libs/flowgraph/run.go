@@ -140,7 +140,7 @@ func (rn *runner[T]) propertyValues(props map[string]any) (map[int]any, error) {
 			return nil, fmt.Errorf("property %q: %w", name, ErrMissingProperty)
 		}
 		vt := propertyType(rn.types[i], n)
-		if !vt.accepts(val) {
+		if !vt.Accepts(val) {
 			return nil, fmt.Errorf("property %q: expected %s, got %T", name, vt, val)
 		}
 		vals[i] = val

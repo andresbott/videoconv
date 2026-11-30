@@ -122,6 +122,7 @@ func attachApiV0(m apiMount, jobs handlers.JobsService, profiles handlers.Profil
 	m.handle(http.MethodDelete, "/pipelines/{pipelineId}", http.HandlerFunc(pl.Delete))
 	m.handle(http.MethodPost, "/pipelines/{pipelineId}/runs", http.HandlerFunc(pl.Run))
 	m.handle(http.MethodGet, "/pipelines/{pipelineId}/runs", http.HandlerFunc(pl.ListRuns))
+	m.handle(http.MethodPatch, "/pipelines/{pipelineId}/defaults", http.HandlerFunc(pl.SetDefaults))
 	m.handle(http.MethodGet, "/pipeline-node-types", http.HandlerFunc(pl.NodeTypes))
 }
 

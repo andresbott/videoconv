@@ -125,3 +125,18 @@ func TestPropertyType(t *testing.T) {
 		t.Fatalf("bare property: got %s", got)
 	}
 }
+
+func TestRegistryPropertyType(t *testing.T) {
+	r := testRegistry(t)
+	if vt, ok := r.PropertyType(Node{Type: "prop.path", Settings: map[string]any{"type": "number"}}); !ok || vt != Number {
+		t.Fatalf("typed property: got %s %t", vt, ok)
+	}
+	if vt, ok := r.PropertyType(Node{Type: "prop.path"}); !ok || vt != Path {
+		t.Fatalf("untyped property: got %s %t", vt, ok)
+	}
+	for _, typ := range []string{"src", "nope"} {
+		if _, ok := r.PropertyType(Node{Type: typ}); ok {
+			t.Fatalf("%s: reported as a property", typ)
+		}
+	}
+}

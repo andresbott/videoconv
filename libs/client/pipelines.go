@@ -208,6 +208,20 @@ func (c *Client) RunPipeline(ctx context.Context, id string, props map[string]an
 	return run, status == http.StatusOK, err
 }
 
+// SetPipelineDefaults stores values as the defaults of the named properties of
+// the pipeline; a nil value removes a property's default, a property left out
+// keeps its own. A missing pipeline is ErrNotFound; an unknown property name or
+// a value of the wrong type is ErrValidation, and then nothing is stored.
+func (c *Client) SetPipelineDefaults(ctx context.Context, id string, values map[string]any) error {
+	if values == nil {
+		values = map[string]any{}
+	}
+	body := struct {
+		Properties map[string]any `json:"properties"`
+	}{values}
+	return c.do(ctx, http.MethodPatch, pipelinePath(id)+"/defaults", body, http.StatusNoContent, nil)
+}
+
 // PipelineRuns returns the runs of the pipeline, newest first; a missing
 // pipeline is ErrNotFound.
 func (c *Client) PipelineRuns(ctx context.Context, id string) ([]JobRun, error) {

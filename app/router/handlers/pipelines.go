@@ -22,6 +22,7 @@ type PipelinesService interface {
 	Create(ctx context.Context, in pipelines.Input) (pipelines.Pipeline, error)
 	Update(ctx context.Context, id string, in pipelines.Input) (pipelines.Pipeline, error)
 	Delete(ctx context.Context, id string) error
+	SetDefaults(ctx context.Context, id string, values map[string]any) error
 	Catalogue() []pipelines.NodeType
 }
 
@@ -44,6 +45,11 @@ type PipelinesHandler struct {
 
 // pipelineRunRequest is schema PipelineRunInput.
 type pipelineRunRequest struct {
+	Properties map[string]any `json:"properties"`
+}
+
+// pipelineDefaultsRequest is schema PipelineDefaultsInput.
+type pipelineDefaultsRequest struct {
 	Properties map[string]any `json:"properties"`
 }
 
@@ -300,6 +306,26 @@ func (h *PipelinesHandler) Update(w http.ResponseWriter, r *http.Request) {
 // Delete handles DELETE /pipelines/{pipelineId}.
 func (h *PipelinesHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	if err := h.Pipelines.Delete(r.Context(), mux.Vars(r)["pipelineId"]); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// SetDefaults handles PATCH /pipelines/{pipelineId}/defaults: 204 once the
+// given property defaults are stored.
+func (h *PipelinesHandler) SetDefaults(w http.ResponseWriter, r *http.Request) {
+	var req pipelineDefaultsRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.Problems.Write(w, r, http.StatusBadRequest, SlugBadRequest, err.Error())
+		return
+	}
+	if req.Properties == nil {
+		h.Problems.WriteValidation(w, r, "invalid defaults: properties: is required",
+			problemjson.FieldError{Pointer: "/properties", Detail: "is required"})
+		return
+	}
+	if err := h.Pipelines.SetDefaults(r.Context(), mux.Vars(r)["pipelineId"], req.Properties); err != nil {
 		h.writeError(w, r, err)
 		return
 	}

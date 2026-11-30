@@ -313,6 +313,26 @@ func TestOpenAPIResponseContract(t *testing.T) {
 					specPath: "/pipelines/{pipelineId}", wantStatus: http.StatusNotFound},
 				{name: "update pipeline", method: http.MethodPut, path: pls + pl.ID, specPath: "/pipelines/{pipelineId}",
 					body: userExamplePipeline, wantStatus: http.StatusOK},
+				{name: "set pipeline defaults", method: http.MethodPatch, path: pls + pl.ID + "/defaults",
+					specPath: "/pipelines/{pipelineId}/defaults", body: `{"properties":{"in":"/videos"}}`,
+					wantStatus: http.StatusNoContent},
+				{name: "remove pipeline default", method: http.MethodPatch, path: pls + pl.ID + "/defaults",
+					specPath: "/pipelines/{pipelineId}/defaults", body: `{"properties":{"in":null}}`,
+					wantStatus: http.StatusNoContent},
+				{name: "set defaults of an invalid pipeline", method: http.MethodPatch, path: pls + draft.ID + "/defaults",
+					specPath: "/pipelines/{pipelineId}/defaults", body: `{"properties":{}}`, wantStatus: http.StatusNoContent},
+				{name: "set default of an unknown property", method: http.MethodPatch, path: pls + pl.ID + "/defaults",
+					specPath: "/pipelines/{pipelineId}/defaults", body: `{"properties":{"nope":"x"}}`,
+					wantStatus: http.StatusUnprocessableEntity},
+				{name: "set default of the wrong type", method: http.MethodPatch, path: pls + pl.ID + "/defaults",
+					specPath: "/pipelines/{pipelineId}/defaults", body: `{"properties":{"in":3}}`,
+					wantStatus: http.StatusUnprocessableEntity},
+				{name: "set defaults without properties", method: http.MethodPatch, path: pls + pl.ID + "/defaults",
+					specPath: "/pipelines/{pipelineId}/defaults", body: `{}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "set defaults malformed json", method: http.MethodPatch, path: pls + pl.ID + "/defaults",
+					specPath: "/pipelines/{pipelineId}/defaults", body: `{"properties":`, wantStatus: http.StatusBadRequest},
+				{name: "set defaults of a missing pipeline", method: http.MethodPatch, path: pls + "missing/defaults",
+					specPath: "/pipelines/{pipelineId}/defaults", body: `{"properties":{}}`, wantStatus: http.StatusNotFound},
 				{name: "update pipeline ghost node", method: http.MethodPut, path: pls + pl.ID,
 					specPath: "/pipelines/{pipelineId}", body: ghostEdgePipeline, wantStatus: http.StatusUnprocessableEntity},
 				{name: "update pipeline without graph", method: http.MethodPut, path: pls + pl.ID,
@@ -655,6 +675,8 @@ var pipelinesCases = []contractCase{
 	{method: http.MethodDelete, path: "/pipelines/x", specPath: "/pipelines/{pipelineId}"},
 	{method: http.MethodPost, path: "/pipelines/x/runs", specPath: "/pipelines/{pipelineId}/runs", body: `{}`},
 	{method: http.MethodGet, path: "/pipelines/x/runs", specPath: "/pipelines/{pipelineId}/runs"},
+	{method: http.MethodPatch, path: "/pipelines/x/defaults", specPath: "/pipelines/{pipelineId}/defaults",
+		body: `{"properties":{}}`},
 }
 
 // failingPipelines is a pipelines module whose every call fails like a broken db.
@@ -677,6 +699,10 @@ func (failingPipelines) Update(context.Context, string, pipelines.Input) (pipeli
 }
 
 func (failingPipelines) Delete(context.Context, string) error { return errors.New("db down") }
+
+func (failingPipelines) SetDefaults(context.Context, string, map[string]any) error {
+	return errors.New("db down")
+}
 
 func (failingPipelines) Catalogue() []pipelines.NodeType { return nil }
 
@@ -821,5 +847,35 @@ func TestRunPipeline(t *testing.T) {
 	rec = serve(r, http.MethodGet, "/job-runs/"+run.ID+"/log", "")
 	if !strings.Contains(rec.Body.String(), "wrote /out/movie.high.mp4") {
 		t.Errorf("log: %s", rec.Body.String())
+	}
+}
+
+// TestSetPipelineDefaults checks a stored default comes back on read, without
+// touching updatedAt, and that a 422 points at the property.
+func TestSetPipelineDefaults(t *testing.T) {
+	r := newTestRouter(t, newDeps(t), false)
+	rec := serve(r, http.MethodPost, "/pipelines", userExamplePipeline)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	var before struct {
+		ID        string `json:"id"`
+		UpdatedAt string `json:"updatedAt"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &before); err != nil {
+		t.Fatal(err)
+	}
+	rec = serve(r, http.MethodPatch, "/pipelines/"+before.ID+"/defaults", `{"properties":{"in":"/videos"}}`)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("set: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = serve(r, http.MethodGet, "/pipelines/"+before.ID, "")
+	if !strings.Contains(rec.Body.String(), `"default":"/videos"`) ||
+		!strings.Contains(rec.Body.String(), `"updatedAt":"`+before.UpdatedAt+`"`) {
+		t.Errorf("get: %s", rec.Body.String())
+	}
+	rec = serve(r, http.MethodPatch, "/pipelines/"+before.ID+"/defaults", `{"properties":{"in":true}}`)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"/properties/in"`) {
+		t.Errorf("wrong type: got %d %s, want a 422 pointing at /properties/in", rec.Code, rec.Body.String())
 	}
 }

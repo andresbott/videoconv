@@ -112,7 +112,7 @@ func (v *validator[T]) checkSetting(i int, s Setting) {
 		return
 	}
 	if s.Kind == KindValue {
-		if vt := propertyType(v.types[i], v.g.Nodes[i]); !vt.accepts(val) {
+		if vt := propertyType(v.types[i], v.g.Nodes[i]); !vt.Accepts(val) {
 			v.add(ptr, "setting %q: expected %s, got %T", s.Name, vt, val)
 		}
 		return
@@ -280,7 +280,7 @@ func (v *validator[T]) checkValueInput(i int, p Port) {
 	switch {
 	case len(in) == 0 && inline == nil:
 		v.add(ptr, "value input %q has no wire and no value", p.Name)
-	case inline != nil && !ValueType(p.Type).accepts(inline):
+	case inline != nil && !ValueType(p.Type).Accepts(inline):
 		v.add(ptr, "value input %q: expected %s, got %T", p.Name, p.Type, inline)
 	}
 }

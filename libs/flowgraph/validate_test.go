@@ -213,8 +213,8 @@ func TestValueTypeAccepts(t *testing.T) {
 		{Bool, true, true}, {Bool, "true", false},
 	}
 	for _, tc := range cases {
-		if got := tc.vt.accepts(tc.val); got != tc.want {
-			t.Errorf("%s.accepts(%#v) = %t, want %t", tc.vt, tc.val, got, tc.want)
+		if got := tc.vt.Accepts(tc.val); got != tc.want {
+			t.Errorf("%s.Accepts(%#v) = %t, want %t", tc.vt, tc.val, got, tc.want)
 		}
 	}
 }

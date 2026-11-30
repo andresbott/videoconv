@@ -83,6 +83,17 @@ func (r *Registry[T]) Type(id string) (NodeType[T], bool) {
 	return r.types[i], true
 }
 
+// PropertyType returns the value type of n when n is a property node: its
+// "type" setting when that is a ValueType, else the type's default. ok is
+// false when n's type is unknown or not a property type.
+func (r *Registry[T]) PropertyType(n Node) (vt ValueType, ok bool) {
+	t, ok := r.Type(n.Type)
+	if !ok || t.Role != RoleProperty {
+		return "", false
+	}
+	return propertyType(t, n), true
+}
+
 func checkType[T any](t NodeType[T]) error {
 	if t.ID == "" {
 		return errors.New("empty id")

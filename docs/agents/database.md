@@ -71,7 +71,9 @@ through private structs (`docJSON`) with the wire-shaped tags, so the stored doc
 unique index, checked like the profiles' (`checkNameFree` + `insertErr`). Nothing is seeded. Validity is **computed on
 every read** from the catalogue (`problems`), never stored: a graph with problems still saves, and a node type
 removed from the catalogue shows up as a problem on its node, not as an error. Only the name, the description and the
-document shape (version, node and edge ids, edge endpoints) are rejected on write.
+document shape (version, node and edge ids, edge endpoints) are rejected on write. `SetDefaults` (`defaults.go`) is the one partial write: in one transaction (the row read
+`FOR UPDATE` where the database supports it) it rewrites the property nodes' `default` setting in the graph column
+and nothing else, so `updated_at` stays.
 
 ## Library-owned tables: the jobs of `internal/jobs`
 

@@ -581,6 +581,38 @@ paths:
         '500':
           $ref: '#/components/responses/Internal'
 
+  /pipelines/{pipelineId}/defaults:
+    parameters:
+      - $ref: '#/components/parameters/PipelineId'
+    patch:
+      operationId: setPipelineDefaults
+      tags: [pipelines]
+      summary: Set property defaults
+      description: >
+        Stores the given values as the defaults of the named property nodes
+        (every property node with that name); a `null` removes the default.
+        Properties not named are left as they are, and the pipeline's
+        `updatedAt` does not change. Allowed on a pipeline with problems. An
+        unknown property name or a value that does not match the property's
+        type is a `422` on `/properties/{name}`, and nothing is stored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineDefaultsInput'
+      responses:
+        '204':
+          description: The defaults were stored.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/Internal'
+
   /pipeline-node-types:
     get:
       operationId: listPipelineNodeTypes
@@ -1207,6 +1239,20 @@ components:
           type: object
           description: Property values by property name; a missing one uses the property's default.
           additionalProperties: true
+
+    PipelineDefaultsInput:
+      type: object
+      additionalProperties: false
+      required: [properties]
+      properties:
+        properties:
+          type: object
+          description: >
+            New defaults by property name: a string for `text` and `path`, a
+            number for `number`, a boolean for `bool`, or `null` to remove the
+            default.
+          additionalProperties:
+            type: [string, number, boolean, 'null']
 
     NodeTypeList:
       type: object

@@ -52,6 +52,10 @@ func pipelinesServer(t *testing.T, body *string) http.Handler {
 			writeJSON(w, http.StatusOK, `{"items":[{"id":"r1","job":"pipeline","pipelineId":"pl1","status":"complete","queuedAt":"2026-01-02T03:04:05Z"}]}`)
 		case "GET /api/v0/pipelines/gone/runs":
 			writeProblem(w, http.StatusNotFound, "not_found", "pipeline gone not found")
+		case "PATCH /api/v0/pipelines/pl1/defaults":
+			w.WriteHeader(http.StatusNoContent)
+		case "PATCH /api/v0/pipelines/bad/defaults":
+			writeProblem(w, http.StatusUnprocessableEntity, "validation_error", "invalid defaults")
 		case "GET /api/v0/pipeline-node-types":
 			writeJSON(w, http.StatusOK, nodeTypesJSON)
 		default:
@@ -119,6 +123,17 @@ func TestPipelines(t *testing.T) {
 	}
 	if _, err := c.PipelineRuns(ctx, "gone"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("runs of a missing pipeline: got %v", err)
+	}
+
+	if err := c.SetPipelineDefaults(ctx, "pl1", nil); err != nil || body != `{"properties":{}}` {
+		t.Errorf("set no defaults: %v; body %s", err, body)
+	}
+	if err := c.SetPipelineDefaults(ctx, "pl1", map[string]any{"in": "/v", "n": nil}); err != nil ||
+		body != `{"properties":{"in":"/v","n":null}}` {
+		t.Errorf("set defaults: %v; body %s", err, body)
+	}
+	if err := c.SetPipelineDefaults(ctx, "bad", map[string]any{"x": 1}); !errors.Is(err, ErrValidation) {
+		t.Errorf("bad defaults: got %v, want ErrValidation", err)
 	}
 
 	types, err := c.PipelineNodeTypes(ctx)

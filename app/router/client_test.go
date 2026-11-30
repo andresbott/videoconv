@@ -162,6 +162,18 @@ func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client) {
 		got.Graph.Nodes[3].Inputs["folder"] != "/out" {
 		t.Errorf("get pipeline: got %+v, %v", got, err)
 	}
+	if err := c.SetPipelineDefaults(ctx, p.ID, map[string]any{"in": "/defaults"}); err != nil {
+		t.Errorf("set defaults: %v", err)
+	}
+	if got, err := c.Pipeline(ctx, p.ID); err != nil || got.Graph.Nodes[0].Settings["default"] != "/defaults" {
+		t.Errorf("default not stored: got %+v, %v", got, err)
+	}
+	if err := c.SetPipelineDefaults(ctx, p.ID, map[string]any{"in": 1}); !errors.Is(err, client.ErrValidation) {
+		t.Errorf("default of the wrong type: got %v, want ErrValidation", err)
+	}
+	if err := c.SetPipelineDefaults(ctx, "missing", nil); !errors.Is(err, client.ErrNotFound) {
+		t.Errorf("defaults of a missing pipeline: got %v, want ErrNotFound", err)
+	}
 	run, reused, err := c.RunPipeline(ctx, p.ID, map[string]any{"in": "/videos"})
 	if err != nil || reused || run.PipelineID != p.ID {
 		t.Errorf("run pipeline: got %+v reused %v, %v", run, reused, err)
