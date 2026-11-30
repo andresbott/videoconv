@@ -10,12 +10,12 @@ import TabList from 'primevue/tablist'
 import TabPanel from 'primevue/tabpanel'
 import TabPanels from 'primevue/tabpanels'
 import Tabs from 'primevue/tabs'
-import Tag from 'primevue/tag'
 import ToggleSwitch from 'primevue/toggleswitch'
 import { useToast } from 'primevue/usetoast'
 import FolderPickerDialog from '@/components/files/FolderPickerDialog.vue'
 import JobRunLogDialog from '@/components/jobs/JobRunLogDialog.vue'
 import JobRunsTable from '@/components/jobs/JobRunsTable.vue'
+import PipelineStatusTags from '@/components/pipelines/PipelineStatusTags.vue'
 import {
     useCancelJobRun,
     useNodeTypes,
@@ -226,8 +226,7 @@ async function cancel(runId: string) {
                 <div class="title-block">
                     <h1 class="page-title" data-test="pipeline-title">
                         {{ pipeline.name }}
-                        <Tag v-if="pipeline.valid" value="Valid" severity="success" />
-                        <Tag v-else value="Invalid" severity="warn" />
+                        <PipelineStatusTags :valid="pipeline.valid" :last-run="pipeline.lastRun" />
                     </h1>
                     <p v-if="pipeline.description" class="page-sub">{{ pipeline.description }}</p>
                 </div>

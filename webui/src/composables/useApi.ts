@@ -32,7 +32,7 @@ import type {
     PipelineInput,
     ProfileInput
 } from '@/lib/api/types'
-import { hasActiveRuns } from '@/lib/jobs'
+import { hasActiveRuns, isActiveStatus } from '@/lib/jobs'
 
 // How often the runs are refetched while one is active, and a run's open log.
 const JOB_RUNS_POLL_MS = 1000
@@ -98,11 +98,17 @@ export function useRunJob() {
     })
 }
 
+// Cancels a run; the runs are refetched, and so are the pipelines, whose last
+// run it may be.
 export function useCancelJobRun() {
     const qc = useQueryClient()
     return useMutation({
         mutationFn: (id: string) => cancelJobRun(id),
-        onSettled: () => qc.invalidateQueries({ queryKey: queryKeys.jobRuns })
+        onSettled: () =>
+            Promise.all([
+                qc.invalidateQueries({ queryKey: queryKeys.jobRuns }),
+                qc.invalidateQueries({ queryKey: queryKeys.pipelines })
+            ])
     })
 }
 
@@ -172,17 +178,30 @@ export function useDeleteProfile() {
     })
 }
 
-// The pipelines (without their graphs).
+// The pipelines (without their graphs), each with its last run; polled while
+// one of those runs is waiting or running, so the status follows it.
 export function usePipelines() {
-    return useQuery({ queryKey: queryKeys.pipelines, queryFn: listPipelines })
+    return useQuery({
+        queryKey: queryKeys.pipelines,
+        queryFn: listPipelines,
+        refetchInterval: (query) =>
+            (query.state.data ?? []).some((p) => isActiveStatus(p.lastRun?.status))
+                ? JOB_RUNS_POLL_MS
+                : false,
+        refetchIntervalInBackground: false
+    })
 }
 
-// One pipeline with its graph and problems.
+// One pipeline with its graph, problems and last run; polled while that run
+// is waiting or running.
 export function usePipeline(id: MaybeRefOrGetter<string>) {
     return useQuery({
         queryKey: computed(() => queryKeys.pipeline(toValue(id))),
         queryFn: () => getPipeline(toValue(id)),
-        enabled: computed(() => toValue(id) !== '')
+        enabled: computed(() => toValue(id) !== ''),
+        refetchInterval: (query) =>
+            isActiveStatus(query.state.data?.lastRun?.status) ? JOB_RUNS_POLL_MS : false,
+        refetchIntervalInBackground: false
     })
 }
 
@@ -285,17 +304,19 @@ export function usePipelineRuns(id: MaybeRefOrGetter<string>) {
 }
 
 // Runs a pipeline; its runs (and every run list) are refetched whether the
-// run was queued or reused, and so is the pipeline list (it will show each
-// pipeline's last run); exact, so the open pipeline itself is not refetched.
+// run was queued or reused, and so are the pipeline list and that pipeline,
+// which show its last run. The Run form survives the refetch: it resets only
+// when the property names or types change.
 export function useRunPipeline() {
     const qc = useQueryClient()
     return useMutation({
         mutationFn: ({ id, properties }: { id: string; properties: Record<string, unknown> }) =>
             runPipeline(id, properties),
-        onSettled: () =>
+        onSettled: (_data, _err, { id }) =>
             Promise.all([
                 qc.invalidateQueries({ queryKey: queryKeys.jobRuns }),
-                qc.invalidateQueries({ queryKey: queryKeys.pipelines, exact: true })
+                qc.invalidateQueries({ queryKey: queryKeys.pipelines, exact: true }),
+                qc.invalidateQueries({ queryKey: queryKeys.pipeline(id), exact: true })
             ])
     })
 }

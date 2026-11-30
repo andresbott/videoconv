@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import Toast from 'primevue/toast'
@@ -308,5 +308,80 @@ describe('Home → Pipelines', () => {
         expect(api.deletePipeline).toHaveBeenCalledWith('a1')
         // the row click must not have navigated
         expect(w.vm.$router.currentRoute.value.name).not.toBe('pipeline-editor')
+    })
+})
+
+describe('Home → Pipelines → run status', () => {
+    beforeEach(() => {
+        vi.resetAllMocks()
+        document.body.innerHTML = ''
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    })
+    afterEach(() => vi.useRealTimers())
+
+    const status = (w: Awaited<ReturnType<typeof mountWithApp>>, id: string) =>
+        w.find(`[data-test="pipeline-status-${id}"]`)
+
+    it('shows only Valid or Invalid for a pipeline that never ran', async () => {
+        vi.mocked(api.listPipelines).mockResolvedValue([good, bad])
+        const w = await mountWithApp(Host)
+        expect(status(w, 'a1').find('[data-test="validity"]').text()).toBe('Valid')
+        expect(status(w, 'a1').find('[data-test="last-run-status"]').exists()).toBe(false)
+        expect(status(w, 'b2').find('[data-test="validity"]').text()).toBe('Invalid')
+        expect(status(w, 'b2').find('[data-test="last-run-status"]').exists()).toBe(false)
+        // nothing to follow: no polling
+        await vi.advanceTimersByTimeAsync(3000)
+        expect(api.listPipelines).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+        ['complete', 'complete'],
+        ['failed', 'failed'],
+        ['canceled', 'canceled']
+    ] as const)(
+        'shows the last run beside the validity, from running to %s without a reload',
+        async (end, label) => {
+            const endedAt = '2026-11-30T10:05:00Z'
+            vi.mocked(api.listPipelines)
+                .mockResolvedValueOnce([{ ...good, lastRun: { id: 'r1', status: 'running' } }, bad])
+                .mockResolvedValue([{ ...good, lastRun: { id: 'r1', status: end, endedAt } }, bad])
+            const w = await mountWithApp(Host)
+            expect(status(w, 'a1').find('[data-test="validity"]').text()).toBe('Valid')
+            expect(status(w, 'a1').find('[data-test="last-run-status"]').text()).toBe('running')
+
+            await vi.advanceTimersByTimeAsync(1000)
+            await flushPromises()
+            const tag = status(w, 'a1').find('[data-test="last-run-status"]')
+            expect(tag.text()).toBe(label)
+            expect(tag.attributes('title')).toContain('Last run ended')
+            expect(status(w, 'b2').find('[data-test="last-run-status"]').exists()).toBe(false)
+
+            // the run ended: polling stops
+            const calls = vi.mocked(api.listPipelines).mock.calls.length
+            await vi.advanceTimersByTimeAsync(3000)
+            expect(api.listPipelines).toHaveBeenCalledTimes(calls)
+        }
+    )
+
+    it('shows a queued run and refetches the list after a run', async () => {
+        vi.mocked(api.listPipelines)
+            .mockResolvedValueOnce([good])
+            .mockResolvedValue([{ ...good, lastRun: { id: 'r1', status: 'waiting' } }])
+        vi.mocked(api.runPipeline).mockResolvedValue({
+            run: {
+                id: 'r1',
+                job: 'pipeline',
+                pipelineId: 'a1',
+                status: 'waiting',
+                queuedAt: '2026-11-30T10:00:00Z'
+            },
+            reused: false
+        })
+        const w = await mountWithApp(Host)
+        await w.find('[data-test="run-pipeline-a1"]').trigger('click')
+        await flushPromises()
+        const tag = status(w, 'a1').find('[data-test="last-run-status"]')
+        expect(tag.text()).toBe('queued')
+        expect(tag.attributes('title')).toBe('Last run')
     })
 })

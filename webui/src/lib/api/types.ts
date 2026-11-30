@@ -152,6 +152,16 @@ export interface Pipeline {
     problems: GraphProblem[]
     createdAt: string
     updatedAt: string
+    lastRun?: PipelineLastRun
+}
+
+// A pipeline's latest run; absent when it never ran or its runs left the
+// server's history. The full run is GET /job-runs/{id}.
+export interface PipelineLastRun {
+    id: string
+    status: JobRunStatus
+    // Absent until the run ends.
+    endedAt?: string
 }
 
 // A pipeline as listed by GET /pipelines, without its graph.
@@ -162,6 +172,7 @@ export interface PipelineListItem {
     nodeCount: number
     valid: boolean
     updatedAt: string
+    lastRun?: PipelineLastRun
 }
 
 export interface NodePort {

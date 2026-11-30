@@ -3,11 +3,11 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
-import Tag from 'primevue/tag'
 import Toast from 'primevue/toast'
 import { useConfirm } from 'primevue/useconfirm'
 import { useToast } from 'primevue/usetoast'
 import NewPipelineDialog from '@/components/pipelines/NewPipelineDialog.vue'
+import PipelineStatusTags from '@/components/pipelines/PipelineStatusTags.vue'
 import {
     useDeletePipeline,
     useDuplicatePipeline,
@@ -196,9 +196,8 @@ function askDelete(p: PipelineListItem) {
                             </RouterLink>
                         </td>
                         <td class="muted">{{ p.description }}</td>
-                        <td>
-                            <Tag v-if="p.valid" value="Valid" severity="success" />
-                            <Tag v-else value="Invalid" severity="warn" />
+                        <td :data-test="`pipeline-status-${p.id}`">
+                            <PipelineStatusTags :valid="p.valid" :last-run="p.lastRun" />
                         </td>
                         <td class="muted">{{ formatDate(p.updatedAt) }}</td>
                         <td class="actions">

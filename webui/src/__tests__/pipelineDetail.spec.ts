@@ -402,3 +402,86 @@ describe('Pipeline page', () => {
         })
     })
 })
+
+describe('Pipeline page → run status badge', () => {
+    beforeEach(() => {
+        vi.resetAllMocks()
+        document.body.innerHTML = ''
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        vi.mocked(api.listNodeTypes).mockResolvedValue(nodeTypes)
+        vi.mocked(api.listPipelineRuns).mockResolvedValue([done])
+    })
+    afterEach(() => vi.useRealTimers())
+
+    const title = (w: Awaited<ReturnType<typeof mountDetail>>) =>
+        w.find('[data-test="pipeline-title"]')
+
+    it('shows only Valid when the pipeline never ran', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(pipeline())
+        const w = await mountDetail()
+        expect(title(w).find('[data-test="validity"]').text()).toBe('Valid')
+        expect(title(w).find('[data-test="last-run-status"]').exists()).toBe(false)
+    })
+
+    it('shows the last run beside the validity and follows it until it ends', async () => {
+        vi.mocked(api.getPipeline)
+            .mockResolvedValueOnce(pipeline({ lastRun: { id: 'r2', status: 'running' } }))
+            .mockResolvedValue(
+                pipeline({
+                    lastRun: { id: 'r2', status: 'canceled', endedAt: '2026-11-30T10:05:00Z' }
+                })
+            )
+        const w = await mountDetail()
+        expect(title(w).find('[data-test="validity"]').text()).toBe('Valid')
+        expect(title(w).find('[data-test="last-run-status"]').text()).toBe('running')
+
+        await vi.advanceTimersByTimeAsync(1000)
+        await flushPromises()
+        const tag = title(w).find('[data-test="last-run-status"]')
+        expect(tag.text()).toBe('canceled')
+        expect(tag.attributes('title')).toContain('Last run ended')
+
+        const calls = vi.mocked(api.getPipeline).mock.calls.length
+        await vi.advanceTimersByTimeAsync(3000)
+        expect(api.getPipeline).toHaveBeenCalledTimes(calls)
+    })
+
+    it('refetches the badge after a run without resetting the form', async () => {
+        // a stored default, so the run needs no edit (whose save refetches too)
+        const g = graph()
+        const inNode = g.nodes.find((n) => n.settings.name === 'in')!
+        inNode.settings = { ...inNode.settings, default: '/videos' }
+        vi.mocked(api.getPipeline)
+            .mockResolvedValueOnce(pipeline({ graph: g }))
+            .mockResolvedValue(pipeline({ graph: g, lastRun: { id: 'r2', status: 'waiting' } }))
+        vi.mocked(api.runPipeline).mockResolvedValue({
+            run: { ...done, id: 'r2', status: 'waiting' },
+            reused: false
+        })
+        const w = await mountDetail()
+        await w.find('[data-test="run-form"]').trigger('submit')
+        await flushPromises()
+        expect(api.setPipelineDefaults).not.toHaveBeenCalled()
+        expect(title(w).find('[data-test="last-run-status"]').text()).toBe('queued')
+        await w.find('[data-test="tab-run"]').trigger('click')
+        await flushPromises()
+        expect((w.find('[data-test="prop-in"]').element as HTMLInputElement).value).toBe('/videos')
+    })
+
+    it('refetches the badge after a cancel', async () => {
+        const running: JobRun = { ...done, id: 'r2', status: 'running', endedAt: undefined }
+        vi.mocked(api.listPipelineRuns).mockResolvedValue([running])
+        vi.mocked(api.cancelJobRun).mockResolvedValue(undefined)
+        vi.mocked(api.getPipeline)
+            .mockResolvedValueOnce(pipeline({ lastRun: { id: 'r2', status: 'running' } }))
+            .mockResolvedValue(
+                pipeline({
+                    lastRun: { id: 'r2', status: 'canceled', endedAt: '2026-11-30T10:05:00Z' }
+                })
+            )
+        const w = await mountDetail('/pipelines/p1?tab=runs')
+        await w.find('[data-test="cancel-r2"]').trigger('click')
+        await flushPromises()
+        expect(title(w).find('[data-test="last-run-status"]').text()).toBe('canceled')
+    })
+})
