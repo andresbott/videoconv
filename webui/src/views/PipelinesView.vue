@@ -114,7 +114,6 @@ function askDelete(p: PipelineListItem) {
                     <tr>
                         <th>Name</th>
                         <th>Description</th>
-                        <th class="num">Nodes</th>
                         <th>Status</th>
                         <th>Updated</th>
                         <th class="actions-col"><span class="sr-only">Actions</span></th>
@@ -122,7 +121,7 @@ function askDelete(p: PipelineListItem) {
                 </thead>
                 <tbody>
                     <tr v-if="!query.isLoading.value && !pipelines.length">
-                        <td colspan="6" class="empty">
+                        <td colspan="5" class="empty">
                             No pipelines yet. Create one with <strong>New pipeline</strong>.
                         </td>
                     </tr>
@@ -144,7 +143,6 @@ function askDelete(p: PipelineListItem) {
                             </RouterLink>
                         </td>
                         <td class="muted">{{ p.description }}</td>
-                        <td class="num">{{ p.nodeCount }}</td>
                         <td>
                             <Tag v-if="p.valid" value="Valid" severity="success" />
                             <Tag v-else value="Invalid" severity="warn" />
@@ -253,10 +251,6 @@ function askDelete(p: PipelineListItem) {
 .pipeline-link:hover,
 .pipeline-link:focus-visible {
     text-decoration: underline;
-}
-.num {
-    text-align: right;
-    font-variant-numeric: tabular-nums;
 }
 .muted {
     color: var(--app-text-muted);

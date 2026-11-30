@@ -40,7 +40,7 @@ already catalogued with a direction in `TODO.md`. Layering and decisions: [archi
 | SQLite (default) / Postgres persistence | Implemented | `github.com/go-bumbu/db/gormdb` — [database.md](database.md) |
 | Versioned schema migrations | Not implemented | tempo migrates its own tables at startup |
 | Vue web UI, embedded in the binary | Implemented | `webui/`, `app/spa` — [web-ui.md](web-ui.md) |
-| Web UI home page: the pipelines | Implemented, experimental | `webui/src/views/PipelinesView.vue` (`/`): a table of every pipeline (name, description, nodes, valid / invalid, updated) with **New pipeline**, edit graph, duplicate and delete; a row opens the pipeline's page |
+| Web UI home page: the pipelines | Implemented, experimental | `webui/src/views/PipelinesView.vue` (`/`): a table of every pipeline (name, description, valid / invalid, updated) with **New pipeline**, edit graph, duplicate and delete; a row opens the pipeline's page |
 | Web UI pipeline page | Implemented, experimental | `webui/src/views/PipelineDetailView.vue` (`/pipelines/:id`): name, description, validity, a run form with a field per property (filled with its default) and **Run**, the pipeline's runs with cancel and log, **Edit graph** (duplicate is on the home page) |
 | Web UI settings: theme, light / dark / auto mode | Implemented, per device | `webui/src/views/settings/`; kept in `localStorage`, no user settings API |
 | Web UI settings: Profiles | Implemented | `webui/src/views/settings/ProfilesView.vue`, `components/profiles/ProfileDialog.vue`, `lib/profiles.ts`: list, create, edit, delete conversion profiles |

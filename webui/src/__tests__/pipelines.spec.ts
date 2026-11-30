@@ -55,11 +55,24 @@ describe('Home → Pipelines', () => {
         const w = await mountWithApp(Host)
         const row = w.find('[data-test="pipeline-a1"]')
         expect(row.text()).toContain('Reencode all')
-        expect(row.find('td.num').text()).toBe('3')
         expect(row.text()).not.toContain('Invalid')
         const other = w.find('[data-test="pipeline-b2"]')
         expect(other.text()).toContain('Half done')
         expect(other.text()).toContain('Invalid')
+    })
+
+    it('has no Nodes column', async () => {
+        const w = await mountWithApp(Host)
+        const headers = w.findAll('thead th').map((th) => th.text())
+        expect(headers).toEqual(['Name', 'Description', 'Status', 'Updated', 'Actions'])
+        expect(w.find('[data-test="pipeline-a1"]').findAll('td')).toHaveLength(headers.length)
+    })
+
+    it('spans every column with the empty-list hint', async () => {
+        vi.mocked(api.listPipelines).mockResolvedValue([])
+        const w = await mountWithApp(Host)
+        const columns = w.findAll('thead th').length
+        expect(w.find('td.empty').attributes('colspan')).toBe(String(columns))
     })
 
     it('is the home page, with a count of the pipelines and the invalid ones', async () => {
