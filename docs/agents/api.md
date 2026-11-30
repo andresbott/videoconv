@@ -22,6 +22,9 @@ spec documents no `401` or `403`.
 | `GET /api/v0/job-runs/{runId}/log` | `text/plain`, the last `?tail=` lines (1–1000, default 1000) |
 | `GET` / `POST /api/v0/profiles` | the conversion profiles, ordered by name; create one: `201` + `Location`, `422` with one field error per broken rule (a duplicate name is a `422` on `/name`) |
 | `GET` / `PUT` / `DELETE /api/v0/profiles/{profileId}` | one profile; `PUT` replaces every setting (the numbers of other quality modes are cleared); delete, `204` |
+| `GET` / `POST /api/v0/pipelines` | the pipelines (without graph), ordered by name then id; create one (experimental): `201` + `Location`, a missing `graph` is an empty one, `422` only for the name, the description length and the document shape |
+| `GET` / `PUT` / `DELETE /api/v0/pipelines/{pipelineId}` | one pipeline with its graph, `valid` and `problems` (computed on read); `PUT` replaces name, description and graph; delete, `204` |
+| `GET /api/v0/pipeline-node-types` | the catalogue of node types (ports and settings); only the mock nodes ship |
 
 Run and schedule ids are tempo's UUID strings, profile ids the profiles module's; a malformed one is a `404`, like
 an unknown one.
@@ -64,11 +67,15 @@ an unknown one.
 | a `tail` that is not one integer from 1 to 1000 | 400 | `bad_request` |
 | `jobs.*ValidationError` (`WriteValidation`, pointer `/<field>`) | 422 | `validation_error` |
 | `profiles.*ValidationError` (one pointer `/<field>` per broken rule) | 422 | `validation_error` |
+| `pipelines.ErrNotFound` (an unknown or malformed id) | 404 | `not_found` |
+| `pipelines.*ValidationError` (pointer `/<field>`, e.g. `/name`, `/graph/edges/0/to/node`) | 422 | `validation_error` |
 | anything else | 500 | `internal` |
 
 The jobs handler maps every `internal/jobs` error in one place, `JobsHandler.writeError`
 (`app/router/handlers/jobs.go`); the profiles handler likewise in `ProfilesHandler.writeError`
-(`app/router/handlers/profiles.go`).
+(`app/router/handlers/profiles.go`) and the pipelines handler in `PipelinesHandler.writeError`
+(`app/router/handlers/pipelines.go`). A graph that breaks rules other than the document shape is saved, not a `422`:
+the broken rules come back as `problems` (`{pointer, detail}`) and `valid` is false.
 
 ## Adding or changing an endpoint
 

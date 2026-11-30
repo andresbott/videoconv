@@ -24,14 +24,18 @@ already catalogued with a direction in `TODO.md`. Layering and decisions: [archi
 | Jobs across several server processes | Not implemented | one process per database and log directory: tempo's queue and scheduler hold within one process |
 | Request logging, panic recovery, Prometheus request metrics | Implemented | `go-bumbu/http/middleware` wrapping the whole router in `router.New`; metrics only with `Observability.Enabled`, labelled by gorilla route template (`reportRoute`), `unmatched` for 404/405 |
 | Conversion profiles: CRUD, validation, two starter profiles | Implemented | `internal/profiles` (table `profiles`): codec (H.265), encoder (software / VAAPI / NVENC), container (MKV / MP4), quality mode (bitrate by height / fixed bitrate / quality level), max height, H.265 profile, copy subtitles (off for MP4); starters "H.265 VAAPI" and "H.265 NVENC" seeded only when the table is created |
+| Pipelines: CRUD of named node graphs, validity computed on read | Implemented, experimental | `internal/pipelines` (table `pipelines`, the graph is one JSON document); `GET`/`POST /pipelines`, `GET`/`PUT`/`DELETE /pipelines/{pipelineId}`; a graph breaking rules is saved with `problems` and `valid: false` |
+| Pipeline engine: graph model, validation, sequential runner | Implemented | `libs/flowgraph`, agnostic of video; run by `pipelines.Service.Run` |
+| Pipeline node types: the mock nodes | Implemented, experimental | `internal/pipelines/nodes.go`, `GET /pipeline-node-types`; the mock nodes (property, load folder, re-encode, container, save folder) ship and do no real work; pipelines built from them carry no compatibility promise |
+| Running a pipeline | Not exposed yet | `Service.Run` exists but has no endpoint; jobs will run pipelines |
 | Turning a profile into an ffmpeg command | Not implemented yet | comes with the transcode job; the audio is meant to be copied, no audio settings yet |
-| REST API `/api/v0`: `info`, jobs, job runs, schedules, profiles | Implemented | `app/router/api_v0.go` — [api.md](api.md) |
+| REST API `/api/v0`: `info`, jobs, job runs, schedules, profiles, pipelines | Implemented | `app/router/api_v0.go` — [api.md](api.md) |
 | Authentication, users, tenants, API keys | Not implemented, by design | single-user app behind your own network boundary — [architecture.md](architecture.md) |
 | RFC 9457 problem+json errors, masked in production | Implemented | `go-bumbu/http/problemjson`; `Env.Production` |
 | Request ids, unmasked problem log | Implemented | `withRequestID` (`app/router/requestid.go`): `req-id` in the request log = problem `reference` = `Request-Id` response header; `logProblem` logs every problem in full |
 | Client ip behind a reverse proxy | Implemented | `Server.TrustedProxies` → `middleware.ClientIPFromXFF`; empty logs the direct peer |
 | OpenAPI contract tests + spectral lint | Implemented | `app/router/openapi_test.go`, `make spec-lint` |
-| Go API client | Implemented | `libs/client` (`Info`, the jobs, the profiles) |
+| Go API client | Implemented | `libs/client` (`Info`, the jobs, the profiles; no pipelines yet) |
 | SQLite (default) / Postgres persistence | Implemented | `github.com/go-bumbu/db/gormdb` — [database.md](database.md) |
 | Versioned schema migrations | Not implemented | tempo migrates its own tables at startup |
 | Vue web UI, embedded in the binary | Implemented | `webui/`, `app/spa` — [web-ui.md](web-ui.md) |

@@ -26,11 +26,11 @@ Start here, then read the topic doc for the area you change:
                app/router/handlers   HTTP ⇄ module translation, wire structs
                app/spa  app/logger  app/metainfo
                  │
-               internal/jobs  internal/profiles                  business modules
+               internal/jobs  internal/profiles  internal/pipelines     business modules
                internal/ffmpegtranscode  internal/ffprobe  internal/tmpl
                                                    media packages, kept from the CLI, not wired yet
                  │
-               libs/client                                       foundation
+               libs/client  libs/flowgraph                       foundation
                (external: go-bumbu/db/gormdb, go-bumbu/http (middleware, problemjson, spa), go-bumbu/config, go-bumbu/tempo, ...)
 
 Dependencies only point down: `app/` → `internal/` → `libs/`. `.go-deps-view.config` lays the graph out along these
@@ -41,8 +41,8 @@ tiers for [go-deps-view](https://github.com/candy-tools/go-deps-view); nothing e
   package, one file per area. If a handler starts deciding *business* rules, the rule belongs in a module.
 - **`internal/<module>` owns one concern: its logic, its tables, a small public API.** Modules never import `app/`
   and never import each other. When a module needs another's capability it declares a small interface and `app/`
-  passes the implementation in. `internal/jobs` and `internal/profiles` (the conversion
-  profiles, the first module with a table of its own) are the wired modules today.
+  passes the implementation in. `internal/jobs`, `internal/profiles` (the conversion
+  profiles, the first module with a table of its own) and `internal/pipelines` are the wired modules today.
 - **The media packages are kept, not wired.** `internal/ffprobe` (runs `ffprobe` and parses its output),
   `internal/ffmpegtranscode` (builds and runs an `ffmpeg` command) and `internal/tmpl` (loads and renders the
   conversion templates, samples in `zarf/templates/`) come from the old CLI. Nothing in `app/` imports them yet; the
@@ -86,6 +86,11 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   transcode job replaces it). A job has at most one waiting or running run (manual runs and schedule fires alike),
   so a schedule cannot pile runs up in the queue. The jobs API (`/jobs`, `/job-runs`) is the app's API, not an ops
   port, because the web UI drives it.
+- **Pipelines: the graph is one JSON document, validity is computed on read, the generic engine lives in libs**
+  (2026-11-30, experimental): `internal/pipelines` stores a pipeline's graph as a JSON document and recomputes
+  `valid` and `problems` on every read, so saving never fails for a broken rule (only the name and the document
+  shape are a `422`). The engine (model, validation, runner) is `libs/flowgraph`, with no video words; the node
+  catalogue is the module's. Only mock nodes ship, and pipelines built from them carry no compatibility promise.
 
 ## Known debt
 

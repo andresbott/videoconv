@@ -1,0 +1,315 @@
+package handlers
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/AndresBott/videoconv/internal/pipelines"
+	fg "github.com/AndresBott/videoconv/libs/flowgraph"
+	"github.com/go-bumbu/http/problemjson"
+	"github.com/gorilla/mux"
+)
+
+// PipelinesService is what the pipelines handler needs from the internal/pipelines module.
+type PipelinesService interface {
+	List(ctx context.Context) ([]pipelines.Summary, error)
+	Get(ctx context.Context, id string) (pipelines.Pipeline, error)
+	Create(ctx context.Context, in pipelines.Input) (pipelines.Pipeline, error)
+	Update(ctx context.Context, id string, in pipelines.Input) (pipelines.Pipeline, error)
+	Delete(ctx context.Context, id string) error
+	Catalogue() []pipelines.NodeType
+}
+
+// PipelinesHandler translates the /pipelines and /pipeline-node-types HTTP API
+// into calls to the pipelines module.
+type PipelinesHandler struct {
+	Pipelines PipelinesService
+	Problems  *problemjson.Writer
+	Logger    *slog.Logger
+}
+
+// pipelineRequest is schemas PipelineCreate and PipelineUpdate.
+type pipelineRequest struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Graph       *graphDocument `json:"graph"`
+}
+
+// graphDocument is schema Graph.
+type graphDocument struct {
+	Version int         `json:"version"`
+	Nodes   []graphNode `json:"nodes"`
+	Edges   []graphEdge `json:"edges"`
+}
+
+type graphNode struct {
+	ID       string         `json:"id"`
+	Type     string         `json:"type"`
+	Position position       `json:"position"`
+	Settings map[string]any `json:"settings"`
+	Inputs   map[string]any `json:"inputs"`
+}
+
+type position struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+type graphEdge struct {
+	ID   string  `json:"id"`
+	From portRef `json:"from"`
+	To   portRef `json:"to"`
+}
+
+type portRef struct {
+	Node string `json:"node"`
+	Port string `json:"port"`
+}
+
+// graphProblem is schema GraphProblem.
+type graphProblem struct {
+	Pointer string `json:"pointer"`
+	Detail  string `json:"detail"`
+}
+
+// pipelineResponse is schema Pipeline.
+type pipelineResponse struct {
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Graph       graphDocument  `json:"graph"`
+	Valid       bool           `json:"valid"`
+	Problems    []graphProblem `json:"problems"`
+	CreatedAt   time.Time      `json:"createdAt"`
+	UpdatedAt   time.Time      `json:"updatedAt"`
+}
+
+// pipelineSummaryResponse is schema PipelineSummary.
+type pipelineSummaryResponse struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	NodeCount   int       `json:"nodeCount"`
+	Valid       bool      `json:"valid"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+type pipelineListResponse struct {
+	Items []pipelineSummaryResponse `json:"items"`
+}
+
+// nodeTypeResponse is schema NodeType.
+type nodeTypeResponse struct {
+	ID       string                `json:"id"`
+	Label    string                `json:"label"`
+	Category string                `json:"category"`
+	Role     string                `json:"role"`
+	Inputs   []nodePortResponse    `json:"inputs"`
+	Outputs  []nodePortResponse    `json:"outputs"`
+	Settings []nodeSettingResponse `json:"settings"`
+}
+
+type nodePortResponse struct {
+	Name   string `json:"name"`
+	Label  string `json:"label"`
+	Type   string `json:"type"`
+	Stream bool   `json:"stream"`
+}
+
+type nodeSettingResponse struct {
+	Name     string   `json:"name"`
+	Label    string   `json:"label"`
+	Kind     string   `json:"kind"`
+	Options  []string `json:"options,omitempty"`
+	Default  any      `json:"default,omitempty"`
+	Required bool     `json:"required"`
+}
+
+type nodeTypeListResponse struct {
+	Items []nodeTypeResponse `json:"items"`
+}
+
+func (req pipelineRequest) toInput() pipelines.Input {
+	in := pipelines.Input{Name: req.Name, Description: req.Description}
+	if req.Graph == nil {
+		in.Graph = pipelines.Document{Version: pipelines.DocVersion}
+		return in
+	}
+	doc := pipelines.Document{Version: req.Graph.Version}
+	for _, n := range req.Graph.Nodes {
+		doc.Nodes = append(doc.Nodes, pipelines.DocNode{
+			ID: n.ID, Type: n.Type, Position: pipelines.Position{X: n.Position.X, Y: n.Position.Y},
+			Settings: n.Settings, Inputs: n.Inputs,
+		})
+	}
+	for _, e := range req.Graph.Edges {
+		doc.Edges = append(doc.Edges, pipelines.DocEdge{
+			ID:   e.ID,
+			From: pipelines.PortRef{Node: e.From.Node, Port: e.From.Port},
+			To:   pipelines.PortRef{Node: e.To.Node, Port: e.To.Port},
+		})
+	}
+	in.Graph = doc
+	return in
+}
+
+func toGraphDocument(doc pipelines.Document) graphDocument {
+	g := graphDocument{
+		Version: doc.Version,
+		Nodes:   make([]graphNode, 0, len(doc.Nodes)),
+		Edges:   make([]graphEdge, 0, len(doc.Edges)),
+	}
+	for _, n := range doc.Nodes {
+		settings, inputs := n.Settings, n.Inputs
+		if settings == nil {
+			settings = map[string]any{}
+		}
+		if inputs == nil {
+			inputs = map[string]any{}
+		}
+		g.Nodes = append(g.Nodes, graphNode{
+			ID: n.ID, Type: n.Type, Position: position{X: n.Position.X, Y: n.Position.Y},
+			Settings: settings, Inputs: inputs,
+		})
+	}
+	for _, e := range doc.Edges {
+		g.Edges = append(g.Edges, graphEdge{
+			ID:   e.ID,
+			From: portRef{Node: e.From.Node, Port: e.From.Port},
+			To:   portRef{Node: e.To.Node, Port: e.To.Port},
+		})
+	}
+	return g
+}
+
+func toPipelineResponse(p pipelines.Pipeline) pipelineResponse {
+	problems := make([]graphProblem, 0, len(p.Problems))
+	for _, pr := range p.Problems {
+		problems = append(problems, graphProblem{Pointer: pr.Pointer, Detail: pr.Msg})
+	}
+	return pipelineResponse{
+		ID: p.ID, Name: p.Name, Description: p.Description, Graph: toGraphDocument(p.Graph),
+		Valid: p.Valid, Problems: problems, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+	}
+}
+
+func toNodePorts(ports []fg.Port) []nodePortResponse {
+	out := make([]nodePortResponse, 0, len(ports))
+	for _, p := range ports {
+		out = append(out, nodePortResponse{Name: p.Name, Label: p.Label, Type: p.Type, Stream: p.Stream})
+	}
+	return out
+}
+
+func toNodeTypeResponse(nt pipelines.NodeType) nodeTypeResponse {
+	settings := make([]nodeSettingResponse, 0, len(nt.Settings))
+	for _, s := range nt.Settings {
+		settings = append(settings, nodeSettingResponse{
+			Name: s.Name, Label: s.Label, Kind: string(s.Kind), Options: s.Options,
+			Default: s.Default, Required: s.Required,
+		})
+	}
+	return nodeTypeResponse{
+		ID: nt.ID, Label: nt.Label, Category: nt.Category, Role: string(nt.Role),
+		Inputs: toNodePorts(nt.Inputs), Outputs: toNodePorts(nt.Outputs), Settings: settings,
+	}
+}
+
+// List handles GET /pipelines.
+func (h *PipelinesHandler) List(w http.ResponseWriter, r *http.Request) {
+	list, err := h.Pipelines.List(r.Context())
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	resp := pipelineListResponse{Items: make([]pipelineSummaryResponse, 0, len(list))}
+	for _, s := range list {
+		resp.Items = append(resp.Items, pipelineSummaryResponse{
+			ID: s.ID, Name: s.Name, Description: s.Description, NodeCount: s.NodeCount,
+			Valid: s.Valid, UpdatedAt: s.UpdatedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// Create handles POST /pipelines.
+func (h *PipelinesHandler) Create(w http.ResponseWriter, r *http.Request) {
+	var req pipelineRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.Problems.Write(w, r, http.StatusBadRequest, SlugBadRequest, err.Error())
+		return
+	}
+	p, err := h.Pipelines.Create(r.Context(), req.toInput())
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Location", r.URL.Path+"/"+p.ID)
+	writeJSON(w, http.StatusCreated, toPipelineResponse(p))
+}
+
+// Get handles GET /pipelines/{pipelineId}.
+func (h *PipelinesHandler) Get(w http.ResponseWriter, r *http.Request) {
+	p, err := h.Pipelines.Get(r.Context(), mux.Vars(r)["pipelineId"])
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toPipelineResponse(p))
+}
+
+// Update handles PUT /pipelines/{pipelineId}: a full replace.
+func (h *PipelinesHandler) Update(w http.ResponseWriter, r *http.Request) {
+	var req pipelineRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.Problems.Write(w, r, http.StatusBadRequest, SlugBadRequest, err.Error())
+		return
+	}
+	p, err := h.Pipelines.Update(r.Context(), mux.Vars(r)["pipelineId"], req.toInput())
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toPipelineResponse(p))
+}
+
+// Delete handles DELETE /pipelines/{pipelineId}.
+func (h *PipelinesHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	if err := h.Pipelines.Delete(r.Context(), mux.Vars(r)["pipelineId"]); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// NodeTypes handles GET /pipeline-node-types.
+func (h *PipelinesHandler) NodeTypes(w http.ResponseWriter, _ *http.Request) {
+	cat := h.Pipelines.Catalogue()
+	resp := nodeTypeListResponse{Items: make([]nodeTypeResponse, 0, len(cat))}
+	for _, nt := range cat {
+		resp.Items = append(resp.Items, toNodeTypeResponse(nt))
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// writeError maps every internal/pipelines error onto its problem.
+func (h *PipelinesHandler) writeError(w http.ResponseWriter, r *http.Request, err error) {
+	var verr *pipelines.ValidationError
+	switch {
+	case errors.Is(err, pipelines.ErrNotFound):
+		h.Problems.Write(w, r, http.StatusNotFound, problemjson.SlugNotFound,
+			"pipeline "+mux.Vars(r)["pipelineId"]+" not found")
+	case errors.As(err, &verr):
+		fields := make([]problemjson.FieldError, 0, len(verr.Errors))
+		for _, f := range verr.Errors {
+			fields = append(fields, problemjson.FieldError{Pointer: "/" + f.Field, Detail: f.Msg})
+		}
+		h.Problems.WriteValidation(w, r, verr.Error(), fields...)
+	default:
+		h.Logger.Error("pipelines handler", slog.String("path", r.URL.Path), slog.String("error", err.Error()))
+		h.Problems.Write(w, r, http.StatusInternalServerError, problemjson.SlugInternal, "unexpected error")
+	}
+}

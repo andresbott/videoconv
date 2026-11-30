@@ -50,6 +50,11 @@ tags:
     description: >
       Conversion profiles: named presets of codec, encoder, container and
       quality. Backed by the `internal/profiles` module.
+  - name: pipelines
+    description: >
+      Experimental. Pipelines: named graphs of nodes (sources, transforms,
+      sinks and properties) stored as one JSON document, and the catalogue of
+      node types a graph can use. Backed by the `internal/pipelines` module.
 paths:
   /info:
     get:
@@ -401,6 +406,135 @@ paths:
         '500':
           $ref: '#/components/responses/Internal'
 
+  /pipelines:
+    get:
+      operationId: listPipelines
+      tags: [pipelines]
+      summary: List pipelines
+      description: Returns every pipeline, ordered by name then id, without its graph.
+      responses:
+        '200':
+          description: The pipelines.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineList'
+        '500':
+          $ref: '#/components/responses/Internal'
+    post:
+      operationId: createPipeline
+      tags: [pipelines]
+      summary: Create a pipeline
+      description: >
+        Adds a pipeline. A missing `graph` means an empty graph. A well-formed
+        graph is always saved; the rules it breaks are reported as `problems`
+        and make `valid` false. Names are unique.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineCreate'
+      responses:
+        '201':
+          description: The created pipeline.
+          headers:
+            Location:
+              description: URL of the created pipeline.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pipeline'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /pipelines/{pipelineId}:
+    parameters:
+      - $ref: '#/components/parameters/PipelineId'
+    get:
+      operationId: getPipeline
+      tags: [pipelines]
+      summary: Get a pipeline
+      description: Returns one pipeline with its graph; `valid` and `problems` are computed on every read.
+      responses:
+        '200':
+          description: The pipeline.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pipeline'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+    put:
+      operationId: updatePipeline
+      tags: [pipelines]
+      summary: Replace a pipeline
+      description: >
+        Replaces the name, description and graph. A `422` is only for the name,
+        the description length and the shape of the document (version, empty
+        or duplicate ids, an edge naming a missing node); any other broken rule
+        is a problem of a saved pipeline.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineUpdate'
+      responses:
+        '200':
+          description: The changed pipeline.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pipeline'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/Internal'
+    delete:
+      operationId: deletePipeline
+      tags: [pipelines]
+      summary: Delete a pipeline
+      description: Deletes the pipeline.
+      responses:
+        '204':
+          description: The pipeline was deleted.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /pipeline-node-types:
+    get:
+      operationId: listPipelineNodeTypes
+      tags: [pipelines]
+      summary: List the node types
+      description: >
+        The catalogue of node types a pipeline graph can use, with their ports
+        and settings. The mock nodes ship today; pipelines built from them
+        carry no compatibility promise.
+      responses:
+        '200':
+          description: The node types.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeTypeList'
+        '500':
+          $ref: '#/components/responses/Internal'
+
 components:
   parameters:
     JobName:
@@ -434,6 +568,15 @@ components:
       in: path
       required: true
       description: Id of the profile.
+      schema:
+        type: string
+        maxLength: 64
+
+    PipelineId:
+      name: pipelineId
+      in: path
+      required: true
+      description: Id of the pipeline.
       schema:
         type: string
         maxLength: 64
@@ -741,6 +884,256 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Profile'
+
+    PipelineCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: Unique; surrounding spaces are trimmed.
+          minLength: 1
+          maxLength: 64
+          examples: ['Reencode to mp4 and mkv']
+        description:
+          type: string
+          maxLength: 500
+        graph:
+          $ref: '#/components/schemas/Graph'
+
+    PipelineUpdate:
+      type: object
+      additionalProperties: false
+      required: [name, graph]
+      properties:
+        name:
+          type: string
+          description: Unique; surrounding spaces are trimmed.
+          minLength: 1
+          maxLength: 64
+        description:
+          type: string
+          maxLength: 500
+        graph:
+          $ref: '#/components/schemas/Graph'
+
+    Pipeline:
+      type: object
+      additionalProperties: false
+      required: [id, name, description, graph, valid, problems, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        graph:
+          $ref: '#/components/schemas/Graph'
+        valid:
+          type: boolean
+          description: True when the graph breaks no rule; computed on every read.
+        problems:
+          type: array
+          items:
+            $ref: '#/components/schemas/GraphProblem'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    PipelineSummary:
+      type: object
+      additionalProperties: false
+      required: [id, name, description, nodeCount, valid, updatedAt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        nodeCount:
+          type: integer
+          minimum: 0
+        valid:
+          type: boolean
+        updatedAt:
+          type: string
+          format: date-time
+
+    PipelineList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PipelineSummary'
+
+    Graph:
+      type: object
+      additionalProperties: false
+      description: The pipeline document. `version` must be 1.
+      required: [version, nodes, edges]
+      properties:
+        version:
+          type: integer
+          examples: [1]
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/GraphNode'
+        edges:
+          type: array
+          items:
+            $ref: '#/components/schemas/GraphEdge'
+
+    GraphNode:
+      type: object
+      additionalProperties: false
+      required: [id, type, position, settings, inputs]
+      properties:
+        id:
+          type: string
+          description: Unique in the graph.
+        type:
+          type: string
+          description: A node type id of the catalogue.
+          examples: ['mock.reencode']
+        position:
+          type: object
+          additionalProperties: false
+          required: [x, y]
+          properties:
+            x:
+              type: number
+            y:
+              type: number
+        settings:
+          type: object
+          additionalProperties: true
+          description: Setting values by setting name; their types depend on the setting kind.
+        inputs:
+          type: object
+          additionalProperties: true
+          description: Inline values of value inputs by port name.
+
+    GraphEdge:
+      type: object
+      additionalProperties: false
+      required: [id, from, to]
+      properties:
+        id:
+          type: string
+          description: Unique in the graph.
+        from:
+          $ref: '#/components/schemas/PortRef'
+        to:
+          $ref: '#/components/schemas/PortRef'
+
+    PortRef:
+      type: object
+      additionalProperties: false
+      required: [node, port]
+      properties:
+        node:
+          type: string
+          description: Id of a node of the graph.
+        port:
+          type: string
+
+    GraphProblem:
+      type: object
+      additionalProperties: false
+      description: A broken graph rule; the pipeline is still saved.
+      required: [pointer, detail]
+      properties:
+        pointer:
+          type: string
+          description: JSON pointer into the pipeline, e.g. `/graph/nodes/2/settings/quality`; `/graph` is the whole graph.
+        detail:
+          type: string
+
+    NodeType:
+      type: object
+      additionalProperties: false
+      required: [id, label, category, role, inputs, outputs, settings]
+      properties:
+        id:
+          type: string
+          examples: ['mock.reencode']
+        label:
+          type: string
+        category:
+          type: string
+        role:
+          type: string
+          enum: [source, transform, sink, property]
+        inputs:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodePort'
+        outputs:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodePort'
+        settings:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeSetting'
+
+    NodePort:
+      type: object
+      additionalProperties: false
+      required: [name, label, type, stream]
+      properties:
+        name:
+          type: string
+        label:
+          type: string
+        type:
+          type: string
+          description: Socket type, e.g. `file` for a stream or `text`, `number`, `bool`, `path` for a value.
+        stream:
+          type: boolean
+          description: True for a stream of items, false for a single value.
+
+    NodeSetting:
+      type: object
+      additionalProperties: false
+      required: [name, label, kind, required]
+      properties:
+        name:
+          type: string
+        label:
+          type: string
+        kind:
+          type: string
+          enum: [text, number, bool, path, select, textList]
+        options:
+          type: array
+          items:
+            type: string
+          description: The allowed values of a `select`.
+        default:
+          description: Default value; its type depends on `kind`.
+        required:
+          type: boolean
+
+    NodeTypeList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeType'
 
     Problem:
       type: object

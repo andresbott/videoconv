@@ -93,7 +93,7 @@ func (m apiMount) handle(method, path string, h http.Handler) {
 
 // attachApiV0 mounts the /api/v0 routes. Every route here must be documented in
 // docs/openapi/api-v0.yaml; TestOpenAPICoversAllRoutes enforces it.
-func attachApiV0(m apiMount, jobs handlers.JobsService, profiles handlers.ProfilesService, problems *problemjson.Writer, logger *slog.Logger) {
+func attachApiV0(m apiMount, jobs handlers.JobsService, profiles handlers.ProfilesService, pipelines handlers.PipelinesService, problems *problemjson.Writer, logger *slog.Logger) {
 	m.handle(http.MethodGet, "/info", handlers.InfoHandler())
 
 	jh := &handlers.JobsHandler{Jobs: jobs, Problems: problems, Logger: logger}
@@ -113,6 +113,14 @@ func attachApiV0(m apiMount, jobs handlers.JobsService, profiles handlers.Profil
 	m.handle(http.MethodGet, "/profiles/{profileId}", http.HandlerFunc(ph.Get))
 	m.handle(http.MethodPut, "/profiles/{profileId}", http.HandlerFunc(ph.Update))
 	m.handle(http.MethodDelete, "/profiles/{profileId}", http.HandlerFunc(ph.Delete))
+
+	pl := &handlers.PipelinesHandler{Pipelines: pipelines, Problems: problems, Logger: logger}
+	m.handle(http.MethodGet, "/pipelines", http.HandlerFunc(pl.List))
+	m.handle(http.MethodPost, "/pipelines", http.HandlerFunc(pl.Create))
+	m.handle(http.MethodGet, "/pipelines/{pipelineId}", http.HandlerFunc(pl.Get))
+	m.handle(http.MethodPut, "/pipelines/{pipelineId}", http.HandlerFunc(pl.Update))
+	m.handle(http.MethodDelete, "/pipelines/{pipelineId}", http.HandlerFunc(pl.Delete))
+	m.handle(http.MethodGet, "/pipeline-node-types", http.HandlerFunc(pl.NodeTypes))
 }
 
 // isAPIPath reports whether the request targets the API URL space.

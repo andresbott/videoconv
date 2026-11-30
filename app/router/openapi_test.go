@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/AndresBott/videoconv/internal/jobs"
+	"github.com/AndresBott/videoconv/internal/pipelines"
 	"github.com/AndresBott/videoconv/internal/profiles"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/go-bumbu/db/gormdb/gormdbtest"
@@ -62,8 +63,9 @@ func loadSpec(t *testing.T) *openapi3.T {
 // testDeps are the modules behind the router, on one fresh SQLite file; the
 // modules' own tests cover the other databases.
 type testDeps struct {
-	jobs     *jobs.Service
-	profiles *profiles.Service
+	jobs      *jobs.Service
+	profiles  *profiles.Service
+	pipelines *pipelines.Service
 }
 
 // holdUntilStopped is the jobs' per-note work in router tests: a run with
@@ -97,12 +99,16 @@ func newDeps(t *testing.T) testDeps {
 	if err != nil {
 		t.Fatalf("profiles.New: %v", err)
 	}
-	return testDeps{jobs: jobsSvc, profiles: profilesSvc}
+	pipelinesSvc, err := pipelines.New(db, pipelines.Cfg{})
+	if err != nil {
+		t.Fatalf("pipelines.New: %v", err)
+	}
+	return testDeps{jobs: jobsSvc, profiles: profilesSvc, pipelines: pipelinesSvc}
 }
 
 func newTestRouter(t *testing.T, d testDeps, production bool) http.Handler {
 	t.Helper()
-	h, err := New(Cfg{Jobs: d.jobs, Profiles: d.profiles, Production: production})
+	h, err := New(Cfg{Jobs: d.jobs, Profiles: d.profiles, Pipelines: d.pipelines, Production: production})
 	if err != nil {
 		t.Fatalf("router.New: %v", err)
 	}
@@ -137,7 +143,7 @@ func mountedRoutes(t *testing.T) map[string]bool {
 	t.Helper()
 	d := newDeps(t)
 	routes, err := newRoutes(Cfg{
-		Logger: slog.New(slog.DiscardHandler), Jobs: d.jobs, Profiles: d.profiles,
+		Logger: slog.New(slog.DiscardHandler), Jobs: d.jobs, Profiles: d.profiles, Pipelines: d.pipelines,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -209,6 +215,11 @@ func TestOpenAPIResponseContract(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			pl, err := deps.pipelines.Create(ctx, pipelines.Input{Name: "Contract"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			const pls = "/pipelines/"
 			const profs = "/profiles/"
 			const goodProfile = `{"name":"Fast","videoCodec":"h265","encoder":"vaapi","container":"mkv",` +
 				`"qualityMode":"fixed_bitrate","bitrate":2000000,"maxHeight":1080,"copySubtitles":true}`
@@ -283,6 +294,33 @@ func TestOpenAPIResponseContract(t *testing.T) {
 				{name: "delete missing profile", method: http.MethodDelete, path: profs + prof.ID,
 					specPath: "/profiles/{profileId}", wantStatus: http.StatusNotFound},
 
+				// pipelines
+				{name: "list pipelines", method: http.MethodGet, path: "/pipelines", specPath: "/pipelines",
+					wantStatus: http.StatusOK},
+				{name: "create pipeline", method: http.MethodPost, path: "/pipelines", specPath: "/pipelines",
+					body: `{"name":"Draft"}`, wantStatus: http.StatusCreated},
+				{name: "create pipeline empty name", method: http.MethodPost, path: "/pipelines", specPath: "/pipelines",
+					body: `{"name":""}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "create pipeline unknown field", method: http.MethodPost, path: "/pipelines", specPath: "/pipelines",
+					body: `{"name":"X","tenant":"x"}`, wantStatus: http.StatusBadRequest},
+				{name: "get pipeline", method: http.MethodGet, path: pls + pl.ID, specPath: "/pipelines/{pipelineId}",
+					wantStatus: http.StatusOK},
+				{name: "get missing pipeline", method: http.MethodGet, path: pls + "missing",
+					specPath: "/pipelines/{pipelineId}", wantStatus: http.StatusNotFound},
+				{name: "update pipeline", method: http.MethodPut, path: pls + pl.ID, specPath: "/pipelines/{pipelineId}",
+					body: userExamplePipeline, wantStatus: http.StatusOK},
+				{name: "update pipeline ghost node", method: http.MethodPut, path: pls + pl.ID,
+					specPath: "/pipelines/{pipelineId}", body: ghostEdgePipeline, wantStatus: http.StatusUnprocessableEntity},
+				{name: "update missing pipeline", method: http.MethodPut, path: pls + "missing",
+					specPath: "/pipelines/{pipelineId}", body: `{"name":"A","graph":{"version":1,"nodes":[],"edges":[]}}`,
+					wantStatus: http.StatusNotFound},
+				{name: "delete pipeline", method: http.MethodDelete, path: pls + pl.ID, specPath: "/pipelines/{pipelineId}",
+					wantStatus: http.StatusNoContent},
+				{name: "delete missing pipeline", method: http.MethodDelete, path: pls + pl.ID,
+					specPath: "/pipelines/{pipelineId}", wantStatus: http.StatusNotFound},
+				{name: "list node types", method: http.MethodGet, path: "/pipeline-node-types",
+					specPath: "/pipeline-node-types", wantStatus: http.StatusOK},
+
 				// runs: the run is held running until it is canceled
 				{name: "run job while it runs", method: http.MethodPost, path: "/jobs/example/runs",
 					specPath: "/jobs/{jobName}/runs", wantStatus: http.StatusOK},
@@ -351,7 +389,7 @@ func TestRunJobLocation(t *testing.T) {
 // queue is always full.
 func TestOpenAPIQueueFullContract(t *testing.T) {
 	doc := loadSpec(t)
-	h, err := New(Cfg{Jobs: failingJobs{err: jobs.ErrQueueFull}, Profiles: failingProfiles{}})
+	h, err := New(Cfg{Jobs: failingJobs{err: jobs.ErrQueueFull}, Profiles: failingProfiles{}, Pipelines: failingPipelines{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,11 +430,11 @@ var profilesCases = []contractCase{
 // module never produces, with a failing fake.
 func TestOpenAPIInternalErrorContract(t *testing.T) {
 	doc := loadSpec(t)
-	h, err := New(Cfg{Jobs: failingJobs{}, Profiles: failingProfiles{}})
+	h, err := New(Cfg{Jobs: failingJobs{}, Profiles: failingProfiles{}, Pipelines: failingPipelines{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range append(slices.Clone(jobsCases), profilesCases...) {
+	for _, tc := range slices.Concat(jobsCases, profilesCases, pipelinesCases) {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			rec := serve(h, tc.method, tc.path, tc.body)
 			if rec.Code != http.StatusInternalServerError {
@@ -573,5 +611,124 @@ func TestCreateProfileLocation(t *testing.T) {
 	rec = serve(r, http.MethodPost, "/profiles", body)
 	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"/name"`) {
 		t.Errorf("duplicate: got %d %s, want a 422 pointing at /name", rec.Code, rec.Body.String())
+	}
+}
+
+// pipelinesCases are one request to every pipelines operation, for the 500 contract.
+var pipelinesCases = []contractCase{
+	{method: http.MethodGet, path: "/pipelines", specPath: "/pipelines"},
+	{method: http.MethodPost, path: "/pipelines", specPath: "/pipelines", body: `{"name":"A"}`},
+	{method: http.MethodGet, path: "/pipelines/x", specPath: "/pipelines/{pipelineId}"},
+	{method: http.MethodPut, path: "/pipelines/x", specPath: "/pipelines/{pipelineId}",
+		body: `{"name":"A","graph":{"version":1,"nodes":[],"edges":[]}}`},
+	{method: http.MethodDelete, path: "/pipelines/x", specPath: "/pipelines/{pipelineId}"},
+}
+
+// failingPipelines is a pipelines module whose every call fails like a broken db.
+type failingPipelines struct{}
+
+func (failingPipelines) List(context.Context) ([]pipelines.Summary, error) {
+	return nil, errors.New("db down")
+}
+
+func (failingPipelines) Get(context.Context, string) (pipelines.Pipeline, error) {
+	return pipelines.Pipeline{}, errors.New("db down")
+}
+
+func (failingPipelines) Create(context.Context, pipelines.Input) (pipelines.Pipeline, error) {
+	return pipelines.Pipeline{}, errors.New("db down")
+}
+
+func (failingPipelines) Update(context.Context, string, pipelines.Input) (pipelines.Pipeline, error) {
+	return pipelines.Pipeline{}, errors.New("db down")
+}
+
+func (failingPipelines) Delete(context.Context, string) error { return errors.New("db down") }
+
+func (failingPipelines) Catalogue() []pipelines.NodeType { return nil }
+
+// userExamplePipeline is a property feeding a source, which is re-encoded in
+// two qualities, each into two containers, all saved into one folder.
+var userExamplePipeline = func() string {
+	node := func(id, typ string, settings, inputs string) string {
+		return `{"id":"` + id + `","type":"` + typ + `","position":{"x":0,"y":0},"settings":` + settings + `,"inputs":` + inputs + `}`
+	}
+	edge := func(id, from, fromPort, to, toPort string) string {
+		return `{"id":"` + id + `","from":{"node":"` + from + `","port":"` + fromPort + `"},"to":{"node":"` + to + `","port":"` + toPort + `"}}`
+	}
+	nodes := []string{
+		node("in", "property.path", `{"name":"in"}`, `{}`),
+		node("load", "mock.load_folder", `{}`, `{}`),
+		node("hi", "mock.reencode", `{"quality":"high"}`, `{}`),
+		node("lo", "mock.reencode", `{"quality":"low"}`, `{}`),
+		node("hi-mp4", "mock.container", `{"container":"mp4"}`, `{}`),
+		node("hi-mkv", "mock.container", `{"container":"mkv"}`, `{}`),
+		node("lo-mp4", "mock.container", `{"container":"mp4"}`, `{}`),
+		node("lo-mkv", "mock.container", `{"container":"mkv"}`, `{}`),
+		node("save", "mock.save_folder", `{}`, `{"folder":"/out"}`),
+	}
+	edges := []string{
+		edge("e1", "in", "value", "load", "folder"),
+		edge("e2", "load", "files", "hi", "in"),
+		edge("e3", "load", "files", "lo", "in"),
+		edge("e4", "hi", "out", "hi-mp4", "in"),
+		edge("e5", "hi", "out", "hi-mkv", "in"),
+		edge("e6", "lo", "out", "lo-mp4", "in"),
+		edge("e7", "lo", "out", "lo-mkv", "in"),
+		edge("e8", "hi-mp4", "out", "save", "in"),
+		edge("e9", "hi-mkv", "out", "save", "in"),
+		edge("e10", "lo-mp4", "out", "save", "in"),
+		edge("e11", "lo-mkv", "out", "save", "in"),
+	}
+	return `{"name":"Contract","description":"user example","graph":{"version":1,"nodes":[` +
+		strings.Join(nodes, ",") + `],"edges":[` + strings.Join(edges, ",") + `]}}`
+}()
+
+const ghostEdgePipeline = `{"name":"Contract","graph":{"version":1,"nodes":[` +
+	`{"id":"a","type":"mock.load_folder","position":{"x":0,"y":0},"settings":{},"inputs":{}}],` +
+	`"edges":[{"id":"e","from":{"node":"a","port":"files"},"to":{"node":"ghost","port":"in"}}]}}`
+
+// TestPipelineContractDetails checks the pieces the contract table cannot:
+// Location, validity, the pointer of a document-shape 422 and the catalogue size.
+func TestPipelineContractDetails(t *testing.T) {
+	r := newTestRouter(t, newDeps(t), false)
+
+	rec := serve(r, http.MethodPost, "/pipelines", `{"name":"Draft"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: got %d: %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		ID    string `json:"id"`
+		Valid bool   `json:"valid"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if want := apiV0MountPrefix + "/pipelines/" + created.ID; rec.Header().Get("Location") != want {
+		t.Errorf("Location: got %q, want %q", rec.Header().Get("Location"), want)
+	}
+	if created.Valid {
+		t.Error("an empty pipeline must not be valid")
+	}
+
+	rec = serve(r, http.MethodPut, "/pipelines/"+created.ID, userExamplePipeline)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"valid":true`) {
+		t.Errorf("user example: got %d %s, want 200 valid", rec.Code, rec.Body.String())
+	}
+
+	rec = serve(r, http.MethodPut, "/pipelines/"+created.ID, ghostEdgePipeline)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"/graph/edges/0/to/node"`) {
+		t.Errorf("ghost edge: got %d %s, want a 422 pointing at /graph/edges/0/to/node", rec.Code, rec.Body.String())
+	}
+
+	rec = serve(r, http.MethodGet, "/pipeline-node-types", "")
+	var cat struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil {
+		t.Fatal(err)
+	}
+	if len(cat.Items) != 8 {
+		t.Errorf("catalogue: got %d node types, want 8", len(cat.Items))
 	}
 }
