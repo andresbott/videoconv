@@ -38,6 +38,24 @@ function pipeline(over: Partial<Pipeline> = {}): Pipeline {
     }
 }
 
+/**
+ * Makes the mocked server store saved defaults, so the refetch after a save
+ * returns them (the form shows what the server holds once a save settled).
+ */
+function storeDefaults() {
+    let stored = pipeline()
+    vi.mocked(api.getPipeline).mockImplementation(async () => stored)
+    vi.mocked(api.setPipelineDefaults).mockImplementation(async (_id, props) => {
+        const g = structuredClone(stored.graph)
+        for (const n of g.nodes) {
+            const name = n.settings.name as string
+            if (n.type === 'property' && name in props)
+                n.settings = { ...n.settings, default: props[name] ?? undefined }
+        }
+        stored = { ...stored, graph: g }
+    })
+}
+
 const done: JobRun = {
     id: 'r1',
     job: 'pipeline',
@@ -106,6 +124,7 @@ describe('Pipeline page', () => {
                 ? { path: '/data', parent: '', entries: [] }
                 : { path: '', parent: '', entries: [{ name: '/data', path: '/data' }] }
         )
+        storeDefaults()
         const w = await mountDetail()
         expect(w.find('[data-test="prop-count-browse"]').exists()).toBe(false)
         await w.find('[data-test="prop-in-browse"]').trigger('click')
@@ -158,6 +177,7 @@ describe('Pipeline page', () => {
     })
 
     it('keeps the form’s values across tab switches', async () => {
+        storeDefaults()
         const w = await mountDetail()
         await w.find('[data-test="prop-in"]').setValue('/videos')
         await w.find('[data-test="tab-runs"]').trigger('click')
@@ -285,8 +305,12 @@ describe('Pipeline page', () => {
     })
 
     describe('saves edited values as the defaults', () => {
-        // Only timeouts are faked: the query client and flushPromises keep their own scheduling.
-        beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
+        // Only timers are faked: the query client and flushPromises keep their own scheduling.
+        beforeEach(() =>
+            vi.useFakeTimers({
+                toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval']
+            })
+        )
         afterEach(() => vi.useRealTimers())
 
         /** Lets the debounce pass and the save settle. */
@@ -416,6 +440,105 @@ describe('Pipeline page', () => {
             expect((again.find('[data-test="prop-in"]').element as HTMLInputElement).value).toBe(
                 '/videos'
             )
+        })
+
+        describe('follows defaults changed elsewhere', () => {
+            /**
+             * A server holding the defaults of `in` and `count`. The pipeline is
+             * running, so the page polls it every second.
+             */
+            function server() {
+                const stored: Record<string, unknown> = { in: undefined, count: 2 }
+                vi.mocked(api.getPipeline).mockImplementation(async () => {
+                    const g = graph()
+                    for (const n of g.nodes) {
+                        const name = n.settings.name as string | undefined
+                        if (n.type === 'property' && name && name in stored)
+                            n.settings = { ...n.settings, default: stored[name] }
+                    }
+                    return pipeline({ graph: g, lastRun: { id: 'r2', status: 'running' } })
+                })
+                vi.mocked(api.setPipelineDefaults).mockImplementation(async (_id, props) => {
+                    Object.assign(stored, props)
+                })
+                return stored
+            }
+
+            const field = (w: Awaited<ReturnType<typeof mountDetail>>) =>
+                w.find('[data-test="prop-in"]').element as HTMLInputElement
+
+            it('shows a refetched default in a field the user did not touch', async () => {
+                const stored = server()
+                const w = await mountDetail()
+                stored.in = '/elsewhere'
+                await wait(1000)
+                expect(field(w).value).toBe('/elsewhere')
+            })
+
+            it('keeps what the user is typing when a refetch comes before the save', async () => {
+                const stored = server()
+                const w = await mountDetail()
+                await wait(500)
+                await w.find('[data-test="prop-in"]').setValue('/vid')
+                stored.in = '/elsewhere'
+                await wait(500)
+                expect(api.setPipelineDefaults).not.toHaveBeenCalled()
+                expect(field(w).value).toBe('/vid')
+                await wait(100)
+                expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { in: '/vid' })
+                expect(field(w).value).toBe('/vid')
+            })
+
+            it('keeps the value being saved when a refetch comes while the save is sent', async () => {
+                vi.mocked(api.runPipeline).mockResolvedValue({
+                    run: { ...done, status: 'waiting' },
+                    reused: false
+                })
+                const stored = server()
+                let saved: () => void = () => {}
+                vi.mocked(api.setPipelineDefaults).mockImplementation(
+                    (_id, props) =>
+                        new Promise<void>((resolve) => {
+                            saved = () => {
+                                Object.assign(stored, props)
+                                resolve()
+                            }
+                        })
+                )
+                const w = await mountDetail()
+                const input = w.find('[data-test="prop-in"]')
+                await input.setValue('/vid')
+                await input.trigger('blur')
+                await flushPromises()
+                expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { in: '/vid' })
+                stored.in = '/elsewhere'
+                await wait(1000)
+                expect(field(w).value).toBe('/vid')
+
+                saved()
+                await flushPromises()
+                expect(field(w).value).toBe('/vid')
+                await w.find('[data-test="run-form"]').trigger('submit')
+                await flushPromises()
+                expect(api.runPipeline).toHaveBeenCalledWith('p1', { in: '/vid', count: 2 })
+            })
+
+            it('shows the stored default again when a save fails', async () => {
+                vi.mocked(api.getPipeline).mockResolvedValue(pipeline())
+                const w = await mountDetail()
+                // Stored elsewhere meanwhile: only a refetch after the failure shows it.
+                const g = graph()
+                g.nodes[0].settings = { ...g.nodes[0].settings, default: '/stored' }
+                vi.mocked(api.getPipeline).mockResolvedValue(pipeline({ graph: g }))
+                vi.mocked(api.setPipelineDefaults).mockRejectedValue(
+                    problem(422, { detail: 'invalid defaults' })
+                )
+                await w.find('[data-test="prop-in"]').setValue('/videos')
+                await wait(600)
+                expect(field(w).value).toBe('/stored')
+                expect(document.body.textContent).toContain('The default could not be saved')
+                expect(document.body.textContent).toContain('shows the saved default again')
+            })
         })
     })
 })

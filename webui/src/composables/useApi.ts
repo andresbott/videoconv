@@ -275,7 +275,8 @@ export function useSetPipelineDefaults() {
             id: string
             properties: PipelineDefaultsInput['properties']
         }) => setPipelineDefaults(id, properties),
-        onSuccess: (_data, { id }) =>
+        // Also after a failure, so the form shows what is stored again.
+        onSettled: (_data, _err, { id }) =>
             qc.invalidateQueries({ queryKey: queryKeys.pipeline(id), exact: true })
     })
 }

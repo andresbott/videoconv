@@ -101,11 +101,34 @@ const defaults = useDebouncedSave<string, DefaultValue>(
             toast.add({
                 severity: 'error',
                 summary: 'The default could not be saved',
-                detail: apiErrorMessage(err),
+                detail: `${apiErrorMessage(err)} The field shows the saved default again.`,
                 life: 5000
             })
     }
 )
+// The form follows the server except for edits in progress: a field shows its
+// stored default unless its change is pending or still being saved. So a
+// default changed elsewhere shows up on the next refetch (every second while a
+// run is active), and a field whose save settled shows what the server holds
+// (after a failed save, the stored default again).
+watch(
+    () => properties.value.map((p) => [p.name, p.default, defaults.busy(p.name)] as const),
+    (fields) => {
+        const next = { ...values.value }
+        const cleared: Record<string, string> = {}
+        let changed = false
+        for (const [name, stored, busy] of fields) {
+            if (busy || next[name] === stored) continue
+            next[name] = stored
+            cleared[name] = ''
+            changed = true
+        }
+        if (!changed) return
+        values.value = next
+        errors.value = { ...errors.value, ...cleared }
+    }
+)
+
 onBeforeRouteLeave(() => void defaults.flush())
 onBeforeRouteUpdate(() => void defaults.flush())
 
