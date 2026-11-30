@@ -4,18 +4,25 @@ import { useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
 import Tag from 'primevue/tag'
+import Toast from 'primevue/toast'
 import { useConfirm } from 'primevue/useconfirm'
 import { useToast } from 'primevue/usetoast'
 import NewPipelineDialog from '@/components/pipelines/NewPipelineDialog.vue'
-import { useDeletePipeline, useDuplicatePipeline, usePipelines } from '@/composables/useApi'
-import { apiErrorMessage } from '@/lib/apiError'
+import {
+    useDeletePipeline,
+    useDuplicatePipeline,
+    usePipelines,
+    useRunPipeline
+} from '@/composables/useApi'
+import { apiErrorMessage, apiErrorStatus, fieldErrors } from '@/lib/apiError'
 import type { PipelineListItem } from '@/lib/api/types'
 import { formatDate } from '@/lib/format'
-import { copyName } from '@/lib/pipelines'
+import { copyName, propertiesOfRunErrors } from '@/lib/pipelines'
 
 // The home page: every pipeline in one table. A row (or its name, which the
-// keyboard can reach) opens the pipeline's page; the actions open the editor,
-// copy the pipeline or delete it (after asking). New asks for a name first.
+// keyboard can reach) opens the pipeline's page; the actions run it at once
+// with its stored defaults, open the editor, copy the pipeline or delete it
+// (after asking). New asks for a name first.
 const router = useRouter()
 const confirm = useConfirm()
 const toast = useToast()
@@ -23,6 +30,7 @@ const toast = useToast()
 const query = usePipelines()
 const deletePipeline = useDeletePipeline()
 const duplicate = useDuplicatePipeline()
+const runPipeline = useRunPipeline()
 
 const pipelines = computed(() => query.data.value ?? [])
 const loadError = computed(() => (query.isError.value ? apiErrorMessage(query.error.value) : ''))
@@ -42,6 +50,51 @@ function open(p: PipelineListItem) {
 
 function edit(p: PipelineListItem) {
     router.push({ name: 'pipeline-editor', params: { id: p.id } })
+}
+
+// The toast group whose messages can link to a pipeline's Run tab.
+const RUN_TOAST_GROUP = 'pipelines-run'
+
+interface MissingValues {
+    pipelineId: string
+    names: string[]
+}
+
+const runningId = ref<string | null>(null)
+
+// Runs p with an empty properties object, so the server uses the stored
+// defaults; a property with neither is a 422 that links to the Run tab.
+async function run(p: PipelineListItem) {
+    runningId.value = p.id
+    try {
+        const { reused } = await runPipeline.mutateAsync({ id: p.id, properties: {} })
+        toast.add({
+            severity: reused ? 'info' : 'success',
+            summary: reused ? 'Already running' : 'Run queued',
+            detail: reused ? `${p.name} has a run waiting or running.` : p.name,
+            life: 3000
+        })
+    } catch (err) {
+        const names = apiErrorStatus(err) === 422 ? propertiesOfRunErrors(fieldErrors(err)) : []
+        if (names.length) {
+            toast.add({
+                group: RUN_TOAST_GROUP,
+                severity: 'warn',
+                summary: `${p.name} needs values to run`,
+                detail: { pipelineId: p.id, names } satisfies MissingValues,
+                life: 8000
+            })
+            return
+        }
+        toast.add({
+            severity: 'error',
+            summary: `${p.name} could not be run`,
+            detail: apiErrorMessage(err),
+            life: 5000
+        })
+    } finally {
+        runningId.value = null
+    }
 }
 
 const copyingId = ref<string | null>(null)
@@ -150,6 +203,23 @@ function askDelete(p: PipelineListItem) {
                         <td class="muted">{{ formatDate(p.updatedAt) }}</td>
                         <td class="actions">
                             <Button
+                                icon="pi pi-play"
+                                text
+                                rounded
+                                size="small"
+                                severity="secondary"
+                                aria-label="Run pipeline"
+                                :title="
+                                    p.valid
+                                        ? 'Run with the saved values'
+                                        : 'Fix the pipeline to run it'
+                                "
+                                :loading="runningId === p.id"
+                                :disabled="!p.valid || runningId === p.id"
+                                :data-test="`run-pipeline-${p.id}`"
+                                @click.stop="run(p)"
+                            />
+                            <Button
                                 icon="pi pi-pencil"
                                 text
                                 rounded
@@ -190,6 +260,29 @@ function askDelete(p: PipelineListItem) {
             </table>
         </div>
         <NewPipelineDialog v-model:visible="dialogVisible" />
+        <Toast :group="RUN_TOAST_GROUP">
+            <template #message="{ message }">
+                <i class="p-toast-message-icon pi pi-exclamation-triangle" aria-hidden="true" />
+                <div class="p-toast-message-text" data-test="run-missing-values">
+                    <span class="p-toast-summary">{{ message.summary }}</span>
+                    <div class="p-toast-detail">
+                        No value and no default for:
+                        {{ (message.detail as MissingValues).names.join(', ') }}.
+                        <RouterLink
+                            :to="{
+                                name: 'pipeline',
+                                params: { id: (message.detail as MissingValues).pipelineId },
+                                query: { tab: 'run' }
+                            }"
+                            class="toast-link"
+                            data-test="run-missing-values-link"
+                        >
+                            Set them on the Run tab
+                        </RouterLink>
+                    </div>
+                </div>
+            </template>
+        </Toast>
     </section>
 </template>
 
@@ -256,7 +349,12 @@ function askDelete(p: PipelineListItem) {
     color: var(--app-text-muted);
 }
 .actions-col {
-    width: 8.5rem;
+    width: 11rem;
+}
+.toast-link {
+    color: inherit;
+    font-weight: 600;
+    text-decoration: underline;
 }
 .actions {
     text-align: right;

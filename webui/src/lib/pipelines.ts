@@ -337,6 +337,17 @@ export function propertiesOf(g: Graph, types: NodeType[]): PipelineProperty[] {
     return out
 }
 
+/**
+ * The property names of a run's 422 field errors (`fieldErrors` of the
+ * problem): "properties/a~1b" → "a/b", in the server's order.
+ */
+export function propertiesOfRunErrors(fields: Record<string, string>): string[] {
+    const prefix = 'properties/'
+    return Object.keys(fields)
+        .filter((k) => k.startsWith(prefix))
+        .map((k) => k.slice(prefix.length).replace(/~1/g, '/').replace(/~0/g, '~'))
+}
+
 /** The name of a copy of `name` that none of `taken` has: "X (copy)", "X (copy 2)", … */
 export function copyName(name: string, taken: string[]): string {
     const used = new Set(taken)

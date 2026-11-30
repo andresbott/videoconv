@@ -264,12 +264,17 @@ export function usePipelineRuns(id: MaybeRefOrGetter<string>) {
 }
 
 // Runs a pipeline; its runs (and every run list) are refetched whether the
-// run was queued or reused.
+// run was queued or reused, and so is the pipeline list (it will show each
+// pipeline's last run); exact, so the open pipeline itself is not refetched.
 export function useRunPipeline() {
     const qc = useQueryClient()
     return useMutation({
         mutationFn: ({ id, properties }: { id: string; properties: Record<string, unknown> }) =>
             runPipeline(id, properties),
-        onSettled: () => qc.invalidateQueries({ queryKey: queryKeys.jobRuns })
+        onSettled: () =>
+            Promise.all([
+                qc.invalidateQueries({ queryKey: queryKeys.jobRuns }),
+                qc.invalidateQueries({ queryKey: queryKeys.pipelines, exact: true })
+            ])
     })
 }

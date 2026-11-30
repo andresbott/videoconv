@@ -4,7 +4,7 @@ import { defineComponent, h } from 'vue'
 import Toast from 'primevue/toast'
 import ConfirmDialog from 'primevue/confirmdialog'
 import PipelinesView from '@/views/PipelinesView.vue'
-import type { Pipeline, PipelineListItem } from '@/lib/api/types'
+import type { JobRun, Pipeline, PipelineListItem } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
 import { mountWithApp, problem } from './helpers'
 
@@ -205,6 +205,94 @@ describe('Home → Pipelines', () => {
         form.dispatchEvent(new Event('submit', { cancelable: true }))
         await flushPromises()
         expect(api.createPipeline).toHaveBeenCalledTimes(1)
+    })
+
+    const queued: JobRun = {
+        id: 'r1',
+        job: 'pipeline',
+        pipelineId: 'a1',
+        status: 'waiting',
+        queuedAt: '2026-11-30T10:00:00Z'
+    }
+
+    it('puts Run first among the actions, before edit', async () => {
+        const w = await mountWithApp(Host)
+        const actions = w.find('[data-test="pipeline-a1"] td.actions').findAll('button')
+        expect(actions.map((b) => b.attributes('data-test'))).toEqual([
+            'run-pipeline-a1',
+            'edit-pipeline-a1',
+            'duplicate-pipeline-a1',
+            'delete-pipeline-a1'
+        ])
+    })
+
+    it('runs a pipeline at once with its stored defaults', async () => {
+        vi.mocked(api.runPipeline).mockResolvedValue({ run: queued, reused: false })
+        const w = await mountWithApp(Host)
+        await w.find('[data-test="run-pipeline-a1"]').trigger('click')
+        await flushPromises()
+        expect(api.runPipeline).toHaveBeenCalledWith('a1', {})
+        expect(document.body.textContent).toContain('Run queued')
+        // the click must not have opened the pipeline
+        expect(w.vm.$router.currentRoute.value.name).not.toBe('pipeline')
+    })
+
+    it('says so when the pipeline is already running', async () => {
+        vi.mocked(api.runPipeline).mockResolvedValue({
+            run: { ...queued, status: 'running' },
+            reused: true
+        })
+        const w = await mountWithApp(Host)
+        await w.find('[data-test="run-pipeline-a1"]').trigger('click')
+        await flushPromises()
+        expect(document.body.textContent).toContain('Already running')
+    })
+
+    it('cannot run an invalid pipeline', async () => {
+        const w = await mountWithApp(Host)
+        const run = w.find('[data-test="run-pipeline-b2"]')
+        expect(run.attributes('disabled')).toBeDefined()
+        await run.trigger('click')
+        await flushPromises()
+        expect(api.runPipeline).not.toHaveBeenCalled()
+        expect(w.find('[data-test="run-pipeline-a1"]').attributes('disabled')).toBeUndefined()
+    })
+
+    it('links to the Run tab when a property has no value', async () => {
+        vi.mocked(api.runPipeline).mockRejectedValue(
+            problem(422, {
+                detail: 'invalid pipeline: properties/in: a value is required',
+                errors: [
+                    { pointer: '/properties/in', detail: 'a value is required' },
+                    { pointer: '/properties/a~1b', detail: 'a value is required' }
+                ]
+            })
+        )
+        const w = await mountWithApp(Host)
+        await w.find('[data-test="run-pipeline-a1"]').trigger('click')
+        await flushPromises()
+        const toast = document.body.querySelector('[data-test="run-missing-values"]')
+        expect(toast?.textContent).toContain('in, a/b')
+        const link = document.body.querySelector<HTMLAnchorElement>(
+            '[data-test="run-missing-values-link"]'
+        )
+        expect(link?.getAttribute('href')).toBe('/pipelines/a1?tab=run')
+        link!.click()
+        await flushPromises()
+        expect(w.vm.$router.currentRoute.value.name).toBe('pipeline')
+        expect(w.vm.$router.currentRoute.value.query.tab).toBe('run')
+    })
+
+    it('shows the server’s message when a run fails otherwise', async () => {
+        vi.mocked(api.runPipeline).mockRejectedValue(
+            problem(429, { detail: 'the job queue is full' })
+        )
+        const w = await mountWithApp(Host)
+        await w.find('[data-test="run-pipeline-a1"]').trigger('click')
+        await flushPromises()
+        expect(document.body.textContent).toContain('Reencode all could not be run')
+        expect(document.body.textContent).toContain('the job queue is full')
+        expect(document.body.querySelector('[data-test="run-missing-values-link"]')).toBeNull()
     })
 
     it('deletes a pipeline after confirming', async () => {
