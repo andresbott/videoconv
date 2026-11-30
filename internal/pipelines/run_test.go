@@ -3,6 +3,7 @@ package pipelines
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -184,5 +185,53 @@ func TestCatalogueOrderAndIDs(t *testing.T) {
 	}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("ids = %v", got)
+	}
+}
+
+func TestCheckProperties(t *testing.T) {
+	// sharedName adds a second "title" node without a default.
+	sharedName := propsDoc()
+	sharedName.Nodes = append(sharedName.Nodes,
+		node("p5", PropertyType, map[string]any{"name": "title", "type": "text"}, nil))
+	required := "a value is required: the request has none and the property no default"
+
+	tests := []struct {
+		name  string
+		doc   Document
+		props map[string]any
+		want  []FieldError // nil: no error
+	}{
+		{name: "values and defaults cover every property", doc: propsDoc(),
+			props: map[string]any{"count": 2, "a/b~c": "/x"}},
+		{name: "a value overrides a default", doc: propsDoc(),
+			props: map[string]any{"count": 2, "a/b~c": "/x", "title": "b", "flag": false}},
+		{name: "no values, sorted by name and escaped", doc: propsDoc(), props: nil,
+			want: []FieldError{{Field: "properties/a~1b~0c", Msg: required}, {Field: "properties/count", Msg: required}}},
+		{name: "a null value does not fall back to the default", doc: propsDoc(),
+			props: map[string]any{"count": 2, "a/b~c": "/x", "title": nil},
+			want:  []FieldError{{Field: "properties/title", Msg: required}}},
+		{name: "every node of a shared name needs a default", doc: sharedName,
+			props: map[string]any{"count": 2, "a/b~c": "/x"},
+			want:  []FieldError{{Field: "properties/title", Msg: required}}},
+		{name: "a value covers every node of a shared name", doc: sharedName,
+			props: map[string]any{"count": 2, "a/b~c": "/x", "title": "t"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := Pipeline{Input: Input{Graph: tc.doc}}.CheckProperties(tc.props)
+			if tc.want == nil {
+				if err != nil {
+					t.Fatalf("err = %v, want nil", err)
+				}
+				return
+			}
+			var verr *ValidationError
+			if !errors.As(err, &verr) {
+				t.Fatalf("err = %v, want *ValidationError", err)
+			}
+			if !reflect.DeepEqual(verr.Errors, tc.want) {
+				t.Errorf("errors = %v, want %v", verr.Errors, tc.want)
+			}
+		})
 	}
 }

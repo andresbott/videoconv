@@ -2,6 +2,8 @@ package pipelines
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	fg "github.com/AndresBott/videoconv/libs/flowgraph"
 )
@@ -70,4 +72,41 @@ func RunDocument(ctx context.Context, doc Document, props map[string]any) (RunRe
 		res.Errors = append(res.Errors, ItemError{Source: e.Source, Item: e.Item, NodeID: e.NodeID, Msg: e.Err.Error()})
 	}
 	return res, err
+}
+
+// CheckProperties fails with a *ValidationError, one field
+// "properties/<name>" per property sorted by name, when a property would have
+// no value in a run with props: props has no value for it and one of its
+// nodes no default. A null in props is no value and hides the default, as in
+// the run itself.
+func (p Pipeline) CheckProperties(props map[string]any) error {
+	reg, err := newRegistry(newRecorder())
+	if err != nil {
+		return err
+	}
+	byName := propertyNodes(reg, p.Graph)
+	var errs fieldErrors
+	for _, name := range slices.Sorted(maps.Keys(byName)) {
+		if missingValue(p.Graph, byName[name], props, name) {
+			errs.add(propertyField(name), "a value is required: the request has none and the property no default")
+		}
+	}
+	if len(errs) > 0 {
+		return &ValidationError{Errors: errs}
+	}
+	return nil
+}
+
+// missingValue reports whether the property name, on the nodes at indexes
+// nodes, has no value in a run with props.
+func missingValue(doc Document, nodes []int, props map[string]any, name string) bool {
+	if val, ok := props[name]; ok {
+		return val == nil
+	}
+	for _, i := range nodes {
+		if doc.Nodes[i].Settings[defaultSetting] == nil {
+			return true
+		}
+	}
+	return false
 }

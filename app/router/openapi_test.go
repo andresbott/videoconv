@@ -349,6 +349,9 @@ func TestOpenAPIResponseContract(t *testing.T) {
 				{name: "run pipeline", method: http.MethodPost, path: pls + pl.ID + "/runs",
 					specPath: "/pipelines/{pipelineId}/runs", body: `{"properties":{"in":"/videos"}}`,
 					wantStatus: http.StatusAccepted},
+				{name: "run pipeline without a property value", method: http.MethodPost, path: pls + pl.ID + "/runs",
+					specPath: "/pipelines/{pipelineId}/runs", body: `{"properties":{"in":null}}`,
+					wantStatus: http.StatusUnprocessableEntity},
 				{name: "run invalid pipeline", method: http.MethodPost, path: pls + draft.ID + "/runs",
 					specPath: "/pipelines/{pipelineId}/runs", body: `{}`, wantStatus: http.StatusUnprocessableEntity},
 				{name: "run pipeline malformed json", method: http.MethodPost, path: pls + pl.ID + "/runs",
@@ -847,6 +850,40 @@ func TestRunPipeline(t *testing.T) {
 	rec = serve(r, http.MethodGet, "/job-runs/"+run.ID+"/log", "")
 	if !strings.Contains(rec.Body.String(), "wrote /out/movie.high.mp4") {
 		t.Errorf("log: %s", rec.Body.String())
+	}
+}
+
+// TestRunPipelineMissingProperty checks a run with a property that has neither
+// a value nor a default is a 422 naming the property, and queues nothing.
+func TestRunPipelineMissingProperty(t *testing.T) {
+	r := newTestRouter(t, newDeps(t), false)
+	rec := serve(r, http.MethodPost, "/pipelines", userExamplePipeline)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/runs", `{"properties":{}}`)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"/properties/in"`) {
+		t.Fatalf("run: got %d %s, want a 422 pointing at /properties/in", rec.Code, rec.Body.String())
+	}
+	rec = serve(r, http.MethodGet, "/pipelines/"+p.ID+"/runs", "")
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"id"`) {
+		t.Errorf("runs: got %d %s, want none", rec.Code, rec.Body.String())
+	}
+
+	// A stored default is enough.
+	rec = serve(r, http.MethodPatch, "/pipelines/"+p.ID+"/defaults", `{"properties":{"in":"/videos"}}`)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("set default: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/runs", `{"properties":{}}`)
+	if rec.Code != http.StatusAccepted {
+		t.Errorf("run with the default: got %d %s, want 202", rec.Code, rec.Body.String())
 	}
 }
 

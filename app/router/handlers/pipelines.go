@@ -334,7 +334,7 @@ func (h *PipelinesHandler) SetDefaults(w http.ResponseWriter, r *http.Request) {
 
 // Run handles POST /pipelines/{pipelineId}/runs: 202 with a new run, 200 with
 // the pipeline's run already waiting or running, 422 when the pipeline has
-// problems.
+// problems or a property would have no value (pipelines.Pipeline.CheckProperties).
 func (h *PipelinesHandler) Run(w http.ResponseWriter, r *http.Request) {
 	var req pipelineRunRequest
 	if err := decodeJSON(w, r, &req); err != nil {
@@ -349,6 +349,10 @@ func (h *PipelinesHandler) Run(w http.ResponseWriter, r *http.Request) {
 	if !p.Valid {
 		h.Problems.WriteValidation(w, r, "pipeline has problems; fix them in the editor before running it",
 			problemjson.FieldError{Pointer: "/graph", Detail: "the pipeline is not valid"})
+		return
+	}
+	if err := p.CheckProperties(req.Properties); err != nil {
+		h.writeError(w, r, err)
 		return
 	}
 	run, reused, err := h.Runs.RunPipeline(r.Context(), p.ID, req.Properties)
