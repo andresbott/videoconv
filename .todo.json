@@ -342,8 +342,8 @@
       "category": "ybxdmtn",
       "sprint": "ygt0x42",
       "title": "Remove the Duplicate button from the pipeline detail view",
-      "status": "ready",
-      "description": "On the pipeline detail page, remove the Duplicate button next to Edit graph (duplicate stays available from the pipelines list actions).\n\n[qualify-sprint 2026-11-30]\nSize: easy\nScope: In webui/src/views/PipelineDetailView.vue remove the Duplicate button and its wiring (copy(), useDuplicatePipeline, listQuery/usePipelines, the copyName import; copyName stays used by the list). Update the Duplicate mentions in docs/agents/web-ui.md and features.md. Acceptance: in pipelineDetail.spec.ts remove \"duplicates the pipeline and opens the copy\" and assert the button is absent; duplicate from the list still works (pipelines.spec.ts); `make verify` green.\nDepends on: none (same header as sb4zzb9; build them together)\nBreaking changes: not allowed (none expected)\nDecided: nothing open; pure removal.\nAnswer: \"dont ask me make sensible gueses\""
+      "status": "done",
+      "description": "On the pipeline detail page, remove the Duplicate button next to Edit graph (duplicate stays available from the pipelines list actions).\n\n[qualify-sprint 2026-11-30]\nSize: easy\nScope: In webui/src/views/PipelineDetailView.vue remove the Duplicate button and its wiring (copy(), useDuplicatePipeline, listQuery/usePipelines, the copyName import; copyName stays used by the list). Update the Duplicate mentions in docs/agents/web-ui.md and features.md. Acceptance: in pipelineDetail.spec.ts remove \"duplicates the pipeline and opens the copy\" and assert the button is absent; duplicate from the list still works (pipelines.spec.ts); `make verify` green.\nDepends on: none (same header as sb4zzb9; build them together)\nBreaking changes: not allowed (none expected)\nDecided: nothing open; pure removal.\nAnswer: \"dont ask me make sensible gueses\"\n\n[next-iteration 2026-11-30]\nBuilt: 92a304d (Duplicate button and its wiring removed from PipelineDetailView; test asserts it is absent; web-ui.md/features.md say duplicating is on the list). Review: pass."
     },
     {
       "id": "wmncj0y",
@@ -399,8 +399,8 @@
       "category": "ybxdmtn",
       "sprint": "ygt0x42",
       "title": "Remove the node count and updated line from the pipeline detail header",
-      "status": "ready",
-      "description": "On the pipeline detail page, remove the '6 nodes · updated <date>' line under the pipeline name.\n\n[qualify-sprint 2026-11-30]\nSize: easy\nScope: In webui/src/views/PipelineDetailView.vue delete the `.page-meta` line (\"N nodes · updated <date>\") and its CSS; drop the now-unused formatDate import. Update the PipelineDetailView row in docs/agents/web-ui.md and the pipeline-page row in features.md if they mention it. Acceptance: pipelineDetail.spec.ts asserts the line is absent; `make verify` green.\nDepends on: none (touches the same header as VIDEOCONV #49 0r4s30h; build them together)\nBreaking changes: not allowed (none expected)\nDecided: nothing open; pure removal.\nAnswer: \"dont ask me make sensible gueses\""
+      "status": "done",
+      "description": "On the pipeline detail page, remove the '6 nodes · updated <date>' line under the pipeline name.\n\n[qualify-sprint 2026-11-30]\nSize: easy\nScope: In webui/src/views/PipelineDetailView.vue delete the `.page-meta` line (\"N nodes · updated <date>\") and its CSS; drop the now-unused formatDate import. Update the PipelineDetailView row in docs/agents/web-ui.md and the pipeline-page row in features.md if they mention it. Acceptance: pipelineDetail.spec.ts asserts the line is absent; `make verify` green.\nDepends on: none (touches the same header as VIDEOCONV #49 0r4s30h; build them together)\nBreaking changes: not allowed (none expected)\nDecided: nothing open; pure removal.\nAnswer: \"dont ask me make sensible gueses\"\n\n[next-iteration 2026-11-30]\nBuilt: e764b03 (.page-meta line, CSS and formatDate import removed; test asserts the line is absent). Review: pass."
     },
     {
       "id": "ak6g8g1",
@@ -423,8 +423,8 @@
       "category": "ybxdmtn",
       "sprint": "ygt0x42",
       "title": "Remove the Nodes column from the pipelines table",
-      "status": "ready",
-      "description": "In the Pipelines list, remove the Nodes (node count) column.\n\n[qualify-sprint 2026-11-30]\nSize: easy\nScope: In webui/src/views/PipelinesView.vue remove the Nodes header cell and the p.nodeCount cell (and the .num CSS if it becomes unused); fix the empty-row colspan to the new column count. Update the PipelinesView row in docs/agents/web-ui.md and the home-page row in docs/agents/features.md. Acceptance: webui/src/__tests__/pipelines.spec.ts asserts no Nodes column; `make verify` green.\nDepends on: none\nBreaking changes: not allowed (none expected)\nDecided: keep nodeCount in the API, spec and Go client; only the UI column goes (removing it would be a breaking wire change for no gain).\nAnswer: \"dont ask me make sensible gueses\""
+      "status": "done",
+      "description": "In the Pipelines list, remove the Nodes (node count) column.\n\n[qualify-sprint 2026-11-30]\nSize: easy\nScope: In webui/src/views/PipelinesView.vue remove the Nodes header cell and the p.nodeCount cell (and the .num CSS if it becomes unused); fix the empty-row colspan to the new column count. Update the PipelinesView row in docs/agents/web-ui.md and the home-page row in docs/agents/features.md. Acceptance: webui/src/__tests__/pipelines.spec.ts asserts no Nodes column; `make verify` green.\nDepends on: none\nBreaking changes: not allowed (none expected)\nDecided: keep nodeCount in the API, spec and Go client; only the UI column goes (removing it would be a breaking wire change for no gain).\nAnswer: \"dont ask me make sensible gueses\"\n\n[next-iteration 2026-11-30]\nBuilt: ff14b23 (Nodes column and .num CSS removed, empty-row colspan 5; tests for headers and colspan; docs updated; nodeCount kept in API). Review: pass."
     }
   ]
 }
