@@ -104,3 +104,8 @@ and `todo list --json` cover the common actions — run `todo --help`.
 # pending
 
 - [ ] docker compose
+
+# Pipelines
+
+- [ ] Run pipelines from jobs
+  A job invokes a pipeline with property values through pipelines.Service.Run; replace the mock nodes with real ffmpeg nodes once the media libraries are fixed.
