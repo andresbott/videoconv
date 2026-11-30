@@ -31,6 +31,11 @@ DB:
 Jobs:
   LogDir: "/var/lib/videoconv/job-logs"
 
+# Folders the web UI's folder picker may browse, with everything below them:
+# mount your media at /data.
+Files:
+  Roots: ["/data"]
+
 Env:
   LogLevel: "info"
   Production: true

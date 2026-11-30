@@ -1,9 +1,11 @@
 package cmd
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -243,6 +245,48 @@ func TestGetAppCfgServerTrustedProxies(t *testing.T) {
 	}
 	if _, err := getAppCfg(file, true); err == nil {
 		t.Fatal("expected an invalid Server.TrustedProxies to fail the load")
+	}
+}
+
+// TestGetAppCfgFilesRoots covers Files.Roots: the home folder by default,
+// relative entries made absolute and blank ones dropped.
+func TestGetAppCfgFilesRoots(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cfg, err := getAppCfg("", false)
+	if err != nil {
+		t.Fatalf("getAppCfg: %v", err)
+	}
+	if want := []string{home}; !slices.Equal(cfg.Files.Roots, want) {
+		t.Errorf("default: got %v, want %v", cfg.Files.Roots, want)
+	}
+
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(file, []byte("Files:\n  Roots: [\"/data\", \" \", \"media\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = getAppCfg(file, true)
+	if err != nil {
+		t.Fatalf("getAppCfg: %v", err)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/data", filepath.Join(wd, "media")}; !slices.Equal(cfg.Files.Roots, want) {
+		t.Errorf("from the file: got %v, want %v", cfg.Files.Roots, want)
+	}
+}
+
+// TestNormalizeFilesCfgWithoutHome checks a missing home folder leaves no root
+// instead of failing the load.
+func TestNormalizeFilesCfgWithoutHome(t *testing.T) {
+	c := filesCfg{}
+	if err := normalizeFilesCfg(&c, func() (string, error) { return "", errors.New("no home") }); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Roots) != 0 {
+		t.Errorf("roots: got %v, want none", c.Roots)
 	}
 }
 

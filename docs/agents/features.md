@@ -30,13 +30,14 @@ already catalogued with a direction in `TODO.md`. Layering and decisions: [archi
 | Running a pipeline | Implemented, mock nodes only | `POST /pipelines/{id}/runs`, a run of the hidden job `pipeline` (`internal/jobs/pipeline.go`) that calls `pipelines.Service.Execute`; its log lists the outputs written and the failed items; one waiting or running run per pipeline; a property with neither a value nor a stored default is refused with a `422` before anything is queued |
 | Scheduling a pipeline | Not implemented | the `pipeline` job is hidden from schedules: a schedule would need stored property values |
 | Turning a profile into an ffmpeg command | Not implemented yet | comes with the transcode job; the audio is meant to be copied, no audio settings yet |
-| REST API `/api/v0`: `info`, jobs, job runs, schedules, profiles, pipelines | Implemented | `app/router/api_v0.go` — [api.md](api.md) |
+| Browsing the server's folders (`GET /fs/directories`) | Implemented, folders only | `libs/fsbrowse`, `app/router/handlers/folders.go`: subfolders confined to `Files.Roots` (default the home folder), symlinks resolved and followed only inside a root, dot-folders hidden unless asked; no files, no writes |
+| REST API `/api/v0`: `info`, jobs, job runs, schedules, profiles, pipelines, folders | Implemented | `app/router/api_v0.go` — [api.md](api.md) |
 | Authentication, users, tenants, API keys | Not implemented, by design | single-user app behind your own network boundary — [architecture.md](architecture.md) |
 | RFC 9457 problem+json errors, masked in production | Implemented | `go-bumbu/http/problemjson`; `Env.Production` |
 | Request ids, unmasked problem log | Implemented | `withRequestID` (`app/router/requestid.go`): `req-id` in the request log = problem `reference` = `Request-Id` response header; `logProblem` logs every problem in full |
 | Client ip behind a reverse proxy | Implemented | `Server.TrustedProxies` → `middleware.ClientIPFromXFF`; empty logs the direct peer |
 | OpenAPI contract tests + spectral lint | Implemented | `app/router/openapi_test.go`, `make spec-lint` |
-| Go API client | Implemented | `libs/client` (`Info`, the jobs, the profiles, the pipelines) |
+| Go API client | Implemented | `libs/client` (`Info`, the jobs, the profiles, the pipelines, the folders) |
 | SQLite (default) / Postgres persistence | Implemented | `github.com/go-bumbu/db/gormdb` — [database.md](database.md) |
 | Versioned schema migrations | Not implemented | tempo migrates its own tables at startup |
 | Vue web UI, embedded in the binary | Implemented | `webui/`, `app/spa` — [web-ui.md](web-ui.md) |

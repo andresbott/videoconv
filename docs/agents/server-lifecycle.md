@@ -18,10 +18,10 @@ See [architecture.md](architecture.md) for the tiers, [database.md](database.md)
 - **`-c <file>` is mandatory when given**: a missing file fails loudly, never falls back to defaults. Without `-c`,
   the first existing of `./config.yaml` (development) and `/etc/videoconv/config.yaml` (packaged) is used; with none,
   defaults and env vars only.
-- Sections: `Server` (`BindIp`, `Port` 8080, `TrustedProxies`), `Observability`, `DB`, `Jobs`, `Env` (`LogLevel`,
-  `Production`). A section the app does not know (e.g. an old `Auth:`) is ignored (`TestGetAppCfgIgnoresAuth`).
+- Sections: `Server` (`BindIp`, `Port` 8080, `TrustedProxies`), `Observability`, `DB`, `Jobs`, `Files` (`Roots`),
+  `Env` (`LogLevel`, `Production`). A section the app does not know (e.g. an old `Auth:`) is ignored (`TestGetAppCfgIgnoresAuth`).
 - **Validation and normalization belong to the loader** (`getAppCfg` → `parseTrustedProxies`, `normalizeDBCfg`,
-  `normalizeJobsCfg`): `runServer` only ever sees a valid config.
+  `normalizeJobsCfg`, `normalizeFilesCfg`): `runServer` only ever sees a valid config.
 - Each section is mapped onto its consumer's config by a method (`dbCfg.gormCfg`), so the file format stays the
   app's own.
 - `go-bumbu/config` walks every field, unexported ones included: never cache parsed values on a config struct.
@@ -49,6 +49,11 @@ See [architecture.md](architecture.md) for the tiers, [database.md](database.md)
 - The `Jobs` section (`Parallelism` 2, `QueueSize` 100, `HistorySize` 100, `LogDir` `data/job-logs`, made absolute
   by `normalizeJobsCfg`) configures `internal/jobs`. One log directory and one database per server process: tempo's
   queue, schedules and log sweep are not shared between processes.
+- `Files.Roots` are the folders `GET /fs/directories` (the UI's folder picker) may list, with everything below them.
+  `normalizeFilesCfg` drops blank entries and makes the others absolute; unset or empty (`go-bumbu/config` turns
+  `[]` into unset) means the home folder of the user running the server, none without one. Not settable through an
+  env var. There is no authentication, so the roots are what the API shows of the file system: keep them to the
+  media folders. `newMainHandler` builds `libs/fsbrowse` on them and logs them. The image's sample uses `/data`.
 - Servers set `ReadHeaderTimeout: 5s` (gosec G112, Slowloris).
 
 ## Servers and shutdown (`app/cmd/serve.go`)

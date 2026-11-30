@@ -55,6 +55,11 @@ tags:
       Experimental. Pipelines: named graphs of nodes (sources, transforms,
       sinks and properties) stored as one JSON document, and the catalogue of
       node types a graph can use. Backed by the `internal/pipelines` module.
+  - name: files
+    description: >
+      The server's file system, read only and confined to the folders set in
+      the config (`Files.Roots`, by default the home folder of the user
+      running the server). Backed by the `libs/fsbrowse` library.
 paths:
   /info:
     get:
@@ -632,6 +637,54 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/NodeTypeList'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /fs/directories:
+    get:
+      operationId: listDirectories
+      tags: [files]
+      summary: List the subfolders of a server folder
+      description: >
+        Lists the subfolders of `path`, sorted by name (case-insensitive),
+        never files. Without `path` (or with an empty one) it lists the
+        configured roots that exist. Only folders inside a root can be listed,
+        symlinks resolved: a symlinked folder is listed and followed while it
+        stays inside its root. Folders whose name starts with a dot are left
+        out unless `hidden` is true.
+      parameters:
+        - name: path
+          in: query
+          required: false
+          description: The absolute path of the folder to list; empty lists the roots.
+          schema:
+            type: string
+        - name: hidden
+          in: query
+          required: false
+          description: Include the folders whose name starts with a dot.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: The folder's subfolders, or the roots.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirectoryListing'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          description: >
+            `path` is relative, outside every root (symlinks resolved), not a
+            folder, or not readable by the server; `errors` points at `/path`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ValidationProblem'
         '500':
           $ref: '#/components/responses/Internal'
 
@@ -1292,6 +1345,33 @@ components:
           type: string
           description: Correlation id of the request, when available.
 
+    DirectoryListing:
+      type: object
+      description: The subfolders of one folder, or the list of roots.
+      required: [path, parent, entries]
+      properties:
+        path:
+          type: string
+          description: The folder listed, cleaned; empty for the list of roots.
+        parent:
+          type: string
+          description: >
+            The folder above `path`; empty at a root and for the list of roots,
+            where going up means the list of roots.
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/DirectoryEntry'
+    DirectoryEntry:
+      type: object
+      required: [name, path]
+      properties:
+        name:
+          type: string
+          description: The folder's name; for a root, its whole path.
+        path:
+          type: string
+          description: The folder's absolute path, to list it next.
     ValidationProblem:
       description: A problem with the list of fields that failed validation.
       allOf:

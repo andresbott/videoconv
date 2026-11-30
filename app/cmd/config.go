@@ -19,6 +19,7 @@ type AppCfg struct {
 	Obs    obsCfg `config:"Observability"`
 	DB     dbCfg
 	Jobs   jobsCfg
+	Files  filesCfg
 	Env    Env
 
 	// Msgs collects the config loader output; it is logged once the logger exists.
@@ -110,6 +111,16 @@ type jobsCfg struct {
 	// LogDir holds one log file per run; relative paths are resolved against
 	// the working directory at startup. One directory per server process.
 	LogDir string
+}
+
+// filesCfg configures what the server's file system browsing may show
+// (GET /fs/directories, the web UI's folder picker).
+type filesCfg struct {
+	// Roots are the folders that may be listed, with everything below them;
+	// relative paths are resolved against the working directory at startup.
+	// Unset or empty means the home folder of the user running the server
+	// (none when it has no home folder).
+	Roots []string
 }
 
 func listenAddr(bindIP string, port int) string {
@@ -228,7 +239,33 @@ func getAppCfg(file string, mandatory bool) (AppCfg, error) {
 	if err := normalizeJobsCfg(&cfg.Jobs); err != nil {
 		return cfg, fmt.Errorf("config Jobs: %w", err)
 	}
+	if err := normalizeFilesCfg(&cfg.Files, os.UserHomeDir); err != nil {
+		return cfg, fmt.Errorf("config Files: %w", err)
+	}
 	return cfg, nil
+}
+
+// normalizeFilesCfg drops empty Roots entries, makes the others absolute and
+// defaults an empty list to the home folder (none when there is no home).
+func normalizeFilesCfg(c *filesCfg, home func() (string, error)) error {
+	roots := make([]string, 0, len(c.Roots))
+	for _, r := range c.Roots {
+		if strings.TrimSpace(r) == "" {
+			continue
+		}
+		abs, err := filepath.Abs(r)
+		if err != nil {
+			return fmt.Errorf("resolve root %q: %w", r, err)
+		}
+		roots = append(roots, abs)
+	}
+	if len(roots) == 0 {
+		if h, err := home(); err == nil && h != "" {
+			roots = append(roots, h)
+		}
+	}
+	c.Roots = roots
+	return nil
 }
 
 // normalizeJobsCfg makes the log directory absolute and rejects limits below 1.

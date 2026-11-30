@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,7 +14,8 @@ import (
 // TestClientAgainstRouter runs libs/client against the real router: the two
 // share no types, so this is where a drift between them shows up.
 func TestClientAgainstRouter(t *testing.T) {
-	r := newTestRouter(t, newDeps(t), false)
+	deps := newDeps(t)
+	r := newTestRouter(t, deps, false)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	ctx := context.Background()
@@ -28,6 +30,28 @@ func TestClientAgainstRouter(t *testing.T) {
 	testJobsClient(ctx, t, c)
 	testProfilesClient(ctx, t, c)
 	testPipelinesClient(ctx, t, c)
+	testFoldersClient(ctx, t, c, deps.filesRoot)
+}
+
+// testFoldersClient lists the roots, a folder with its hidden one, and the
+// refusals, through the client.
+func testFoldersClient(ctx context.Context, t *testing.T, c *client.Client, root string) {
+	t.Helper()
+	roots, err := c.Directories(ctx, "", false)
+	if err != nil || len(roots.Entries) != 1 || roots.Entries[0].Path != root {
+		t.Fatalf("roots: got %+v, %v; want %q", roots, err, root)
+	}
+	videos := filepath.Join(root, "videos")
+	l, err := c.Directories(ctx, videos, true)
+	if err != nil || l.Parent != root || len(l.Entries) != 3 || l.Entries[0].Name != ".hidden" {
+		t.Errorf("videos: got %+v, %v", l, err)
+	}
+	if _, err := c.Directories(ctx, filepath.Join(videos, "nope"), false); !errors.Is(err, client.ErrNotFound) {
+		t.Errorf("missing folder: got %v, want ErrNotFound", err)
+	}
+	if _, err := c.Directories(ctx, filepath.Dir(root), false); !errors.Is(err, client.ErrValidation) {
+		t.Errorf("outside the roots: got %v, want ErrValidation", err)
+	}
 }
 
 // testJobsClient drives every jobs operation of the client; the run is held

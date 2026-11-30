@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -21,6 +23,7 @@ import (
 	"github.com/AndresBott/videoconv/internal/jobs"
 	"github.com/AndresBott/videoconv/internal/pipelines"
 	"github.com/AndresBott/videoconv/internal/profiles"
+	"github.com/AndresBott/videoconv/libs/fsbrowse"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/go-bumbu/db/gormdb/gormdbtest"
 	"github.com/go-bumbu/db/gormdb/sqlite"
@@ -66,6 +69,10 @@ type testDeps struct {
 	jobs      *jobs.Service
 	profiles  *profiles.Service
 	pipelines *pipelines.Service
+	folders   *fsbrowse.Browser
+	// filesRoot is the one root of folders, a temp dir holding the folder
+	// "videos" with "b", "a" and ".hidden" in it, and the file "file.txt".
+	filesRoot string
 }
 
 // holdUntilStopped is the jobs' per-note work in router tests: a run with
@@ -103,12 +110,25 @@ func newDeps(t *testing.T) testDeps {
 	if err != nil {
 		t.Fatalf("profiles.New: %v", err)
 	}
-	return testDeps{jobs: jobsSvc, profiles: profilesSvc, pipelines: pipelinesSvc}
+	filesRoot := t.TempDir()
+	for _, d := range []string{"videos/b", "videos/a", "videos/.hidden"} {
+		if err := os.MkdirAll(filepath.Join(filesRoot, d), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(filesRoot, "file.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	folders, err := fsbrowse.New(fsbrowse.Cfg{Roots: []string{filesRoot}})
+	if err != nil {
+		t.Fatalf("fsbrowse.New: %v", err)
+	}
+	return testDeps{jobs: jobsSvc, profiles: profilesSvc, pipelines: pipelinesSvc, folders: folders, filesRoot: filesRoot}
 }
 
 func newTestRouter(t *testing.T, d testDeps, production bool) http.Handler {
 	t.Helper()
-	h, err := New(Cfg{Jobs: d.jobs, Profiles: d.profiles, Pipelines: d.pipelines, Production: production})
+	h, err := New(Cfg{Jobs: d.jobs, Profiles: d.profiles, Pipelines: d.pipelines, Folders: d.folders, Production: production})
 	if err != nil {
 		t.Fatalf("router.New: %v", err)
 	}
@@ -143,7 +163,7 @@ func mountedRoutes(t *testing.T) map[string]bool {
 	t.Helper()
 	d := newDeps(t)
 	routes, err := newRoutes(Cfg{
-		Logger: slog.New(slog.DiscardHandler), Jobs: d.jobs, Profiles: d.profiles, Pipelines: d.pipelines,
+		Logger: slog.New(slog.DiscardHandler), Jobs: d.jobs, Profiles: d.profiles, Pipelines: d.pipelines, Folders: d.folders,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -224,6 +244,8 @@ func TestOpenAPIResponseContract(t *testing.T) {
 				t.Fatal(err)
 			}
 			const pls = "/pipelines/"
+			const dirs = "/fs/directories?path="
+			videos := filepath.Join(deps.filesRoot, "videos")
 			const profs = "/profiles/"
 			const goodProfile = `{"name":"Fast","videoCodec":"h265","encoder":"vaapi","container":"mkv",` +
 				`"qualityMode":"fixed_bitrate","bitrate":2000000,"maxHeight":1080,"copySubtitles":true}`
@@ -369,6 +391,22 @@ func TestOpenAPIResponseContract(t *testing.T) {
 				{name: "list node types", method: http.MethodGet, path: "/pipeline-node-types",
 					specPath: "/pipeline-node-types", wantStatus: http.StatusOK},
 
+				// folders
+				{name: "list roots", method: http.MethodGet, path: "/fs/directories",
+					specPath: "/fs/directories", wantStatus: http.StatusOK},
+				{name: "list folder", method: http.MethodGet, path: dirs + url.QueryEscape(videos) + "&hidden=true",
+					specPath: "/fs/directories", wantStatus: http.StatusOK},
+				{name: "list missing folder", method: http.MethodGet, path: dirs + url.QueryEscape(videos+"/nope"),
+					specPath: "/fs/directories", wantStatus: http.StatusNotFound},
+				{name: "list folder outside the roots", method: http.MethodGet, path: dirs + url.QueryEscape(videos+"/../.."),
+					specPath: "/fs/directories", wantStatus: http.StatusUnprocessableEntity},
+				{name: "list a file", method: http.MethodGet, path: dirs + url.QueryEscape(deps.filesRoot+"/file.txt"),
+					specPath: "/fs/directories", wantStatus: http.StatusUnprocessableEntity},
+				{name: "list folder malformed hidden", method: http.MethodGet, path: dirs + url.QueryEscape(videos) + "&hidden=yes",
+					specPath: "/fs/directories", wantStatus: http.StatusBadRequest},
+				{name: "list folder path twice", method: http.MethodGet, path: dirs + "/a&path=/b",
+					specPath: "/fs/directories", wantStatus: http.StatusBadRequest},
+
 				// runs: the run is held running until it is canceled
 				{name: "run job while it runs", method: http.MethodPost, path: "/jobs/example/runs",
 					specPath: "/jobs/{jobName}/runs", wantStatus: http.StatusOK},
@@ -437,7 +475,7 @@ func TestRunJobLocation(t *testing.T) {
 // queue is always full.
 func TestOpenAPIQueueFullContract(t *testing.T) {
 	doc := loadSpec(t)
-	h, err := New(Cfg{Jobs: failingJobs{err: jobs.ErrQueueFull}, Profiles: failingProfiles{}, Pipelines: failingPipelines{}})
+	h, err := New(Cfg{Jobs: failingJobs{err: jobs.ErrQueueFull}, Profiles: failingProfiles{}, Pipelines: failingPipelines{}, Folders: failingFolders{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -478,11 +516,11 @@ var profilesCases = []contractCase{
 // module never produces, with a failing fake.
 func TestOpenAPIInternalErrorContract(t *testing.T) {
 	doc := loadSpec(t)
-	h, err := New(Cfg{Jobs: failingJobs{}, Profiles: failingProfiles{}, Pipelines: failingPipelines{}})
+	h, err := New(Cfg{Jobs: failingJobs{}, Profiles: failingProfiles{}, Pipelines: failingPipelines{}, Folders: failingFolders{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range slices.Concat(jobsCases, profilesCases, pipelinesCases) {
+	for _, tc := range slices.Concat(jobsCases, profilesCases, pipelinesCases, foldersCases) {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			rec := serve(h, tc.method, tc.path, tc.body)
 			if rec.Code != http.StatusInternalServerError {
@@ -680,6 +718,74 @@ var pipelinesCases = []contractCase{
 	{method: http.MethodGet, path: "/pipelines/x/runs", specPath: "/pipelines/{pipelineId}/runs"},
 	{method: http.MethodPatch, path: "/pipelines/x/defaults", specPath: "/pipelines/{pipelineId}/defaults",
 		body: `{"properties":{}}`},
+}
+
+// foldersCases are one request to every folders operation, for the 500 contract.
+var foldersCases = []contractCase{
+	{method: http.MethodGet, path: "/fs/directories", specPath: "/fs/directories"},
+}
+
+// failingFolders lists no folder, failing like a broken disk.
+type failingFolders struct{}
+
+func (failingFolders) List(string, fsbrowse.Options) (fsbrowse.Listing, error) {
+	return fsbrowse.Listing{}, errors.New("db down")
+}
+
+// TestFoldersContractDetails checks what the contract table cannot: the
+// entries, the parent, the hidden filter and the pointer of a 422.
+func TestFoldersContractDetails(t *testing.T) {
+	deps := newDeps(t)
+	r := newTestRouter(t, deps, false)
+	videos := filepath.Join(deps.filesRoot, "videos")
+
+	type listing struct {
+		Path    string `json:"path"`
+		Parent  string `json:"parent"`
+		Entries []struct {
+			Name string `json:"name"`
+			Path string `json:"path"`
+		} `json:"entries"`
+	}
+	list := func(query string) listing {
+		t.Helper()
+		rec := serve(r, http.MethodGet, "/fs/directories"+query, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: got %d: %s", query, rec.Code, rec.Body.String())
+		}
+		var l listing
+		if err := json.Unmarshal(rec.Body.Bytes(), &l); err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	names := func(l listing) string {
+		var out []string
+		for _, e := range l.Entries {
+			out = append(out, e.Name)
+		}
+		return strings.Join(out, ",")
+	}
+
+	roots := list("")
+	if len(roots.Entries) != 1 || roots.Entries[0].Path != deps.filesRoot || roots.Path != "" {
+		t.Errorf("roots: got %+v, want the one root %q", roots, deps.filesRoot)
+	}
+	l := list("?path=" + url.QueryEscape(videos))
+	if names(l) != "a,b" || l.Path != videos || l.Parent != deps.filesRoot {
+		t.Errorf("videos: got %+v, want a,b under parent %q", l, deps.filesRoot)
+	}
+	if got := names(list("?path=" + url.QueryEscape(videos) + "&hidden=true")); got != ".hidden,a,b" {
+		t.Errorf("videos with hidden: got %s, want .hidden,a,b", got)
+	}
+	if l.Entries[0].Path != filepath.Join(videos, "a") {
+		t.Errorf("entry path: got %q", l.Entries[0].Path)
+	}
+
+	rec := serve(r, http.MethodGet, "/fs/directories?path=%2Fetc", "")
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"/path"`) {
+		t.Errorf("outside: got %d %s, want a 422 pointing at /path", rec.Code, rec.Body.String())
+	}
 }
 
 // failingPipelines is a pipelines module whose every call fails like a broken db.

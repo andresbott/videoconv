@@ -42,6 +42,7 @@ func TestMiddlewareCoversUnmatchedRoutes(t *testing.T) {
 		Jobs:      deps.jobs,
 		Profiles:  deps.profiles,
 		Pipelines: deps.pipelines,
+		Folders:   deps.folders,
 
 		Metrics: obs,
 	})
@@ -112,6 +113,7 @@ func newLoggedRouter(t *testing.T, cfg Cfg) (http.Handler, *bytes.Buffer) {
 	cfg.Jobs = deps.jobs
 	cfg.Profiles = deps.profiles
 	cfg.Pipelines = deps.pipelines
+	cfg.Folders = deps.folders
 	h, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -222,5 +224,14 @@ func TestIdentityHeadersMeanNothing(t *testing.T) {
 	h.ServeHTTP(asserted, req)
 	if plain.Code != http.StatusOK || asserted.Code != http.StatusOK || plain.Body.String() != asserted.Body.String() {
 		t.Errorf("without header %d %s; with %d %s", plain.Code, plain.Body.String(), asserted.Code, asserted.Body.String())
+	}
+}
+
+// TestNewRequiresFolders checks a missing folder lister fails the wiring.
+func TestNewRequiresFolders(t *testing.T) {
+	deps := newDeps(t)
+	_, err := New(Cfg{Jobs: deps.jobs, Profiles: deps.profiles, Pipelines: deps.pipelines})
+	if err == nil || !strings.Contains(err.Error(), "Folders") {
+		t.Fatalf("got %v, want an error naming Folders", err)
 	}
 }

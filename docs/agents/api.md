@@ -28,6 +28,7 @@ spec documents no `401` or `403`.
 | `PATCH /api/v0/pipelines/{pipelineId}/defaults` | store `{"properties": {name: value}}` as the defaults of the named property nodes (every node with that name; `null` removes the default): `204`; `422` on `/properties/<name>` for an unknown name or a value not of the property's type, nothing stored then. Allowed on a pipeline with problems; `updatedAt` is not changed. The Run form saves edits through it |
 | `GET /api/v0/pipelines/{pipelineId}/runs` | the pipeline's runs (`JobRun` with `pipelineId`), newest first; their log and cancel are the `/job-runs` ones |
 | `GET /api/v0/pipeline-node-types` | the catalogue of node types (ports and settings); only the mock nodes ship. One `property` type: its `type` setting (`text`, `number`, `bool`, `path`) types its `value` output and its `default` (setting kind `value`) |
+| `GET /api/v0/fs/directories?path=&hidden=` | the subfolders of a server folder (`{path, parent, entries: [{name, path}]}`, sorted by name, no files, dot-folders only with `hidden=true`); an empty `path` lists the configured roots (`Files.Roots`); `404` for a missing folder, `422` on `/path` for a relative path, one outside the roots (symlinks resolved), a file or an unreadable folder; `400` for a repeated `path` or a `hidden` other than `true`/`false`. The web UI's folder picker uses it; the logic is `libs/fsbrowse` |
 
 Run and schedule ids are tempo's UUID strings, profile ids the profiles module's; a malformed one is a `404`, like
 an unknown one.
@@ -68,6 +69,9 @@ an unknown one.
 | `jobs.ErrQueueFull` | 429 | `queue_full` |
 | `jobs.ErrTooManySchedules` (`MaxSchedulesPerJob`, 5) | 422 | `validation_error`, no field |
 | a `tail` that is not one integer from 1 to 1000 | 400 | `bad_request` |
+| a repeated `path`, or a `hidden` other than `true` / `false` (`FoldersHandler.List`) | 400 | `bad_request` |
+| `fsbrowse.ErrNotFound` | 404 | `not_found` |
+| `fsbrowse.ErrOutsideRoots`, `ErrNotDirectory`, `ErrNotReadable` (pointer `/path`) | 422 | `validation_error` |
 | `jobs.*ValidationError` (`WriteValidation`, pointer `/<field>`) | 422 | `validation_error` |
 | `profiles.*ValidationError` (one pointer `/<field>` per broken rule) | 422 | `validation_error` |
 | `pipelines.ErrNotFound` (an unknown or malformed id) | 404 | `not_found` |
@@ -80,7 +84,8 @@ an unknown one.
 The jobs handler maps every `internal/jobs` error in one place, `JobsHandler.writeError`
 (`app/router/handlers/jobs.go`); the profiles handler likewise in `ProfilesHandler.writeError`
 (`app/router/handlers/profiles.go`) and the pipelines handler in `PipelinesHandler.writeError`
-(`app/router/handlers/pipelines.go`). A graph that breaks rules other than the document shape is saved, not a `422`:
+(`app/router/handlers/pipelines.go`), and the folders handler in `FoldersHandler.writeError`
+(`app/router/handlers/folders.go`). A graph that breaks rules other than the document shape is saved, not a `422`:
 the broken rules come back as `problems` (`{pointer, detail}`) and `valid` is false.
 
 ## Adding or changing an endpoint
@@ -99,7 +104,7 @@ body is validated against its schema.
 
 ## Go client (`libs/client`)
 
-Hand-written against the spec, stdlib only, shares no types with the server. It covers four areas:
+Hand-written against the spec, stdlib only, shares no types with the server. It covers five areas:
 
 - the server: `Info`;
 - jobs: `Jobs`, `RunJob`, `JobRuns`, `JobRun`, `CancelJobRun`, `JobRunLog` and the schedule methods;
@@ -107,7 +112,8 @@ Hand-written against the spec, stdlib only, shares no types with the server. It 
 - pipelines: `Pipelines`, `Pipeline`, `CreatePipeline`, `UpdatePipeline`, `DeletePipeline`, `PipelineNodeTypes`,
   `RunPipeline`, `SetPipelineDefaults`, `PipelineRuns` (a run is a `JobRun` with `PipelineID`; follow it with `JobRun` / `JobRunLog`).
   `PipelineInput.Graph` is omitted when nil, and `UpdatePipeline` needs it. A graph is sent with `{}` and `[]`
-  where its maps and slices are nil, never `null`.
+  where its maps and slices are nil, never `null`;
+- files: `Directories` (the server's folders inside the roots).
 
 API failures come back
 as `*client.Problem`, matching `client.ErrNotFound`, `ErrValidation` and `ErrQueueFull` (and `ErrUnauthorized`,

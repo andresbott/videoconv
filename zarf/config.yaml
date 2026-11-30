@@ -45,6 +45,12 @@ Jobs:
   # server process: at startup it deletes the logs of runs it does not know.
   LogDir: "zarf/appData/job-logs"
 
+# Folders the web UI's folder picker may browse (GET /fs/directories), with
+# everything below them; relative to the working directory. Unset or empty
+# means the home folder of the user running the server.
+Files:
+  Roots: []
+
 Env:
   LogLevel: "info"
   # true masks API error bodies (no internal detail reaches the client)

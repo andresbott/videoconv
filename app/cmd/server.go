@@ -15,6 +15,7 @@ import (
 	"github.com/AndresBott/videoconv/internal/jobs"
 	"github.com/AndresBott/videoconv/internal/pipelines"
 	"github.com/AndresBott/videoconv/internal/profiles"
+	"github.com/AndresBott/videoconv/libs/fsbrowse"
 	"github.com/go-bumbu/db/gormdb"
 	"github.com/go-bumbu/db/gormdb/postgres"
 	"github.com/go-bumbu/db/gormdb/sqlite"
@@ -174,6 +175,12 @@ func newMainHandler(cfg AppCfg, mods modules, l *slog.Logger) (http.Handler, err
 	if err != nil {
 		return nil, fmt.Errorf("config Server: %w", err)
 	}
+	// Validated by getAppCfg too: the roots are absolute.
+	folders, err := fsbrowse.New(fsbrowse.Cfg{Roots: cfg.Files.Roots})
+	if err != nil {
+		return nil, fmt.Errorf("config Files: %w", err)
+	}
+	l.Info("file browsing", slog.String("component", "files"), slog.Any("roots", folders.Roots()))
 	ui, err := spa.Handler()
 	if err != nil {
 		return nil, fmt.Errorf("init web UI: %w", err)
@@ -193,6 +200,7 @@ func newMainHandler(cfg AppCfg, mods modules, l *slog.Logger) (http.Handler, err
 		Jobs:       mods.jobs,
 		Profiles:   mods.profiles,
 		Pipelines:  mods.pipelines,
+		Folders:    folders,
 		UI:         ui,
 		Production: cfg.Env.Production,
 		Metrics:    reqMetrics,

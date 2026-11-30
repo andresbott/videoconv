@@ -37,6 +37,12 @@ DB:
 Jobs:
   LogDir: "/var/lib/videoconv/job-logs"
 
+# Folders the web UI's folder picker may browse, with everything below them.
+# Unset or empty means the home folder of the videoconv user; list your media
+# folders here, e.g. ["/srv/media"].
+Files:
+  Roots: []
+
 Env:
   LogLevel: "info"
   Production: true
