@@ -81,6 +81,12 @@ function snapshot(n: string, d: string, g: Graph) {
     return JSON.stringify({ name: n, description: d, graph: g })
 }
 
+// A pipeline's snapshot as the canvas would hold it, comparable with savedSnapshot.
+function snapshotOf(p: Pipeline) {
+    const f = toFlow(p.graph)
+    return snapshot(p.name, p.description, fromFlow(f.nodes, f.edges))
+}
+
 const dirty = computed(
     () =>
         saved.value !== undefined &&
@@ -118,13 +124,16 @@ watch(id, reset)
 
 // Load a pipeline when it is a new one, or a newer version of the open one
 // and nothing is being edited: a refetch of what was just saved changes
-// nothing, so it must not reset the canvas.
+// nothing, so it must not reset the canvas. A newer version is a new updatedAt
+// or different content: saving a property's default (from the pipeline page)
+// leaves updatedAt alone, and a later Save must not put the old default back.
 watch(
     () => query.data.value,
     (p) => {
         if (!p) return
         const open = saved.value
-        if (!open || p.id !== open.id || (!dirty.value && p.updatedAt !== open.updatedAt)) load(p)
+        const newer = p.updatedAt !== open?.updatedAt || snapshotOf(p) !== savedSnapshot.value
+        if (!open || p.id !== open.id || (!dirty.value && newer)) load(p)
     },
     { immediate: true }
 )

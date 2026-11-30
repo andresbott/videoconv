@@ -324,4 +324,32 @@ describe('Pipeline editor', () => {
             'Server side'
         )
     })
+
+    it('loads a default changed elsewhere, which keeps updatedAt, and saves it', async () => {
+        // A running pipeline is polled every second: the refetch brings the new default.
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        try {
+            const running = { lastRun: { id: 'r1', status: 'running' as const } }
+            vi.mocked(api.getPipeline).mockResolvedValue(pipeline(running))
+            vi.mocked(api.updatePipeline).mockImplementation(async (_id, input) =>
+                pipeline({ ...input })
+            )
+            const w = await mountEditor()
+            const changed = userExample()
+            const prop = changed.nodes.find((n) => n.id === 'prop')!
+            prop.settings = { ...prop.settings, default: '/videos' }
+            vi.mocked(api.getPipeline).mockResolvedValue(pipeline({ ...running, graph: changed }))
+            await vi.advanceTimersByTimeAsync(1000)
+            await flushPromises()
+            expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+
+            await type(w, '[data-test="pipeline-name"]', 'Renamed')
+            await w.find('[data-test="pipeline-save"]').trigger('click')
+            await flushPromises()
+            const sent = vi.mocked(api.updatePipeline).mock.calls[0][1]
+            expect(sent.graph!.nodes.find((n) => n.id === 'prop')!.settings.default).toBe('/videos')
+        } finally {
+            vi.useRealTimers()
+        }
+    })
 })
