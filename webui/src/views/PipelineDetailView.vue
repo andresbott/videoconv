@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import Button from 'primevue/button'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
@@ -12,33 +12,28 @@ import JobRunLogDialog from '@/components/jobs/JobRunLogDialog.vue'
 import JobRunsTable from '@/components/jobs/JobRunsTable.vue'
 import {
     useCancelJobRun,
-    useDuplicatePipeline,
     useNodeTypes,
     usePipeline,
     usePipelineRuns,
-    usePipelines,
     useRunPipeline
 } from '@/composables/useApi'
 import { apiErrorMessage, apiErrorStatus } from '@/lib/apiError'
 import type { JobRun } from '@/lib/api/types'
 import { formatDate } from '@/lib/format'
-import { copyName, propertiesOf, VALUE_TYPE_LABELS, type PipelineProperty } from '@/lib/pipelines'
+import { propertiesOf, VALUE_TYPE_LABELS, type PipelineProperty } from '@/lib/pipelines'
 
 // A pipeline's page: what it is, a form with a field per property (filled
 // with the property's default) and Run, and the pipeline's runs with their
 // logs. The graph is changed in the editor, one click away.
 const route = useRoute()
-const router = useRouter()
 const toast = useToast()
 
 const id = computed(() => String(route.params.id ?? ''))
 const query = usePipeline(id)
 const typesQuery = useNodeTypes()
-const listQuery = usePipelines()
 const runsQuery = usePipelineRuns(id)
 const runPipeline = useRunPipeline()
 const cancelRun = useCancelJobRun()
-const duplicate = useDuplicatePipeline()
 
 const pipeline = computed(() => query.data.value)
 const runs = computed(() => runsQuery.data.value ?? [])
@@ -136,26 +131,6 @@ async function cancel(runId: string) {
         cancelingId.value = null
     }
 }
-
-// --- Duplicate ---
-
-async function copy() {
-    const p = pipeline.value
-    if (!p) return
-    const taken = (listQuery.data.value ?? []).map((x) => x.name)
-    try {
-        const created = await duplicate.mutateAsync({ id: p.id, name: copyName(p.name, taken) })
-        toast.add({ severity: 'success', summary: `Copied as ${created.name}`, life: 3000 })
-        await router.push({ name: 'pipeline', params: { id: created.id } })
-    } catch (err) {
-        toast.add({
-            severity: 'error',
-            summary: `${p.name} could not be copied`,
-            detail: apiErrorMessage(err),
-            life: 5000
-        })
-    }
-}
 </script>
 
 <template>
@@ -181,15 +156,6 @@ async function copy() {
                     </p>
                 </div>
                 <div class="head-actions">
-                    <Button
-                        label="Duplicate"
-                        icon="pi pi-copy"
-                        severity="secondary"
-                        outlined
-                        :loading="duplicate.isPending.value"
-                        data-test="duplicate-pipeline"
-                        @click="copy"
-                    />
                     <RouterLink
                         v-slot="{ navigate }"
                         :to="{ name: 'pipeline-editor', params: { id: pipeline.id } }"

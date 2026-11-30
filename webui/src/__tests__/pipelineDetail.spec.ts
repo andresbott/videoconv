@@ -64,7 +64,6 @@ describe('Pipeline page', () => {
         document.body.innerHTML = ''
         vi.mocked(api.listNodeTypes).mockResolvedValue(nodeTypes)
         vi.mocked(api.getPipeline).mockResolvedValue(pipeline())
-        vi.mocked(api.listPipelines).mockResolvedValue([])
         vi.mocked(api.listPipelineRuns).mockResolvedValue([done])
     })
 
@@ -138,19 +137,11 @@ describe('Pipeline page', () => {
         expect(w.vm.$router.currentRoute.value.params.id).toBe('p1')
     })
 
-    it('duplicates the pipeline and opens the copy', async () => {
-        vi.mocked(api.createPipeline).mockResolvedValue(
-            pipeline({ id: 'p2', name: 'Example (copy)' })
-        )
+    it('has no Duplicate button (the pipelines list duplicates)', async () => {
         const w = await mountDetail()
-        await w.find('[data-test="duplicate-pipeline"]').trigger('click')
-        await flushPromises()
-        expect(api.createPipeline).toHaveBeenCalledWith({
-            name: 'Example (copy)',
-            description: 'Four outputs',
-            graph: graph()
-        })
-        expect(w.vm.$router.currentRoute.value.params.id).toBe('p2')
+        expect(w.find('[data-test="edit-graph"]').exists()).toBe(true)
+        expect(w.find('[data-test="duplicate-pipeline"]').exists()).toBe(false)
+        expect(w.text()).not.toContain('Duplicate')
     })
 
     it('says when the pipeline does not exist', async () => {
