@@ -20,7 +20,7 @@ type profileRow struct {
 	Bitrate       *int64
 	QualityLevel  *int
 	MaxHeight     *int
-	CopySubtitles bool `gorm:"not null"`
+	CopySubtitles bool      `gorm:"not null"`
 	CreatedAt     time.Time `gorm:"not null;autoCreateTime:false"`
 	UpdatedAt     time.Time `gorm:"not null;autoUpdateTime:false"`
 }

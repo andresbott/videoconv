@@ -26,6 +26,7 @@ func TestClientAgainstRouter(t *testing.T) {
 		t.Fatalf("info: %v", err)
 	}
 	testJobsClient(ctx, t, c)
+	testProfilesClient(ctx, t, c)
 }
 
 // testJobsClient drives every jobs operation of the client; the run is held
@@ -82,5 +83,38 @@ func testJobsClient(ctx context.Context, t *testing.T, c *client.Client) {
 	}
 	if err := c.DeleteJobSchedule(ctx, "example", sched.ID); err != nil {
 		t.Errorf("delete schedule: %v", err)
+	}
+}
+
+// testProfilesClient drives every profiles operation of the client.
+func testProfilesClient(ctx context.Context, t *testing.T, c *client.Client) {
+	t.Helper()
+	list, err := c.Profiles(ctx)
+	if err != nil || len(list) != 2 || list[0].Name != "H.265 NVENC" || list[1].Name != "H.265 VAAPI" {
+		t.Fatalf("profiles: got %+v, %v", list, err)
+	}
+	br := int64(2000000)
+	in := client.ProfileInput{Name: "Client", VideoCodec: "h265", Encoder: "vaapi", Container: "mkv",
+		QualityMode: "fixed_bitrate", Bitrate: &br, CopySubtitles: true}
+	p, err := c.CreateProfile(ctx, in)
+	if err != nil || p.ID == "" || p.H265Profile != "auto" {
+		t.Fatalf("create profile: got %+v, %v", p, err)
+	}
+	if got, err := c.Profile(ctx, p.ID); err != nil || got.Bitrate == nil || *got.Bitrate != br {
+		t.Errorf("get profile: got %+v, %v", got, err)
+	}
+	in.Container, in.CopySubtitles = "mp4", false
+	if got, err := c.UpdateProfile(ctx, p.ID, in); err != nil || got.Container != "mp4" {
+		t.Errorf("update profile: got %+v, %v", got, err)
+	}
+	in.CopySubtitles = true
+	if _, err := c.UpdateProfile(ctx, p.ID, in); !errors.Is(err, client.ErrValidation) {
+		t.Errorf("mp4 with subtitles: got %v, want ErrValidation", err)
+	}
+	if err := c.DeleteProfile(ctx, p.ID); err != nil {
+		t.Errorf("delete profile: %v", err)
+	}
+	if _, err := c.Profile(ctx, p.ID); !errors.Is(err, client.ErrNotFound) {
+		t.Errorf("deleted profile: got %v, want ErrNotFound", err)
 	}
 }

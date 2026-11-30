@@ -86,7 +86,7 @@ body is validated against its schema.
 
 ## Go client (`libs/client`)
 
-Hand-written against the spec, stdlib only, shares no types with the server. It covers `Info` and the jobs
+Hand-written against the spec, stdlib only, shares no types with the server. It covers `Info`, the jobs and the profiles (`Profiles`, `Profile`, `CreateProfile`, `UpdateProfile`, `DeleteProfile`)
 (`Jobs`, `RunJob`, `JobRuns`, `JobRun`, `CancelJobRun`, `JobRunLog`, the schedule methods). API failures come back
 as `*client.Problem`, matching `client.ErrNotFound`, `ErrValidation` and `ErrQueueFull` (and `ErrUnauthorized`,
 `ErrForbidden`, `ErrConflict` for what a proxy in front of the server may answer) with `errors.Is`. `RunJob` reports
