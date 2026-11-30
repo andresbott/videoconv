@@ -79,6 +79,13 @@ describe('Pipeline page', () => {
         )
     })
 
+    it('does not show the node count and updated line under the name', async () => {
+        const w = await mountDetail()
+        expect(w.find('.page-meta').exists()).toBe(false)
+        expect(w.text()).not.toMatch(/\d+ nodes/)
+        expect(w.text()).not.toContain('updated')
+    })
+
     it('runs the pipeline with the form’s values', async () => {
         vi.mocked(api.runPipeline).mockResolvedValue({
             run: { ...done, status: 'waiting' },

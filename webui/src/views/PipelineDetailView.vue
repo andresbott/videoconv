@@ -19,7 +19,6 @@ import {
 } from '@/composables/useApi'
 import { apiErrorMessage, apiErrorStatus } from '@/lib/apiError'
 import type { JobRun } from '@/lib/api/types'
-import { formatDate } from '@/lib/format'
 import { propertiesOf, VALUE_TYPE_LABELS, type PipelineProperty } from '@/lib/pipelines'
 
 // A pipeline's page: what it is, a form with a field per property (filled
@@ -150,10 +149,6 @@ async function cancel(runId: string) {
                         <Tag v-else value="Invalid" severity="warn" />
                     </h1>
                     <p v-if="pipeline.description" class="page-sub">{{ pipeline.description }}</p>
-                    <p class="page-meta">
-                        {{ pipeline.graph.nodes.length }} nodes · updated
-                        {{ formatDate(pipeline.updatedAt) }}
-                    </p>
                 </div>
                 <div class="head-actions">
                     <RouterLink
@@ -294,11 +289,6 @@ async function cancel(runId: string) {
 }
 .page-sub {
     margin: 0.35rem 0 0;
-}
-.page-meta {
-    margin: 0.35rem 0 0;
-    color: var(--app-text-muted);
-    font-size: 0.85rem;
 }
 .head-actions {
     display: flex;
