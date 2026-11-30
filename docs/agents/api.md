@@ -93,9 +93,16 @@ body is validated against its schema.
 
 ## Go client (`libs/client`)
 
-Hand-written against the spec, stdlib only, shares no types with the server. It covers `Info`, the jobs, the profiles (`Profiles`, `Profile`, `CreateProfile`, `UpdateProfile`, `DeleteProfile`) and the pipelines
-(`Pipelines`, `Pipeline`, `CreatePipeline`, `UpdatePipeline`, `DeletePipeline`, `PipelineNodeTypes`; `PipelineInput.Graph`
-is omitted when nil, and `UpdatePipeline` needs it). Jobs: (`Jobs`, `RunJob`, `JobRuns`, `JobRun`, `CancelJobRun`, `JobRunLog`, the schedule methods). API failures come back
+Hand-written against the spec, stdlib only, shares no types with the server. It covers four areas:
+
+- the server: `Info`;
+- jobs: `Jobs`, `RunJob`, `JobRuns`, `JobRun`, `CancelJobRun`, `JobRunLog` and the schedule methods;
+- profiles: `Profiles`, `Profile`, `CreateProfile`, `UpdateProfile`, `DeleteProfile`;
+- pipelines: `Pipelines`, `Pipeline`, `CreatePipeline`, `UpdatePipeline`, `DeletePipeline`, `PipelineNodeTypes`.
+  `PipelineInput.Graph` is omitted when nil, and `UpdatePipeline` needs it. A graph is sent with `{}` and `[]`
+  where its maps and slices are nil, never `null`.
+
+API failures come back
 as `*client.Problem`, matching `client.ErrNotFound`, `ErrValidation` and `ErrQueueFull` (and `ErrUnauthorized`,
 `ErrForbidden`, `ErrConflict` for what a proxy in front of the server may answer) with `errors.Is`. `RunJob` reports
 a `200` (a run already in flight) as `reused`. `WithHeader` adds a header to every request, e.g. for such a proxy.
