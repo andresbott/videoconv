@@ -384,6 +384,11 @@ func TestOpenAPIResponseContract(t *testing.T) {
 					specPath: "/pipelines/{pipelineId}/runs", wantStatus: http.StatusOK},
 				{name: "list runs of missing pipeline", method: http.MethodGet, path: pls + "missing/runs",
 					specPath: "/pipelines/{pipelineId}/runs", wantStatus: http.StatusNotFound},
+				// after the run above, the pipeline carries its lastRun
+				{name: "list pipelines with a last run", method: http.MethodGet, path: "/pipelines", specPath: "/pipelines",
+					wantStatus: http.StatusOK},
+				{name: "get pipeline with a last run", method: http.MethodGet, path: pls + pl.ID,
+					specPath: "/pipelines/{pipelineId}", wantStatus: http.StatusOK},
 				{name: "delete pipeline", method: http.MethodDelete, path: pls + pl.ID, specPath: "/pipelines/{pipelineId}",
 					wantStatus: http.StatusNoContent},
 				{name: "delete missing pipeline", method: http.MethodDelete, path: pls + pl.ID,
@@ -659,6 +664,10 @@ func (f failingJobs) RunPipeline(context.Context, string, map[string]any) (jobs.
 }
 
 func (f failingJobs) PipelineRuns(context.Context, string) ([]jobs.Run, error) { return nil, f.fail() }
+
+func (f failingJobs) LatestPipelineRuns(context.Context) (map[string]jobs.Run, error) {
+	return nil, f.fail()
+}
 
 // failingProfiles is a profiles module whose every call fails like a broken db.
 type failingProfiles struct{}

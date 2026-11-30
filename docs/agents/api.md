@@ -22,8 +22,8 @@ spec documents no `401` or `403`.
 | `GET /api/v0/job-runs/{runId}/log` | `text/plain`, the last `?tail=` lines (1–1000, default 1000) |
 | `GET` / `POST /api/v0/profiles` | the conversion profiles, ordered by name; create one: `201` + `Location`, `422` with one field error per broken rule (a duplicate name is a `422` on `/name`) |
 | `GET` / `PUT` / `DELETE /api/v0/profiles/{profileId}` | one profile; `PUT` replaces every setting (the numbers of other quality modes are cleared); delete, `204` |
-| `GET` / `POST /api/v0/pipelines` | the pipelines (without graph), ordered by name then id; create one (experimental): `201` + `Location`, a missing `graph` is an empty one, `422` only for the name, the description length and the document shape |
-| `GET` / `PUT` / `DELETE /api/v0/pipelines/{pipelineId}` | one pipeline with its graph, `valid` and `problems` (computed on read); `PUT` replaces name, description and graph; delete, `204` |
+| `GET` / `POST /api/v0/pipelines` | the pipelines (without graph), ordered by name then id, each with its `lastRun` (`{id, status, endedAt}`, the run of the hidden job `pipeline` queued last; absent when it never ran or its runs left the history, `jobs.Service.LatestPipelineRuns`); create one (experimental): `201` + `Location`, a missing `graph` is an empty one, `422` only for the name, the description length and the document shape |
+| `GET` / `PUT` / `DELETE /api/v0/pipelines/{pipelineId}` | one pipeline with its graph, `valid` and `problems` (computed on read) and its `lastRun` (as in the list; also on the `PUT` answer); `PUT` replaces name, description and graph; delete, `204` |
 | `POST /api/v0/pipelines/{pipelineId}/runs` | run a pipeline with `{"properties": {name: value}}` (a missing one uses its default), as a run of the hidden job `pipeline`: `202` + `Location` under `/job-runs`, or `200` with the pipeline's run already waiting or running; `422` when the pipeline has problems, or on `/properties/<name>` for each property with neither a value (`null` is none) nor a default, nothing queued then; `429` when the queue is full |
 | `PATCH /api/v0/pipelines/{pipelineId}/defaults` | store `{"properties": {name: value}}` as the defaults of the named property nodes (every node with that name; `null` removes the default): `204`; `422` on `/properties/<name>` for an unknown name or a value not of the property's type, nothing stored then. Allowed on a pipeline with problems; `updatedAt` is not changed. The Run form saves edits through it |
 | `GET /api/v0/pipelines/{pipelineId}/runs` | the pipeline's runs (`JobRun` with `pipelineId`), newest first; their log and cancel are the `/job-runs` ones |
@@ -110,7 +110,8 @@ Hand-written against the spec, stdlib only, shares no types with the server. It 
 - jobs: `Jobs`, `RunJob`, `JobRuns`, `JobRun`, `CancelJobRun`, `JobRunLog` and the schedule methods;
 - profiles: `Profiles`, `Profile`, `CreateProfile`, `UpdateProfile`, `DeleteProfile`;
 - pipelines: `Pipelines`, `Pipeline`, `CreatePipeline`, `UpdatePipeline`, `DeletePipeline`, `PipelineNodeTypes`,
-  `RunPipeline`, `SetPipelineDefaults`, `PipelineRuns` (a run is a `JobRun` with `PipelineID`; follow it with `JobRun` / `JobRunLog`).
+  `RunPipeline`, `SetPipelineDefaults`, `PipelineRuns` (a run is a `JobRun` with `PipelineID`; follow it with `JobRun` / `JobRunLog`);
+  `Pipeline` and `PipelineSummary` carry `LastRun` (nil when the pipeline has no run in the history).
   `PipelineInput.Graph` is omitted when nil, and `UpdatePipeline` needs it. A graph is sent with `{}` and `[]`
   where its maps and slices are nil, never `null`;
 - files: `Directories` (the server's folders inside the roots).

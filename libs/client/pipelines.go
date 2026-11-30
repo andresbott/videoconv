@@ -26,6 +26,9 @@ type Pipeline struct {
 	Problems    []GraphProblem `json:"problems"`
 	CreatedAt   time.Time      `json:"createdAt"`
 	UpdatedAt   time.Time      `json:"updatedAt"`
+	// LastRun is the pipeline's latest run; nil when it never ran or its runs
+	// left the server's history.
+	LastRun *PipelineLastRun `json:"lastRun,omitempty"`
 }
 
 // PipelineSummary is a pipeline as listed, without its graph.
@@ -36,6 +39,18 @@ type PipelineSummary struct {
 	NodeCount   int       `json:"nodeCount"`
 	Valid       bool      `json:"valid"`
 	UpdatedAt   time.Time `json:"updatedAt"`
+	// LastRun is the pipeline's latest run; nil when it never ran or its runs
+	// left the server's history.
+	LastRun *PipelineLastRun `json:"lastRun,omitempty"`
+}
+
+// PipelineLastRun is a pipeline's latest run, in short; follow it with JobRun.
+type PipelineLastRun struct {
+	ID string `json:"id"`
+	// Status is waiting, running, complete, failed, panicked, canceled or cancel_error.
+	Status string `json:"status"`
+	// EndedAt is nil until the run ends.
+	EndedAt *time.Time `json:"endedAt,omitempty"`
 }
 
 // Graph is the pipeline document; Version must be 1.

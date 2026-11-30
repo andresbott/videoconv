@@ -205,6 +205,22 @@ func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client) {
 	if runs, err := c.PipelineRuns(ctx, p.ID); err != nil || len(runs) != 1 || runs[0].ID != run.ID {
 		t.Errorf("pipeline runs: got %+v, %v", runs, err)
 	}
+	never, err := c.CreatePipeline(ctx, client.PipelineInput{Name: "Never run"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the example job's runs (testJobsClient) belong to no pipeline
+	list, err = c.Pipelines(ctx)
+	if err != nil || len(list) != 2 || list[0].ID != p.ID || list[0].LastRun == nil || list[0].LastRun.ID != run.ID ||
+		list[1].ID != never.ID || list[1].LastRun != nil {
+		t.Errorf("pipelines with last run: got %+v, %v", list, err)
+	}
+	if got, err := c.Pipeline(ctx, p.ID); err != nil || got.LastRun == nil || got.LastRun.ID != run.ID {
+		t.Errorf("pipeline last run: got %+v, %v", got, err)
+	}
+	if got, err := c.Pipeline(ctx, never.ID); err != nil || got.LastRun != nil {
+		t.Errorf("never-run pipeline: got %+v, %v", got, err)
+	}
 	if _, err := c.PipelineRuns(ctx, "missing"); !errors.Is(err, client.ErrNotFound) {
 		t.Errorf("runs of a missing pipeline: got %v, want ErrNotFound", err)
 	}

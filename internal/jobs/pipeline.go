@@ -54,6 +54,26 @@ func (s *Service) PipelineRuns(ctx context.Context, pipelineID string) ([]Run, e
 	return out, nil
 }
 
+// LatestPipelineRuns returns the latest run (the one queued last) of every
+// pipeline that has a run in the history, keyed by pipeline id. Only runs of
+// PipelineJob count.
+func (s *Service) LatestPipelineRuns(ctx context.Context) (map[string]Run, error) {
+	all, err := s.Runs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]Run{}
+	for _, r := range all { // newest first: the first run of a pipeline is its latest
+		if r.Job != PipelineJob || r.Pipeline == "" {
+			continue
+		}
+		if _, seen := out[r.Pipeline]; !seen {
+			out[r.Pipeline] = r
+		}
+	}
+	return out, nil
+}
+
 // pipelineOf returns the pipeline id of a PipelineJob task, or "".
 func pipelineOf(t tempo.TaskInfo) string {
 	if t.Name != PipelineJob {

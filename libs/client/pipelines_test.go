@@ -16,7 +16,8 @@ const pipelineJSON = `{"id":"pl1","name":"Main","description":"d","valid":false,
 	`"graph":{"version":1,"nodes":[{"id":"n1","type":"mock.reencode","position":{"x":1.5,"y":2},` +
 	`"settings":{"quality":"low"},"inputs":{}}],` +
 	`"edges":[{"id":"e1","from":{"node":"n1","port":"out"},"to":{"node":"n2","port":"in"}}]},` +
-	`"createdAt":"2026-01-02T03:04:05Z","updatedAt":"2026-01-02T03:04:05Z"}`
+	`"createdAt":"2026-01-02T03:04:05Z","updatedAt":"2026-01-02T03:04:05Z",` +
+	`"lastRun":{"id":"r1","status":"failed","endedAt":"2026-01-02T03:05:00Z"}}`
 
 const nodeTypesJSON = `{"items":[{"id":"mock.reencode","label":"Re-encode","category":"Video","role":"transform",` +
 	`"inputs":[{"name":"in","label":"In","type":"file","stream":true}],` +
@@ -31,7 +32,9 @@ func pipelinesServer(t *testing.T, body *string) http.Handler {
 		*body = string(b)
 		switch r.Method + " " + r.URL.EscapedPath() {
 		case "GET /api/v0/pipelines":
-			writeJSON(w, http.StatusOK, `{"items":[{"id":"pl1","name":"Main","description":"d","nodeCount":3,"valid":true,"updatedAt":"2026-01-02T03:04:05Z"}]}`)
+			writeJSON(w, http.StatusOK, `{"items":[{"id":"pl1","name":"Main","description":"d","nodeCount":3,"valid":true,"updatedAt":"2026-01-02T03:04:05Z",`+
+				`"lastRun":{"id":"r1","status":"running"}},`+
+				`{"id":"pl2","name":"Never","description":"","nodeCount":0,"valid":false,"updatedAt":"2026-01-02T03:04:05Z"}]}`)
 		case "GET /api/v0/pipelines/pl1", "PUT /api/v0/pipelines/pl1":
 			writeJSON(w, http.StatusOK, pipelineJSON)
 		case "POST /api/v0/pipelines":
@@ -76,13 +79,20 @@ func TestPipelines(t *testing.T) {
 	ctx := context.Background()
 
 	list, err := c.Pipelines(ctx)
-	if err != nil || len(list) != 1 || list[0].ID != "pl1" || list[0].NodeCount != 3 || !list[0].Valid {
+	if err != nil || len(list) != 2 || list[0].ID != "pl1" || list[0].NodeCount != 3 || !list[0].Valid {
 		t.Fatalf("pipelines: got %+v, %v", list, err)
+	}
+	if lr := list[0].LastRun; lr == nil || lr.ID != "r1" || lr.Status != "running" || lr.EndedAt != nil {
+		t.Errorf("last run: got %+v", lr)
+	}
+	if list[1].LastRun != nil {
+		t.Errorf("never-run pipeline: got last run %+v", list[1].LastRun)
 	}
 	p, err := c.Pipeline(ctx, "pl1")
 	if err != nil || p.ID != "pl1" || p.Valid || len(p.Problems) != 1 || p.Problems[0].Pointer != "/graph" ||
 		p.Graph.Version != 1 || len(p.Graph.Nodes) != 1 || p.Graph.Nodes[0].Position.X != 1.5 ||
-		p.Graph.Nodes[0].Settings["quality"] != "low" || p.Graph.Edges[0].To.Node != "n2" {
+		p.Graph.Nodes[0].Settings["quality"] != "low" || p.Graph.Edges[0].To.Node != "n2" ||
+		p.LastRun == nil || p.LastRun.Status != "failed" || p.LastRun.EndedAt == nil {
 		t.Errorf("pipeline: got %+v, %v", p, err)
 	}
 	if _, err := c.Pipeline(ctx, "a/b"); !errors.Is(err, ErrNotFound) {

@@ -1106,6 +1106,28 @@ components:
         updatedAt:
           type: string
           format: date-time
+        lastRun:
+          $ref: '#/components/schemas/PipelineLastRun'
+
+    PipelineLastRun:
+      type: object
+      additionalProperties: false
+      description: >
+        The pipeline's latest run (the one queued last), from the runs the server
+        keeps; absent when the pipeline never ran or its runs left the history.
+        Follow it with `/job-runs/{runId}`.
+      required: [id, status]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          description: The run's status, as `JobRun.status`.
+          enum: [waiting, running, complete, failed, panicked, canceled, cancel_error]
+        endedAt:
+          type: string
+          format: date-time
+          description: Absent until the run ends.
 
     PipelineSummary:
       type: object
@@ -1126,6 +1148,8 @@ components:
         updatedAt:
           type: string
           format: date-time
+        lastRun:
+          $ref: '#/components/schemas/PipelineLastRun'
 
     PipelineList:
       type: object

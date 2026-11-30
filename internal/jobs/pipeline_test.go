@@ -149,3 +149,43 @@ func TestPipelineJobIsHidden(t *testing.T) {
 		}
 	})
 }
+
+func TestLatestPipelineRuns(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		svc := newService(t, db, Cfg{Pipelines: &fakePipelines{}})
+		if latest, err := svc.LatestPipelineRuns(ctx); err != nil || len(latest) != 0 {
+			t.Fatalf("no runs: %+v, %v", latest, err)
+		}
+		first, _, err := svc.RunPipeline(ctx, "p1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitRun(t, svc, first.ID, hasStatus("complete"))
+		second, _, err := svc.RunPipeline(ctx, "p1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitRun(t, svc, second.ID, hasStatus("complete"))
+		other, _, err := svc.RunPipeline(ctx, "p2", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitRun(t, svc, other.ID, hasStatus("complete"))
+		trigger(t, svc) // a run of another job is no pipeline's run
+
+		latest, err := svc.LatestPipelineRuns(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(latest) != 2 {
+			t.Fatalf("latest = %+v", latest)
+		}
+		if latest["p1"].ID != second.ID || latest["p2"].ID != other.ID {
+			t.Errorf("latest p1 = %+v, p2 = %+v", latest["p1"], latest["p2"])
+		}
+		if latest["p1"].Status != "complete" || latest["p1"].EndedAt.IsZero() {
+			t.Errorf("latest p1 = %+v", latest["p1"])
+		}
+	})
+}

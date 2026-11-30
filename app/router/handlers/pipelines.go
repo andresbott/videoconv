@@ -31,6 +31,7 @@ type PipelinesService interface {
 type PipelineRunsService interface {
 	RunPipeline(ctx context.Context, pipelineID string, props map[string]any) (jobs.Run, bool, error)
 	PipelineRuns(ctx context.Context, pipelineID string) ([]jobs.Run, error)
+	LatestPipelineRuns(ctx context.Context) (map[string]jobs.Run, error)
 }
 
 // PipelinesHandler translates the /pipelines and /pipeline-node-types HTTP API
@@ -99,24 +100,33 @@ type graphProblem struct {
 
 // pipelineResponse is schema Pipeline.
 type pipelineResponse struct {
-	ID          string         `json:"id"`
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	Graph       graphDocument  `json:"graph"`
-	Valid       bool           `json:"valid"`
-	Problems    []graphProblem `json:"problems"`
-	CreatedAt   time.Time      `json:"createdAt"`
-	UpdatedAt   time.Time      `json:"updatedAt"`
+	ID          string           `json:"id"`
+	Name        string           `json:"name"`
+	Description string           `json:"description"`
+	Graph       graphDocument    `json:"graph"`
+	Valid       bool             `json:"valid"`
+	Problems    []graphProblem   `json:"problems"`
+	CreatedAt   time.Time        `json:"createdAt"`
+	UpdatedAt   time.Time        `json:"updatedAt"`
+	LastRun     *lastRunResponse `json:"lastRun,omitempty"`
+}
+
+// lastRunResponse is schema PipelineLastRun.
+type lastRunResponse struct {
+	ID      string     `json:"id"`
+	Status  string     `json:"status"`
+	EndedAt *time.Time `json:"endedAt,omitempty"`
 }
 
 // pipelineSummaryResponse is schema PipelineSummary.
 type pipelineSummaryResponse struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	NodeCount   int       `json:"nodeCount"`
-	Valid       bool      `json:"valid"`
-	UpdatedAt   time.Time `json:"updatedAt"`
+	ID          string           `json:"id"`
+	Name        string           `json:"name"`
+	Description string           `json:"description"`
+	NodeCount   int              `json:"nodeCount"`
+	Valid       bool             `json:"valid"`
+	UpdatedAt   time.Time        `json:"updatedAt"`
+	LastRun     *lastRunResponse `json:"lastRun,omitempty"`
 }
 
 type pipelineListResponse struct {
@@ -218,6 +228,26 @@ func toPipelineResponse(p pipelines.Pipeline) pipelineResponse {
 	}
 }
 
+// toLastRunResponse maps a pipeline's latest run; nil when it has none.
+func toLastRunResponse(run jobs.Run, ok bool) *lastRunResponse {
+	if !ok {
+		return nil
+	}
+	return &lastRunResponse{ID: run.ID, Status: run.Status, EndedAt: optionalTime(run.EndedAt)}
+}
+
+// withLastRun answers the pipeline with its latest run.
+func (h *PipelinesHandler) withLastRun(ctx context.Context, p pipelines.Pipeline) (pipelineResponse, error) {
+	latest, err := h.Runs.LatestPipelineRuns(ctx)
+	if err != nil {
+		return pipelineResponse{}, err
+	}
+	resp := toPipelineResponse(p)
+	run, ok := latest[p.ID]
+	resp.LastRun = toLastRunResponse(run, ok)
+	return resp, nil
+}
+
 func toNodePorts(ports []fg.Port) []nodePortResponse {
 	out := make([]nodePortResponse, 0, len(ports))
 	for _, p := range ports {
@@ -247,11 +277,17 @@ func (h *PipelinesHandler) List(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
+	latest, err := h.Runs.LatestPipelineRuns(r.Context())
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
 	resp := pipelineListResponse{Items: make([]pipelineSummaryResponse, 0, len(list))}
 	for _, s := range list {
+		run, ok := latest[s.ID]
 		resp.Items = append(resp.Items, pipelineSummaryResponse{
 			ID: s.ID, Name: s.Name, Description: s.Description, NodeCount: s.NodeCount,
-			Valid: s.Valid, UpdatedAt: s.UpdatedAt,
+			Valid: s.Valid, UpdatedAt: s.UpdatedAt, LastRun: toLastRunResponse(run, ok),
 		})
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -280,7 +316,12 @@ func (h *PipelinesHandler) Get(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toPipelineResponse(p))
+	resp, err := h.withLastRun(r.Context(), p)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // Update handles PUT /pipelines/{pipelineId}: a full replace.
@@ -300,7 +341,12 @@ func (h *PipelinesHandler) Update(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toPipelineResponse(p))
+	resp, err := h.withLastRun(r.Context(), p)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // Delete handles DELETE /pipelines/{pipelineId}.
