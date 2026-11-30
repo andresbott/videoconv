@@ -22,6 +22,22 @@ func (v ValueType) valid() bool {
 	return false
 }
 
+// accepts reports whether val is a Go value of this type: a string for text
+// and path, a bool for bool, a float64 or any Go int type for number.
+func (v ValueType) accepts(val any) bool {
+	switch v {
+	case Text, Path:
+		_, ok := val.(string)
+		return ok
+	case Bool:
+		_, ok := val.(bool)
+		return ok
+	case Number:
+		return isNumber(val)
+	}
+	return false
+}
+
 // Port is an input or output socket of a node type. For a value port Type is
 // one of the ValueTypes; for a stream port it is defined by the consumer.
 type Port struct {

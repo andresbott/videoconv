@@ -125,6 +125,9 @@ func TestValidateSettings(t *testing.T) {
 		{"optional missing", map[string]any{"req": "r"}, nil},
 		{"required missing", map[string]any{}, []string{"/nodes/0/settings/req"}},
 		{"required nil", map[string]any{"req": nil}, []string{"/nodes/0/settings/req"}},
+		{"required empty text", map[string]any{"req": ""}, []string{"/nodes/0/settings/req"}},
+		{"required blank text is kept", map[string]any{"req": " "}, nil},
+		{"optional empty text", map[string]any{"req": "r", "p": ""}, nil},
 		{"number float", map[string]any{"req": "r", "n": 1.5}, nil},
 		{"number int", map[string]any{"req": "r", "n": 3}, nil},
 		{"number int64", map[string]any{"req": "r", "n": int64(3)}, nil},
@@ -156,5 +159,62 @@ func TestValidateSettings(t *testing.T) {
 				t.Fatalf("pointers = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestValidateEmptyPropertyName(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{srcNode(), n("k", "sink"), nodeWith("p", "prop.path", map[string]any{"name": ""}, nil)},
+		Edges: []Edge{e("e0", "s", "x", "k", "x"), e("e1", "p", "value", "k", "dir")},
+	}
+	got := pointers(testRegistry(t).Validate(g))
+	if want := []string{"/nodes/2/settings/name"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("pointers = %q, want %q", got, want)
+	}
+}
+
+func TestValidateInlineValueTypes(t *testing.T) {
+	cases := []struct {
+		name string
+		val  any
+		want []string
+	}{
+		{"string", "/out", nil},
+		{"number", 5, []string{"/nodes/1/inputs/dir"}},
+		{"bool", true, []string{"/nodes/1/inputs/dir"}},
+	}
+	r := testRegistry(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := Graph{
+				Nodes: []Node{srcNode(), nodeWith("k", "sink", nil, map[string]any{"dir": tc.val})},
+				Edges: []Edge{e("e0", "s", "x", "k", "x")},
+			}
+			got := pointers(r.Validate(g))
+			if len(tc.want) == 0 {
+				tc.want = []string{}
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("pointers = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestValueTypeAccepts(t *testing.T) {
+	cases := []struct {
+		vt   ValueType
+		val  any
+		want bool
+	}{
+		{Text, "a", true}, {Text, 1, false},
+		{Path, "a", true}, {Path, true, false},
+		{Number, 1.5, true}, {Number, int32(2), true}, {Number, "1", false},
+		{Bool, true, true}, {Bool, "true", false},
+	}
+	for _, tc := range cases {
+		if got := tc.vt.accepts(tc.val); got != tc.want {
+			t.Errorf("%s.accepts(%#v) = %t, want %t", tc.vt, tc.val, got, tc.want)
+		}
 	}
 }

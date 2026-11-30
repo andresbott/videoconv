@@ -91,6 +91,10 @@ func (v *validator[T]) checkSetting(i int, s Setting) {
 	}
 	if err := checkSettingValue(s, val); err != nil {
 		v.add(ptr, "setting %q: %s", s.Name, err)
+		return
+	}
+	if str, ok := val.(string); ok && str == "" && s.Required && (s.Kind == KindText || s.Kind == KindPath) {
+		v.add(ptr, "setting %q is required", s.Name)
 	}
 }
 
@@ -216,25 +220,33 @@ func (v *validator[T]) outgoing(node int) []wire {
 	return out
 }
 
-// checkValueInputs reports value inputs with several wires, or with neither a
-// wire nor an inline value.
+// checkValueInputs reports value inputs with several wires, with neither a
+// wire nor an inline value, or with an inline value of the wrong type.
 func (v *validator[T]) checkValueInputs() {
-	for i, n := range v.g.Nodes {
+	for i := range v.g.Nodes {
 		if !v.known[i] {
 			continue
 		}
 		for _, p := range v.types[i].Inputs {
-			if p.Stream {
-				continue
-			}
-			in := v.incoming(i, p.Name)
-			for _, w := range in[min(1, len(in)):] {
-				v.add(fmt.Sprintf("/edges/%d", w.idx), "value input %q has more than one wire", p.Name)
-			}
-			if len(in) == 0 && n.Inputs[p.Name] == nil {
-				v.add(nodePtr(i)+"/inputs/"+p.Name, "value input %q has no wire and no value", p.Name)
+			if !p.Stream {
+				v.checkValueInput(i, p)
 			}
 		}
+	}
+}
+
+func (v *validator[T]) checkValueInput(i int, p Port) {
+	in := v.incoming(i, p.Name)
+	for _, w := range in[min(1, len(in)):] {
+		v.add(fmt.Sprintf("/edges/%d", w.idx), "value input %q has more than one wire", p.Name)
+	}
+	ptr := nodePtr(i) + "/inputs/" + p.Name
+	inline := v.g.Nodes[i].Inputs[p.Name]
+	switch {
+	case len(in) == 0 && inline == nil:
+		v.add(ptr, "value input %q has no wire and no value", p.Name)
+	case inline != nil && !ValueType(p.Type).accepts(inline):
+		v.add(ptr, "value input %q: expected %s, got %T", p.Name, p.Type, inline)
 	}
 }
 
