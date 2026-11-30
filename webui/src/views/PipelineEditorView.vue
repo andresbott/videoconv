@@ -96,11 +96,30 @@ function load(p: Pipeline) {
     decorateEdges()
 }
 
-// Load a pipeline once: a refetch after a save must not reset the canvas.
+// Another pipeline: forget the old one at once, so nothing of it can be saved
+// under the new id while the new one loads.
+function reset() {
+    saved.value = undefined
+    savedSnapshot.value = ''
+    name.value = ''
+    description.value = ''
+    nodes.value = []
+    edges.value = []
+    selectedId.value = undefined
+    errors.value = {}
+}
+
+watch(id, reset)
+
+// Load a pipeline when it is a new one, or a newer version of the open one
+// and nothing is being edited: a refetch of what was just saved changes
+// nothing, so it must not reset the canvas.
 watch(
     () => query.data.value,
     (p) => {
-        if (p && p.id !== saved.value?.id) load(p)
+        if (!p) return
+        const open = saved.value
+        if (!open || p.id !== open.id || (!dirty.value && p.updatedAt !== open.updatedAt)) load(p)
     },
     { immediate: true }
 )

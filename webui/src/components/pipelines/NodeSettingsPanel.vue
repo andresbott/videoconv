@@ -64,6 +64,22 @@ function setText(s: NodeSetting, v: string | undefined) {
     emit('update', s.name, !v && !s.required && s.default === undefined ? undefined : (v ?? ''))
 }
 
+// An optional toggle has three states: no value, on and off.
+const TRI_STATE = [
+    { label: 'No default', value: 'none' },
+    { label: 'On', value: 'on' },
+    { label: 'Off', value: 'off' }
+]
+
+function triState(s: NodeSetting) {
+    const v = props.settings[s.name]
+    return v === true ? 'on' : v === false ? 'off' : 'none'
+}
+
+function fromTriState(v: string) {
+    return v === 'on' ? true : v === 'off' ? false : undefined
+}
+
 function num(s: NodeSetting) {
     const v = props.settings[s.name]
     return typeof v === 'number' ? v : null
@@ -89,6 +105,17 @@ function num(s: NodeSetting) {
                     :input-props="{ 'data-test': `setting-${s.name}` }"
                     fluid
                     @update:model-value="emit('update', s.name, $event ?? undefined)"
+                />
+                <Select
+                    v-else-if="s.kind === 'bool' && !s.required"
+                    :input-id="`setting-${s.name}`"
+                    :model-value="triState(s)"
+                    :options="TRI_STATE"
+                    option-label="label"
+                    option-value="value"
+                    :data-test="`setting-${s.name}`"
+                    fluid
+                    @update:model-value="emit('update', s.name, fromTriState($event))"
                 />
                 <ToggleSwitch
                     v-else-if="s.kind === 'bool'"

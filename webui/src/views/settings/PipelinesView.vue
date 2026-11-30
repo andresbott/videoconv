@@ -25,6 +25,8 @@ const loadError = computed(() => (query.isError.value ? apiErrorMessage(query.er
 
 const dialogVisible = ref(false)
 
+// A click anywhere on the row opens the editor; the name is a real link, so
+// the keyboard can open it too.
 function open(p: PipelineListItem) {
     router.push({ name: 'pipeline-editor', params: { id: p.id } })
 }
@@ -82,7 +84,14 @@ function askDelete(p: PipelineListItem) {
             >
                 <div class="pipeline-info">
                     <span class="pipeline-name">
-                        {{ p.name }}
+                        <RouterLink
+                            :to="{ name: 'pipeline-editor', params: { id: p.id } }"
+                            class="pipeline-link"
+                            :data-test="`open-pipeline-${p.id}`"
+                            @click.stop
+                        >
+                            {{ p.name }}
+                        </RouterLink>
                         <Tag v-if="!p.valid" value="Invalid" severity="warn" />
                     </span>
                     <span v-if="p.description" class="muted">{{ p.description }}</span>
@@ -138,6 +147,13 @@ function askDelete(p: PipelineListItem) {
     align-items: center;
     gap: 0.5rem;
     font-weight: 600;
+}
+.pipeline-link {
+    color: inherit;
+    text-decoration: none;
+}
+.pipeline-link:hover {
+    text-decoration: underline;
 }
 .pipeline-actions {
     display: flex;

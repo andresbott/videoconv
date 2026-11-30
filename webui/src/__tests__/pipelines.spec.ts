@@ -70,6 +70,16 @@ describe('Settings → Pipelines', () => {
         expect(w.vm.$router.currentRoute.value.params.id).toBe('a1')
     })
 
+    it('opens the editor from the name link, which a keyboard can reach', async () => {
+        const w = await mountWithApp(Host)
+        const link = w.find('[data-test="open-pipeline-a1"]')
+        expect(link.element.tagName).toBe('A')
+        expect(link.attributes('href')).toBe('/pipelines/a1')
+        await link.trigger('click')
+        await flushPromises()
+        expect(w.vm.$router.currentRoute.value.params.id).toBe('a1')
+    })
+
     it('shows the server’s message for a refused name', async () => {
         vi.mocked(api.createPipeline).mockRejectedValue(
             problem(422, {
@@ -113,6 +123,20 @@ describe('Settings → Pipelines', () => {
         expect(api.createPipeline).toHaveBeenCalledWith({ name: 'Fresh' })
         expect(w.vm.$router.currentRoute.value.name).toBe('pipeline-editor')
         expect(w.vm.$router.currentRoute.value.params.id).toBe('c3')
+    })
+
+    it('creates only one pipeline when the form is submitted twice', async () => {
+        vi.mocked(api.createPipeline).mockReturnValue(new Promise(() => {}))
+        const w = await mountWithApp(Host)
+        await w.find('[data-test="new-pipeline"]').trigger('click')
+        await flushPromises()
+        type('[data-test="pipeline-name"]', 'Fresh')
+        await flushPromises()
+        const form = document.body.querySelector('form')!
+        form.dispatchEvent(new Event('submit', { cancelable: true }))
+        form.dispatchEvent(new Event('submit', { cancelable: true }))
+        await flushPromises()
+        expect(api.createPipeline).toHaveBeenCalledTimes(1)
     })
 
     it('deletes a pipeline after confirming', async () => {

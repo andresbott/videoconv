@@ -28,6 +28,7 @@ watch(visible, (v) => {
 })
 
 async function save() {
+    if (saving.value) return
     errors.value = {}
     formError.value = ''
     saving.value = true

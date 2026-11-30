@@ -217,4 +217,44 @@ describe('Pipeline editor', () => {
         )
         expect(document.body.textContent).toContain('invalid pipeline')
     })
+
+    it('drops the old graph when the route id changes', async () => {
+        let resolveB: (p: Pipeline) => void = () => {}
+        vi.mocked(api.getPipeline).mockImplementation((id: string) =>
+            id === 'p1'
+                ? Promise.resolve(pipeline())
+                : new Promise<Pipeline>((resolve) => (resolveB = resolve))
+        )
+        vi.mocked(api.updatePipeline).mockResolvedValue(pipeline())
+        const w = await mountEditor()
+        expect(w.findAll('[data-node]')).toHaveLength(9)
+
+        await w.vm.$router.push('/pipelines/p2')
+        await flushPromises()
+        // p2 is still loading: nothing of p1 is left to edit or save.
+        expect(w.findAll('[data-node]')).toHaveLength(0)
+        expect(w.find('[data-test="pipeline-save"]').exists()).toBe(false)
+        expect(api.updatePipeline).not.toHaveBeenCalled()
+
+        resolveB(pipeline({ id: 'p2', name: 'Other', graph: { version: 1, nodes: [], edges: [] } }))
+        await flushPromises()
+        expect((w.find('[data-test="pipeline-name"]').element as HTMLInputElement).value).toBe(
+            'Other'
+        )
+        expect(w.findAll('[data-node]')).toHaveLength(0)
+    })
+
+    it('loads fresher data for the same pipeline while nothing is edited', async () => {
+        vi.mocked(api.updatePipeline).mockResolvedValue(pipeline())
+        const w = await mountEditor()
+        vi.mocked(api.getPipeline).mockResolvedValue(
+            pipeline({ name: 'Server side', updatedAt: '2026-11-30T11:00:00Z' })
+        )
+        // A save refetches the pipeline; the server now answers with a newer version.
+        await w.find('[data-test="pipeline-save"]').trigger('click')
+        await flushPromises()
+        expect((w.find('[data-test="pipeline-name"]').element as HTMLInputElement).value).toBe(
+            'Server side'
+        )
+    })
 })
