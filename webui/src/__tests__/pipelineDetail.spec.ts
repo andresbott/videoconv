@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import { RouterView } from 'vue-router'
@@ -6,7 +6,7 @@ import Toast from 'primevue/toast'
 import PipelineDetailView from '@/views/PipelineDetailView.vue'
 import type { Graph, JobRun, Pipeline } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
-import { mountWithApp } from './helpers'
+import { mountWithApp, problem } from './helpers'
 import { nodeTypes, userExample } from './pipelineFixtures'
 
 vi.mock('@/lib/api/api')
@@ -132,9 +132,7 @@ describe('Pipeline page', () => {
         await flushPromises()
         await w.find('[data-test="tab-run"]').trigger('click')
         await flushPromises()
-        expect((w.find('[data-test="prop-in"]').element as HTMLInputElement).value).toBe(
-            '/videos'
-        )
+        expect((w.find('[data-test="prop-in"]').element as HTMLInputElement).value).toBe('/videos')
     })
 
     it('switches to the Runs tab once the run is queued', async () => {
@@ -235,5 +233,140 @@ describe('Pipeline page', () => {
         )
         const w = await mountDetail()
         expect(w.text()).toContain('This pipeline does not exist.')
+    })
+
+    describe('saves edited values as the defaults', () => {
+        // Only timeouts are faked: the query client and flushPromises keep their own scheduling.
+        beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
+        afterEach(() => vi.useRealTimers())
+
+        /** Lets the debounce pass and the save settle. */
+        async function wait(ms: number) {
+            await vi.advanceTimersByTimeAsync(ms)
+            await flushPromises()
+        }
+
+        it('saves a typed value once, 600 ms after the last change', async () => {
+            const w = await mountDetail()
+            const input = w.find('[data-test="prop-in"]')
+            await input.setValue('/vid')
+            await wait(300)
+            await input.setValue('/videos')
+            await wait(599)
+            expect(api.setPipelineDefaults).not.toHaveBeenCalled()
+            await wait(1)
+            expect(api.setPipelineDefaults).toHaveBeenCalledTimes(1)
+            expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { in: '/videos' })
+        })
+
+        it('saves at once when the field loses focus', async () => {
+            const w = await mountDetail()
+            const input = w.find('[data-test="prop-in"]')
+            await input.setValue('/videos')
+            await input.trigger('blur')
+            await flushPromises()
+            expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { in: '/videos' })
+            await wait(600)
+            expect(api.setPipelineDefaults).toHaveBeenCalledTimes(1)
+        })
+
+        it('saves a toggle at once', async () => {
+            vi.mocked(api.getPipeline).mockResolvedValue(
+                pipeline({
+                    graph: {
+                        ...graph(),
+                        nodes: [
+                            ...graph().nodes,
+                            {
+                                id: 'b',
+                                type: 'property',
+                                position: { x: 0, y: 0 },
+                                settings: { name: 'flag', type: 'bool' },
+                                inputs: {}
+                            }
+                        ]
+                    }
+                })
+            )
+            const w = await mountDetail()
+            await w.find('[data-test="prop-flag"] input').setValue(true)
+            await flushPromises()
+            expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { flag: true })
+        })
+
+        it('removes the default of a cleared field', async () => {
+            const w = await mountDetail()
+            const input = w.find('[data-test="prop-count"] input')
+            await input.setValue('')
+            await input.trigger('blur')
+            await flushPromises()
+            expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { count: null })
+        })
+
+        it('runs without waiting for the debounce, and saves what is pending', async () => {
+            vi.mocked(api.runPipeline).mockResolvedValue({
+                run: { ...done, status: 'waiting' },
+                reused: false
+            })
+            const w = await mountDetail()
+            await w.find('[data-test="prop-in"]').setValue('/videos')
+            await w.find('[data-test="run-form"]').trigger('submit')
+            await flushPromises()
+            expect(api.runPipeline).toHaveBeenCalledWith('p1', { in: '/videos', count: 2 })
+            expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { in: '/videos' })
+            await wait(600)
+            expect(api.setPipelineDefaults).toHaveBeenCalledTimes(1)
+        })
+
+        it('saves what is pending when the user leaves the page', async () => {
+            const w = await mountDetail()
+            await w.find('[data-test="prop-in"]').setValue('/videos')
+            await w.vm.$router.push({ name: 'home' })
+            await flushPromises()
+            expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { in: '/videos' })
+        })
+
+        it('says so when a save fails', async () => {
+            vi.mocked(api.setPipelineDefaults).mockRejectedValue(
+                problem(422, { detail: 'invalid defaults' })
+            )
+            const w = await mountDetail()
+            await w.find('[data-test="prop-in"]').setValue('/videos')
+            await wait(600)
+            expect(document.body.textContent).toContain('The default could not be saved')
+        })
+
+        it('keeps what the user types when the saved pipeline is refetched', async () => {
+            const w = await mountDetail()
+            const input = w.find('[data-test="prop-in"]')
+            await input.setValue('/vid')
+            const saved = pipeline()
+            saved.graph.nodes[0].settings.default = '/vid'
+            vi.mocked(api.getPipeline).mockResolvedValue(saved)
+            await wait(600)
+            expect(api.getPipeline).toHaveBeenCalledTimes(2)
+            await input.setValue('/videos')
+            await flushPromises()
+            expect((input.element as HTMLInputElement).value).toBe('/videos')
+        })
+
+        it('shows the saved default after a reload', async () => {
+            let stored = pipeline()
+            vi.mocked(api.getPipeline).mockImplementation(async () => stored)
+            vi.mocked(api.setPipelineDefaults).mockImplementation(async (_id, props) => {
+                stored = pipeline()
+                const node = stored.graph.nodes.find((n) => n.settings.name === 'in')!
+                node.settings.default = props.in
+            })
+            const first = await mountDetail()
+            await first.find('[data-test="prop-in"]').setValue('/videos')
+            await wait(600)
+            first.unmount()
+
+            const again = await mountDetail()
+            expect((again.find('[data-test="prop-in"]').element as HTMLInputElement).value).toBe(
+                '/videos'
+            )
+        })
     })
 })

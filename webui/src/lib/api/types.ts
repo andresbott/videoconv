@@ -137,6 +137,12 @@ export interface PipelineInput {
     graph?: Graph
 }
 
+// The body of PATCH /pipelines/{id}/defaults: new defaults by property name;
+// null removes a property's default.
+export interface PipelineDefaultsInput {
+    properties: Record<string, string | number | boolean | null>
+}
+
 export interface Pipeline {
     id: string
     name: string

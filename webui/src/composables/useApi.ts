@@ -19,6 +19,7 @@ import {
     listProfiles,
     runJob,
     runPipeline,
+    setPipelineDefaults,
     updateJobSchedule,
     updatePipeline,
     updateProfile
@@ -26,6 +27,7 @@ import {
 import type {
     JobScheduleInput,
     JobSchedulePatch,
+    PipelineDefaultsInput,
     PipelineInput,
     ProfileInput
 } from '@/lib/api/types'
@@ -218,6 +220,23 @@ export function useDeletePipeline() {
     return useMutation({
         mutationFn: (id: string) => deletePipeline(id),
         onSuccess: () => pipelinesChanged(qc)
+    })
+}
+
+// Stores property defaults; refetches only that pipeline (the list shows no
+// defaults).
+export function useSetPipelineDefaults() {
+    const qc = useQueryClient()
+    return useMutation({
+        mutationFn: ({
+            id,
+            properties
+        }: {
+            id: string
+            properties: PipelineDefaultsInput['properties']
+        }) => setPipelineDefaults(id, properties),
+        onSuccess: (_data, { id }) =>
+            qc.invalidateQueries({ queryKey: queryKeys.pipeline(id), exact: true })
     })
 }
 

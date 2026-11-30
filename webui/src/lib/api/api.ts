@@ -8,6 +8,7 @@ import type {
     JobSchedulePatch,
     NodeType,
     Pipeline,
+    PipelineDefaultsInput,
     PipelineInput,
     PipelineListItem,
     Profile,
@@ -128,6 +129,16 @@ export async function runPipeline(
         properties
     })
     return { run: res.data, reused: res.status === 200 }
+}
+
+// Stores new defaults of the named properties (null removes one); the others
+// keep theirs.
+export async function setPipelineDefaults(
+    id: string,
+    properties: PipelineDefaultsInput['properties']
+): Promise<void> {
+    const body: PipelineDefaultsInput = { properties }
+    await apiClient.patch(`/pipelines/${encodeURIComponent(id)}/defaults`, body)
 }
 
 export async function listPipelineRuns(id: string, signal?: AbortSignal): Promise<JobRun[]> {

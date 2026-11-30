@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, nextTick, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
@@ -20,14 +20,17 @@ import {
     useNodeTypes,
     usePipeline,
     usePipelineRuns,
-    useRunPipeline
+    useRunPipeline,
+    useSetPipelineDefaults
 } from '@/composables/useApi'
+import { useDebouncedSave } from '@/composables/useDebouncedSave'
 import { apiErrorMessage, apiErrorStatus } from '@/lib/apiError'
 import type { JobRun } from '@/lib/api/types'
 import { propertiesOf, VALUE_TYPE_LABELS, type PipelineProperty } from '@/lib/pipelines'
 
 // A pipeline's page: what it is, then two tabs: Run, a form with a field per
-// property (filled with the property's default) and Run, and Runs, the
+// property (filled with the property's default; an edit is saved as the new
+// default) and Run, and Runs, the
 // pipeline's runs with their logs. The graph is changed in the editor, one
 // click away. The form's state and the runs query live here, not in the tab
 // panels, so they outlive a tab switch and the runs keep polling.
@@ -58,6 +61,7 @@ const typesQuery = useNodeTypes()
 const runsQuery = usePipelineRuns(id)
 const runPipeline = useRunPipeline()
 const cancelRun = useCancelJobRun()
+const setDefaults = useSetPipelineDefaults()
 
 const pipeline = computed(() => query.data.value)
 const runs = computed(() => runsQuery.data.value ?? [])
@@ -78,9 +82,11 @@ const properties = computed<PipelineProperty[]>(() =>
 const values = ref<Record<string, unknown>>({})
 const errors = ref<Record<string, string>>({})
 
-// A new pipeline, or new properties: start again from the defaults.
+// A new pipeline, or new properties: start again from the defaults. Keyed on
+// the names and types only, so the refetch after saving a default does not
+// overwrite what the user is typing.
 watch(
-    () => JSON.stringify(properties.value),
+    () => JSON.stringify([id.value, properties.value.map((p) => [p.name, p.type])]),
     () => {
         values.value = Object.fromEntries(properties.value.map((p) => [p.name, p.default]))
         errors.value = {}
@@ -88,9 +94,41 @@ watch(
     { immediate: true }
 )
 
-function setValue(name: string, v: unknown) {
-    values.value = { ...values.value, [name]: v === '' || v === null ? undefined : v }
+// Every edit becomes the property's default: typed values 600 ms after the
+// last change (or when the field loses focus), toggles at once. A cleared field
+// removes the default. What is pending is saved before a run, and when the
+// user leaves the page or moves to another pipeline.
+const SAVE_DELAY_MS = 600
+
+type DefaultValue = string | number | boolean | null
+
+const defaults = useDebouncedSave<string, DefaultValue>(
+    (pipelineId, properties) => setDefaults.mutateAsync({ id: pipelineId, properties }),
+    {
+        target: () => id.value,
+        delay: SAVE_DELAY_MS,
+        onError: (err) =>
+            toast.add({
+                severity: 'error',
+                summary: 'The default could not be saved',
+                detail: apiErrorMessage(err),
+                life: 5000
+            })
+    }
+)
+onBeforeRouteLeave(() => void defaults.flush())
+onBeforeRouteUpdate(() => void defaults.flush())
+
+// InputNumber emits blur before its last value, so save on the next tick.
+function saveAfterBlur() {
+    void nextTick(() => defaults.flush())
+}
+
+function setValue(name: string, v: unknown, immediate = false) {
+    const value = v === '' || v === null ? undefined : v
+    values.value = { ...values.value, [name]: value }
     if (errors.value[name]) errors.value = { ...errors.value, [name]: '' }
+    defaults.change(name, (value ?? null) as DefaultValue, immediate)
 }
 
 const text = (name: string) => {
@@ -105,6 +143,7 @@ const num = (name: string) => {
 async function run() {
     const p = pipeline.value
     if (!p) return
+    void defaults.flush()
     const missing = properties.value.filter((x) => values.value[x.name] === undefined)
     errors.value = Object.fromEntries(missing.map((x) => [x.name, 'A value is required']))
     if (missing.length) return
@@ -229,13 +268,14 @@ async function cancel(runId: string) {
                                     :data-test="`prop-${p.name}`"
                                     fluid
                                     @update:model-value="setValue(p.name, $event)"
+                                    @blur="saveAfterBlur"
                                 />
                                 <ToggleSwitch
                                     v-else-if="p.type === 'bool'"
                                     :input-id="`prop-${p.name}`"
                                     :model-value="values[p.name] === true"
                                     :data-test="`prop-${p.name}`"
-                                    @update:model-value="setValue(p.name, $event)"
+                                    @update:model-value="setValue(p.name, $event, true)"
                                 />
                                 <InputText
                                     v-else
@@ -246,6 +286,7 @@ async function cancel(runId: string) {
                                     fluid
                                     :data-test="`prop-${p.name}`"
                                     @update:model-value="setValue(p.name, $event)"
+                                    @blur="saveAfterBlur"
                                 />
                                 <small
                                     v-if="errors[p.name]"
