@@ -4,12 +4,18 @@
 // It is meant for a folder picker: a caller asks for a folder by its absolute
 // path and gets its subfolders back, never a file, and never anything outside
 // the roots. A path is matched against the roots lexically after cleaning
-// (so "/root/a/../../etc" is outside), then its symlinks are resolved and the
-// target must still lie inside the root; the folder is finally read through
+// (so "/root/a/../../etc" is outside), then its symlinks are resolved one at a
+// time and every target must lie inside the root; a link leaving it is
+// refused before anything outside is looked at, so the answer never tells
+// whether a path outside the roots exists. The folder is finally read through
 // an os.Root on the resolved root, which refuses any escape a concurrent
 // change could introduce. Symlinked folders, relative or absolute, are listed
 // and followed while they stay inside their root; one pointing outside it, or
 // nowhere, is not listed.
+//
+// Hiding dot-folders (Options.Hidden false) only filters them out of a
+// listing; it is not access control: a dot-folder inside a root, asked for by
+// its path, is listed.
 package fsbrowse
 
 import (
@@ -20,15 +26,17 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 var (
 	// ErrNotFound is returned for a path that does not exist.
 	ErrNotFound = errors.New("no such folder")
-	// ErrNotDirectory is returned for a path that is not a folder.
+	// ErrNotDirectory is returned for a path that names no folder: a file, a
+	// path through a file, a symlink loop or a name too long.
 	ErrNotDirectory = errors.New("not a folder")
 	// ErrOutsideRoots is returned for a relative path or one outside every
-	// root, symlinks resolved.
+	// root, or whose symlinks lead outside its root at any step.
 	ErrOutsideRoots = errors.New("outside the allowed folders")
 	// ErrNotReadable is returned for a folder the process may not read.
 	ErrNotReadable = errors.New("folder not readable")
@@ -43,7 +51,9 @@ type Cfg struct {
 
 // Options tune one listing.
 type Options struct {
-	// Hidden includes the folders whose name starts with a dot.
+	// Hidden includes the folders whose name starts with a dot. Without it they
+	// are only left out of the listing: a dot-folder asked for by its path is
+	// still listed.
 	Hidden bool
 }
 
@@ -111,11 +121,19 @@ func (b *Browser) List(path string, opts Options) (Listing, error) {
 	if !ok {
 		return Listing{}, fmt.Errorf("%w: %q", ErrOutsideRoots, path)
 	}
-	realRoot, rel, err := resolveInside(root, path)
+	sc, err := newScope(root)
 	if err != nil {
 		return Listing{}, err
 	}
-	entries, err := readSubfolders(realRoot, rel, path, opts)
+	rest, err := filepath.Rel(root, path)
+	if err != nil {
+		return Listing{}, fmt.Errorf("%w: %q", ErrOutsideRoots, path)
+	}
+	rel, err := sc.follow(rest, path)
+	if err != nil {
+		return Listing{}, err
+	}
+	entries, err := sc.readSubfolders(rel, path, opts)
 	if err != nil {
 		return Listing{}, err
 	}
@@ -150,38 +168,102 @@ func (b *Browser) rootOf(path string) (string, bool) {
 	return best, best != ""
 }
 
-// resolveInside resolves the symlinks of root and path, checks the target of
-// path still lies inside the target of root, and returns the resolved root and
-// the path of the target relative to it, free of symlinks. Resolving first
-// lets an absolute symlink that stays inside the root be followed, which an
-// os.Root refuses.
-func resolveInside(root, path string) (realRoot, rel string, err error) {
-	realRoot, err = filepath.EvalSymlinks(root)
+// maxLinks bounds the symlinks followed resolving one path, as Linux does.
+const maxLinks = 40
+
+// scope is a root with its symlinks resolved.
+type scope struct {
+	root, real string
+}
+
+// newScope resolves the symlinks of root. Resolving first lets an absolute
+// symlink that stays inside the root be followed, which an os.Root refuses.
+func newScope(root string) (scope, error) {
+	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return "", "", classify(err, root)
+		return scope{}, classify(err, root)
 	}
-	realPath, err := filepath.EvalSymlinks(path)
+	return scope{root: root, real: resolved}, nil
+}
+
+// follow resolves rest, relative to the root, one component at a time the way
+// the kernel does, and returns its target relative to the resolved root, free
+// of symlinks. It never looks outside the root: a symlink whose target leaves
+// it is ErrOutsideRoots before anything there is read, so the answer is the
+// same whether the target exists or not, even when a later link would lead
+// back in. Only the folders above the root are crossed, on the way down an
+// absolute target, and the root as configured stands for its resolved path.
+// path is the path as asked, for the errors.
+func (sc scope) follow(rest, path string) (string, error) {
+	sep := string(filepath.Separator)
+	cur := sc.real
+	todo := strings.Split(rest, sep)
+	for links := 0; len(todo) > 0; {
+		name := todo[0]
+		todo = todo[1:]
+		next, target, err := sc.step(cur, name, len(todo) > 0, path)
+		if err != nil {
+			return "", err
+		}
+		if target == "" {
+			cur = next
+			continue
+		}
+		if links++; links > maxLinks {
+			return "", fmt.Errorf("%w: %q has too many symlinks", ErrNotDirectory, path)
+		}
+		if filepath.IsAbs(target) {
+			cur = sep
+		}
+		todo = append(strings.Split(target, sep), todo...)
+	}
+	if !within(sc.real, cur) {
+		return "", fmt.Errorf("%w: %q", ErrOutsideRoots, path)
+	}
+	return filepath.Rel(sc.real, cur)
+}
+
+// step moves from the folder cur to its entry name and returns the folder
+// reached or, when name is a symlink, its target, to be followed from cur.
+// more tells whether components follow name, which must then be a folder.
+func (sc scope) step(cur, name string, more bool, path string) (next, target string, err error) {
+	switch name {
+	case "", ".":
+		return cur, "", nil
+	case "..":
+		return filepath.Dir(cur), "", nil
+	}
+	next = filepath.Join(cur, name)
+	if next == sc.root {
+		return sc.real, "", nil
+	}
+	if !within(sc.real, next) && !within(next, sc.real) && !within(next, sc.root) {
+		return "", "", fmt.Errorf("%w: %q", ErrOutsideRoots, path)
+	}
+	info, err := os.Lstat(next)
 	if err != nil {
 		return "", "", classify(err, path)
 	}
-	if !within(realRoot, realPath) {
-		return "", "", fmt.Errorf("%w: %q leads to %q", ErrOutsideRoots, path, realPath)
+	if info.Mode()&fs.ModeSymlink != 0 {
+		target, err = os.Readlink(next)
+		if err != nil {
+			return "", "", classify(err, path)
+		}
+		return cur, target, nil
 	}
-	rel, err = filepath.Rel(realRoot, realPath)
-	if err != nil {
-		return "", "", fmt.Errorf("%w: %q", ErrOutsideRoots, path)
+	if more && !info.IsDir() {
+		return "", "", fmt.Errorf("%w: %q goes through a file", ErrNotDirectory, path)
 	}
-	return realRoot, rel, nil
+	return next, "", nil
 }
 
-// readSubfolders reads the folder rel of the resolved root realRoot through an
-// os.Root, which refuses every escape a concurrent change could introduce, and
-// returns its subfolders. path is the folder's absolute path as asked, the base
+// readSubfolders reads the folder rel of the resolved root through an os.Root, which refuses every escape a concurrent change could introduce, and returns
+// its subfolders. path is the folder's absolute path as asked, the base
 // of the entries' paths.
-func readSubfolders(realRoot, rel, path string, opts Options) ([]Entry, error) {
-	r, err := os.OpenRoot(realRoot)
+func (sc scope) readSubfolders(rel, path string, opts Options) ([]Entry, error) {
+	r, err := os.OpenRoot(sc.real)
 	if err != nil {
-		return nil, classify(err, realRoot)
+		return nil, classify(err, sc.root)
 	}
 	defer func() { _ = r.Close() }()
 
@@ -208,7 +290,7 @@ func readSubfolders(realRoot, rel, path string, opts Options) ([]Entry, error) {
 		if !opts.Hidden && strings.HasPrefix(name, ".") {
 			continue
 		}
-		if !isFolder(r, realRoot, rel, de) {
+		if !sc.isFolder(r, rel, de) {
 			continue
 		}
 		entries = append(entries, Entry{Name: name, Path: filepath.Join(path, name)})
@@ -218,19 +300,16 @@ func readSubfolders(realRoot, rel, path string, opts Options) ([]Entry, error) {
 }
 
 // isFolder reports whether de, in the folder rel of r, is a folder or a
-// symlink that resolves to a folder inside the root realRoot.
-func isFolder(r *os.Root, realRoot, rel string, de fs.DirEntry) bool {
+// symlink that resolves to a folder inside the root.
+func (sc scope) isFolder(r *os.Root, rel string, de fs.DirEntry) bool {
 	if de.IsDir() {
 		return true
 	}
 	if de.Type()&fs.ModeSymlink == 0 {
 		return false
 	}
-	target, err := filepath.EvalSymlinks(filepath.Join(realRoot, rel, de.Name()))
-	if err != nil || !within(realRoot, target) {
-		return false
-	}
-	targetRel, err := filepath.Rel(realRoot, target)
+	link := filepath.Join(rel, de.Name())
+	targetRel, err := sc.follow(link, link)
 	if err != nil {
 		return false
 	}
@@ -245,6 +324,8 @@ func classify(err error, path string) error {
 		return fmt.Errorf("%w: %q", ErrNotFound, path)
 	case errors.Is(err, fs.ErrPermission):
 		return fmt.Errorf("%w: %q", ErrNotReadable, path)
+	case errors.Is(err, syscall.ENOTDIR), errors.Is(err, syscall.ELOOP), errors.Is(err, syscall.ENAMETOOLONG):
+		return fmt.Errorf("%w: %q: %w", ErrNotDirectory, path, err)
 	default:
 		return fmt.Errorf("fsbrowse: %q: %w", path, err)
 	}

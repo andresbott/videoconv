@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -287,5 +288,130 @@ func TestWithin(t *testing.T) {
 		if got := within(tc.root, tc.path); got != tc.want {
 			t.Errorf("within(%q, %q): got %v, want %v", tc.root, tc.path, got, tc.want)
 		}
+	}
+}
+
+func TestListPathsThatNameNoFolder(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "movie.mkv"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symlink(t, "loop-b", filepath.Join(root, "loop-a"))
+	symlink(t, "loop-a", filepath.Join(root, "loop-b"))
+	b := newBrowser(t, root)
+
+	tests := []struct {
+		name string
+		path string
+	}{
+		{name: "through a file", path: filepath.Join(root, "movie.mkv", "sub")},
+		{name: "a symlink loop", path: filepath.Join(root, "loop-a")},
+		{name: "through a symlink loop", path: filepath.Join(root, "loop-a", "sub")},
+		{name: "a name too long", path: filepath.Join(root, strings.Repeat("n", 300))},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := b.List(tc.path, Options{}); !errors.Is(err, ErrNotDirectory) {
+				t.Errorf("List(%q): got %v, want ErrNotDirectory", tc.path, err)
+			}
+		})
+	}
+}
+
+// TestListOutsideTheRootsRevealsNothing checks that a path leaving the roots
+// through a symlink gets the same answer whether its target exists or not, so
+// the listing cannot probe the file system outside the roots.
+func TestListOutsideTheRootsRevealsNothing(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	mkdirs(t, root, "inside")
+	mkdirs(t, base, "outside/exists")
+	if err := os.WriteFile(filepath.Join(base, "outside", "file.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symlink(t, filepath.Join(base, "outside"), filepath.Join(root, "escape"))
+	symlink(t, "../outside", filepath.Join(root, "escape-rel"))
+	symlink(t, filepath.Join(base, "outside", "exists"), filepath.Join(root, "to-existing"))
+	symlink(t, filepath.Join(base, "outside", "missing"), filepath.Join(root, "to-missing"))
+	symlink(t, "/", filepath.Join(root, "inside", "slash"))
+	b := newBrowser(t, root)
+
+	pairs := []struct {
+		name            string
+		existing, other string
+	}{
+		{name: "below an escaping link", existing: "escape/exists", other: "escape/missing"},
+		{name: "below a relative escaping link", existing: "escape-rel/exists", other: "escape-rel/missing"},
+		{name: "a link to an outside target", existing: "to-existing", other: "to-missing"},
+		{name: "through an outside file", existing: "escape/exists", other: "escape/file.txt/sub"},
+		{name: "below a link to /", existing: "inside/slash" + base, other: "inside/slash" + base + "/missing"},
+	}
+	for _, tc := range pairs {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, p := range []string{tc.existing, tc.other} {
+				path := filepath.Join(root, p)
+				if _, err := b.List(path, Options{}); !errors.Is(err, ErrOutsideRoots) {
+					t.Errorf("List(%q): got %v, want ErrOutsideRoots", path, err)
+				}
+			}
+		})
+	}
+}
+
+func TestListLinkLeavingAndReenteringTheRoot(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	mkdirs(t, root, "real/sub")
+	symlink(t, filepath.Join(root, "real"), filepath.Join(base, "back"))
+	symlink(t, filepath.Join(base, "back"), filepath.Join(root, "detour"))
+	b := newBrowser(t, root)
+
+	if _, err := b.List(filepath.Join(root, "detour"), Options{}); !errors.Is(err, ErrOutsideRoots) {
+		t.Errorf("List through a detour: got %v, want ErrOutsideRoots", err)
+	}
+	got, err := b.List(root, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"real"}; !reflect.DeepEqual(names(got.Entries), want) {
+		t.Errorf("entries: got %v, want %v, the detour is not listed", names(got.Entries), want)
+	}
+}
+
+func TestListLinkWithDotDotThroughALink(t *testing.T) {
+	root := t.TempDir()
+	mkdirs(t, root, "a/deep/x", "a/target", "b")
+	symlink(t, filepath.Join(root, "a", "deep"), filepath.Join(root, "b", "hop"))
+	// "hop/.." is a/deep/.. = a, not b, as the kernel resolves it
+	symlink(t, "hop/../target", filepath.Join(root, "b", "via"))
+	b := newBrowser(t, root)
+
+	if _, err := b.List(filepath.Join(root, "b", "via"), Options{}); err != nil {
+		t.Errorf("List through hop/..: got %v, want the listing of a/target", err)
+	}
+}
+
+func TestListAbsoluteLinkThroughTheConfiguredRoot(t *testing.T) {
+	base := t.TempDir()
+	mkdirs(t, base, "real/movies/sub")
+	data := filepath.Join(base, "data")
+	symlink(t, filepath.Join(base, "real"), data)
+	// the link names the root as configured, itself a symlink
+	symlink(t, filepath.Join(data, "movies"), filepath.Join(base, "real", "latest"))
+	b := newBrowser(t, data)
+
+	got, err := b.List(filepath.Join(data, "latest"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"sub"}; !reflect.DeepEqual(names(got.Entries), want) {
+		t.Errorf("entries: got %v, want %v", names(got.Entries), want)
+	}
+	root, err := b.List(data, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"latest", "movies"}; !reflect.DeepEqual(names(root.Entries), want) {
+		t.Errorf("root entries: got %v, want %v", names(root.Entries), want)
 	}
 }

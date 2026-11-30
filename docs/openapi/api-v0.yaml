@@ -651,7 +651,9 @@ paths:
         configured roots that exist. Only folders inside a root can be listed,
         symlinks resolved: a symlinked folder is listed and followed while it
         stays inside its root. Folders whose name starts with a dot are left
-        out unless `hidden` is true.
+        out of the listing unless `hidden` is true; this is a filter, not
+        access control: a dot-folder inside a root asked for by `path` is
+        listed.
       parameters:
         - name: path
           in: query
@@ -679,8 +681,10 @@ paths:
           $ref: '#/components/responses/NotFound'
         '422':
           description: >
-            `path` is relative, outside every root (symlinks resolved), not a
-            folder, or not readable by the server; `errors` points at `/path`.
+            `path` is relative, outside every root, led outside its root by a
+            symlink (whether the target exists or not), names no folder (a
+            file, a path through a file, a symlink loop, a name too long), or
+            is not readable by the server; `errors` points at `/path`.
           content:
             application/problem+json:
               schema:
