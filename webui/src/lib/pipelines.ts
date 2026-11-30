@@ -1,0 +1,247 @@
+// Pure helpers of the pipeline editor: the mapping between the stored graph
+// document and Vue Flow's nodes and edges, the connection check the canvas
+// offers while dragging a wire, and the placement of the server's problems.
+//
+// The server is the authority on validity: canConnect only spares the user
+// wires the server would flag anyway.
+
+import type { Graph, GraphProblem, NodePort, NodeType } from '@/lib/api/types'
+
+export interface XY {
+    x: number
+    y: number
+}
+
+/** A graph node as Vue Flow holds it: one custom node type, the document's values in data. */
+export type FlowNode = {
+    id: string
+    type: 'pipeline'
+    position: XY
+    data: {
+        nodeType: string
+        settings: Record<string, unknown>
+        inputs: Record<string, unknown>
+    }
+}
+
+/** A graph edge as Vue Flow holds it; the handles are the port names. */
+export type FlowEdge = {
+    id: string
+    source: string
+    sourceHandle: string
+    target: string
+    targetHandle: string
+}
+
+/**
+ * A wire being drawn, as Vue Flow describes it (handles may be missing). Vue
+ * Flow also re-checks every edge it is handed; those carry their id.
+ */
+export interface Candidate {
+    id?: string
+    source: string
+    sourceHandle?: string | null
+    target: string
+    targetHandle?: string | null
+}
+
+export interface ProblemIndex {
+    /** Problem details by node id. */
+    nodes: Record<string, string[]>
+    /** Problem details by edge id. */
+    edges: Record<string, string[]>
+    /** Problems of the whole graph, or of nothing the editor can point at. */
+    graph: string[]
+}
+
+export const GRAPH_VERSION = 1
+
+/** The drag data type carrying a node type id from the palette to the canvas. */
+export const NODE_TYPE_MIME = 'application/x-videoconv-node-type'
+
+export function toFlow(g: Graph): { nodes: FlowNode[]; edges: FlowEdge[] } {
+    return {
+        nodes: g.nodes.map((n) => ({
+            id: n.id,
+            type: 'pipeline',
+            position: { x: n.position.x, y: n.position.y },
+            data: {
+                nodeType: n.type,
+                settings: { ...n.settings },
+                inputs: { ...n.inputs }
+            }
+        })),
+        edges: g.edges.map((e) => ({
+            id: e.id,
+            source: e.from.node,
+            sourceHandle: e.from.port,
+            target: e.to.node,
+            targetHandle: e.to.port
+        }))
+    }
+}
+
+function portKey(node: string, port: string) {
+    return `${node}\u0000${port}`
+}
+
+/**
+ * The graph document of the canvas. Only the document's fields are kept (Vue
+ * Flow adds its own state to what it hands back), positions are rounded, edges
+ * whose node is gone are dropped, and so are inline values of wired inputs.
+ */
+export function fromFlow(nodes: FlowNode[], edges: FlowEdge[]): Graph {
+    const ids = new Set(nodes.map((n) => n.id))
+    const kept = edges.filter((e) => ids.has(e.source) && ids.has(e.target))
+    const wired = new Set(kept.map((e) => portKey(e.target, e.targetHandle)))
+    return {
+        version: GRAPH_VERSION,
+        nodes: nodes.map((n) => ({
+            id: n.id,
+            type: n.data.nodeType,
+            position: { x: Math.round(n.position.x), y: Math.round(n.position.y) },
+            settings: { ...n.data.settings },
+            inputs: Object.fromEntries(
+                Object.entries(n.data.inputs).filter(([port]) => !wired.has(portKey(n.id, port)))
+            )
+        })),
+        edges: kept.map((e) => ({
+            id: e.id,
+            from: { node: e.source, port: e.sourceHandle },
+            to: { node: e.target, port: e.targetHandle }
+        }))
+    }
+}
+
+/** The base of a new property's name: its label's words without "property" ("folder"). */
+function propertyBase(t: NodeType) {
+    const words = t.label
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((w) => w && w !== 'property')
+    return words.join('_') || 'property'
+}
+
+function copy<T>(v: T): T {
+    return v === undefined ? v : (JSON.parse(JSON.stringify(v)) as T)
+}
+
+/**
+ * A new node of type t at position, with the setting defaults. A property gets
+ * a name unique among the property names of `existing`: folder, folder2, …
+ */
+export function newNode(t: NodeType, position: XY, existing: FlowNode[] = []): FlowNode {
+    const settings: Record<string, unknown> = {}
+    for (const s of t.settings) {
+        if (s.default !== undefined) settings[s.name] = copy(s.default)
+    }
+    if (t.role === 'property') {
+        const taken = new Set(
+            existing.map((n) => n.data.settings.name).filter((v) => typeof v === 'string')
+        )
+        const base = propertyBase(t)
+        let name = base
+        for (let i = 2; taken.has(name); i++) name = `${base}${i}`
+        settings.name = name
+    }
+    return {
+        id: crypto.randomUUID(),
+        type: 'pipeline',
+        position: { x: position.x, y: position.y },
+        data: { nodeType: t.id, settings, inputs: {} }
+    }
+}
+
+function portOf(
+    types: NodeType[],
+    nodes: FlowNode[],
+    nodeId: string,
+    side: 'inputs' | 'outputs',
+    port: string | null | undefined
+): NodePort | undefined {
+    if (!port) return undefined
+    const node = nodes.find((n) => n.id === nodeId)
+    const t = node && types.find((x) => x.id === node.data.nodeType)
+    return t?.[side].find((p) => p.name === port)
+}
+
+/**
+ * Whether the canvas lets the wire be drawn: an output into an input of the
+ * same type and kind, no self-loop, no second wire into a value input, and no
+ * wire that already exists. An edge already on the canvas (its id is in
+ * edges) is accepted as is: Vue Flow re-checks every edge it is handed and
+ * would drop a saved wire the server flags, hiding the problem.
+ */
+export function canConnect(
+    types: NodeType[],
+    nodes: FlowNode[],
+    edges: FlowEdge[],
+    c: Candidate
+): boolean {
+    if (c.id !== undefined && edges.some((e) => e.id === c.id)) return true
+    if (c.source === c.target) return false
+    const out = portOf(types, nodes, c.source, 'outputs', c.sourceHandle)
+    const inp = portOf(types, nodes, c.target, 'inputs', c.targetHandle)
+    if (!out || !inp) return false
+    if (out.type !== inp.type || out.stream !== inp.stream) return false
+    const into = edges.filter((e) => e.target === c.target && e.targetHandle === c.targetHandle)
+    if (!inp.stream && into.length > 0) return false
+    return !into.some((e) => e.source === c.source && e.sourceHandle === c.sourceHandle)
+}
+
+const NODE_POINTER = /^\/graph\/nodes\/(\d+)(?:\/|$)/
+const EDGE_POINTER = /^\/graph\/edges\/(\d+)(?:\/|$)/
+
+/**
+ * The problems of a saved pipeline by the element they point at. The indexes
+ * in the pointers are positions in g, the graph the problems were computed
+ * on; anything not naming one of its nodes or edges belongs to the graph.
+ */
+export function problemsByElement(problems: GraphProblem[], g: Graph): ProblemIndex {
+    const out: ProblemIndex = { nodes: {}, edges: {}, graph: [] }
+    for (const p of problems) {
+        const n = NODE_POINTER.exec(p.pointer)
+        const node = n ? g.nodes[Number(n[1])] : undefined
+        if (node) {
+            ;(out.nodes[node.id] ??= []).push(p.detail)
+            continue
+        }
+        const e = EDGE_POINTER.exec(p.pointer)
+        const edge = e ? g.edges[Number(e[1])] : undefined
+        if (edge) {
+            ;(out.edges[edge.id] ??= []).push(p.detail)
+            continue
+        }
+        out.graph.push(p.detail)
+    }
+    return out
+}
+
+/**
+ * A node's title: its type's label plus its key setting, the name of a
+ * property or the first select ("Re-encode · high"). An unknown type shows its id.
+ */
+export function nodeTitle(
+    t: NodeType | undefined,
+    settings: Record<string, unknown>,
+    typeId = ''
+): string {
+    if (!t) return typeId
+    const key = t.role === 'property' ? 'name' : t.settings.find((s) => s.kind === 'select')?.name
+    const v = key ? settings[key] : undefined
+    return typeof v === 'string' && v !== '' ? `${t.label} · ${v}` : t.label
+}
+
+/** The catalogue by category, categories and types in catalogue order. */
+export function groupByCategory(types: NodeType[]): { category: string; types: NodeType[] }[] {
+    const groups: { category: string; types: NodeType[] }[] = []
+    for (const t of types) {
+        let g = groups.find((x) => x.category === t.category)
+        if (!g) {
+            g = { category: t.category, types: [] }
+            groups.push(g)
+        }
+        g.types.push(t)
+    }
+    return groups
+}

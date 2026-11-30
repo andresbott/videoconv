@@ -41,10 +41,11 @@ const router = createRouter({
             ]
         },
         {
-            // TODO(Task 8): editor view
+            // The editor's canvas needs the room: fullWidth drops the centred column.
             path: '/pipelines/:id',
             name: 'pipeline-editor',
-            component: () => import('@/views/NotFoundView.vue')
+            meta: { fullWidth: true },
+            component: () => import('@/views/PipelineEditorView.vue')
         },
         {
             path: '/:pathMatch(.*)*',

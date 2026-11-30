@@ -13,8 +13,22 @@ export function problem(status: number, body: Record<string, unknown> = {}) {
     })
 }
 
-/** Mounts a component with the app's plugins: PrimeVue, a fresh query client and a router. */
-export async function mountWithApp(component: Component, props: Record<string, unknown> = {}) {
+/** Options of mountWithApp: a route component by route name, and the path to start at. */
+export interface MountOptions {
+    views?: Record<string, Component>
+    path?: string
+}
+
+/**
+ * Mounts a component with the app's plugins: PrimeVue, a fresh query client and a router.
+ * `opts.views` replaces the placeholder component of named routes, so a host
+ * rendering <RouterView> shows the real view at `opts.path`.
+ */
+export async function mountWithApp(
+    component: Component,
+    props: Record<string, unknown> = {},
+    opts: MountOptions = {}
+) {
     const router = createRouter({
         history: createMemoryHistory(),
         routes: [
@@ -38,12 +52,23 @@ export async function mountWithApp(component: Component, props: Record<string, u
             {
                 path: '/pipelines/:id',
                 name: 'pipeline-editor',
+                meta: { fullWidth: true },
                 component: { template: '<div />' }
             },
             { path: '/settings/jobs', name: 'settings-jobs', component: { template: '<div />' } },
             { path: '/settings/about', name: 'settings-about', component: { template: '<div />' } }
         ]
     })
+    for (const [name, view] of Object.entries(opts.views ?? {})) {
+        const record = router.getRoutes().find((r) => r.name === name)
+        if (!record) throw new Error(`no route ${name}`)
+        // Adding a route under an existing name replaces it.
+        router.addRoute({ path: record.path, name, meta: record.meta, component: view })
+    }
+    if (opts.path) {
+        await router.push(opts.path)
+        await router.isReady()
+    }
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const wrapper = mount(component, {
         props,

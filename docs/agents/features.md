@@ -42,6 +42,7 @@ already catalogued with a direction in `TODO.md`. Layering and decisions: [archi
 | Web UI home page | Placeholder | `webui/src/views/HomeView.vue`: "Video conversion coming soon." |
 | Web UI settings: theme, light / dark / auto mode | Implemented, per device | `webui/src/views/settings/`; kept in `localStorage`, no user settings API |
 | Web UI settings: Profiles | Implemented | `webui/src/views/settings/ProfilesView.vue`, `components/profiles/ProfileDialog.vue`, `lib/profiles.ts`: list, create, edit, delete conversion profiles |
+| Web UI settings: Pipelines, and the pipeline editor | Implemented, experimental | `webui/src/views/settings/PipelinesView.vue` (list, create, delete) and `webui/src/views/PipelineEditorView.vue` on `@vue-flow/core` (`/pipelines/:id`): palette, canvas with typed sockets, node settings, the server's problems; no run button (pipelines are not runnable yet) |
 | Web UI settings: Jobs | Implemented | `webui/src/views/settings/JobsView.vue`, `components/jobs/`, after aether's Tasks page: run now with progress, schedules, runs with cancel and log |
 | Web UI settings: About | Implemented | `webui/src/views/settings/AboutView.vue`: server version and commit |
 | Build metadata (`version`, `GET /info`) | Implemented | `app/metainfo`, set by goreleaser `-ldflags` |

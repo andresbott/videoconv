@@ -42,4 +42,12 @@ describe('App', () => {
         const w = await mountWithApp(App)
         expect(w.find('.main-content').exists()).toBe(true)
     })
+
+    it('gives a fullWidth route the whole area under the bar', async () => {
+        const w = await mountWithApp(App)
+        expect(w.find('.main-content').classes()).not.toContain('full-width')
+        await w.vm.$router.push('/pipelines/a1')
+        await flushPromises()
+        expect(w.find('.main-content').classes()).toContain('full-width')
+    })
 })

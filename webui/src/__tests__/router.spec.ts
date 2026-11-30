@@ -6,6 +6,13 @@ describe('router', () => {
         expect(router.resolve('/').name).toBe('home')
     })
 
+    it('opens the pipeline editor full width', () => {
+        const r = router.resolve('/pipelines/a1')
+        expect(r.name).toBe('pipeline-editor')
+        expect(r.params.id).toBe('a1')
+        expect(r.meta.fullWidth).toBe(true)
+    })
+
     // Links into pages the app no longer has land on the not-found page.
     it.each(['/settings/api-keys', '/notes/3'])(
         'sends the removed page %s to not-found',

@@ -1,0 +1,583 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
+import { ConnectionMode, VueFlow, type Connection, type VueFlowStore } from '@vue-flow/core'
+import '@vue-flow/core/dist/style.css'
+import '@vue-flow/core/dist/theme-default.css'
+import Button from 'primevue/button'
+import InputText from 'primevue/inputtext'
+import Message from 'primevue/message'
+import Tag from 'primevue/tag'
+import { useConfirm } from 'primevue/useconfirm'
+import { useToast } from 'primevue/usetoast'
+import NodePalette from '@/components/pipelines/NodePalette.vue'
+import NodeSettingsPanel from '@/components/pipelines/NodeSettingsPanel.vue'
+import PipelineNode from '@/components/pipelines/PipelineNode.vue'
+import ProblemsPanel from '@/components/pipelines/ProblemsPanel.vue'
+import { useNodeTypes, usePipeline, useUpdatePipeline } from '@/composables/useApi'
+import { apiErrorMessage, apiErrorStatus, fieldErrors } from '@/lib/apiError'
+import type { Graph, NodeType, Pipeline } from '@/lib/api/types'
+import {
+    canConnect,
+    fromFlow,
+    newNode,
+    nodeTitle,
+    NODE_TYPE_MIME,
+    problemsByElement,
+    toFlow,
+    type Candidate,
+    type FlowEdge,
+    type FlowNode,
+    type XY
+} from '@/lib/pipelines'
+
+// The pipeline editor: name and Save on top, the catalogue on the left, the
+// canvas in the middle, the selected node's settings on the right and the
+// saved version's problems below. The canvas state lives here (nodes, edges);
+// the server alone decides validity, so problems change only on load and save.
+
+// An edge on the canvas, with the classes that colour it.
+type CanvasEdge = FlowEdge & { class?: string }
+
+const route = useRoute()
+const confirm = useConfirm()
+const toast = useToast()
+
+const id = computed(() => String(route.params.id ?? ''))
+const query = usePipeline(id)
+const typesQuery = useNodeTypes()
+const updatePipeline = useUpdatePipeline()
+
+const types = computed<NodeType[]>(() => typesQuery.data.value ?? [])
+const typeById = computed(() => new Map(types.value.map((t) => [t.id, t])))
+
+const name = ref('')
+const description = ref('')
+const nodes = ref<FlowNode[]>([])
+const edges = ref<CanvasEdge[]>([])
+// The last version the server answered: its problems point into its graph.
+const saved = ref<Pipeline>()
+const savedSnapshot = ref('')
+const selectedId = ref<string>()
+const errors = ref<Record<string, string>>({})
+const saving = ref(false)
+
+const flow = shallowRef<VueFlowStore>()
+const canvas = ref<HTMLElement>()
+
+const loadError = computed(() => {
+    if (!query.isError.value) return ''
+    return apiErrorStatus(query.error.value) === 404
+        ? 'This pipeline does not exist.'
+        : apiErrorMessage(query.error.value)
+})
+
+function snapshot(n: string, d: string, g: Graph) {
+    return JSON.stringify({ name: n, description: d, graph: g })
+}
+
+const dirty = computed(
+    () =>
+        saved.value !== undefined &&
+        snapshot(name.value, description.value, fromFlow(nodes.value, edges.value)) !==
+            savedSnapshot.value
+)
+
+function load(p: Pipeline) {
+    const f = toFlow(p.graph)
+    name.value = p.name
+    description.value = p.description
+    nodes.value = f.nodes
+    edges.value = f.edges
+    saved.value = p
+    selectedId.value = undefined
+    errors.value = {}
+    savedSnapshot.value = snapshot(p.name, p.description, fromFlow(f.nodes, f.edges))
+    decorateEdges()
+}
+
+// Load a pipeline once: a refetch after a save must not reset the canvas.
+watch(
+    () => query.data.value,
+    (p) => {
+        if (p && p.id !== saved.value?.id) load(p)
+    },
+    { immediate: true }
+)
+
+// --- Problems ---
+
+const problemIndex = computed(() =>
+    saved.value
+        ? problemsByElement(saved.value.problems, saved.value.graph)
+        : { nodes: {}, edges: {}, graph: [] }
+)
+
+function titleOf(n: FlowNode) {
+    return nodeTitle(typeById.value.get(n.data.nodeType), n.data.settings, n.data.nodeType)
+}
+
+const nodeLabels = computed(() => Object.fromEntries(nodes.value.map((n) => [n.id, titleOf(n)])))
+
+const edgeLabels = computed(() => {
+    const out: Record<string, string> = {}
+    for (const e of saved.value?.graph.edges ?? []) {
+        const from = nodeLabels.value[e.from.node] ?? e.from.node
+        const to = nodeLabels.value[e.to.node] ?? e.to.node
+        out[e.id] = `Wire ${from} → ${to}`
+    }
+    return out
+})
+
+// An edge is coloured by its source port's type, and red when it has a problem.
+function edgeClass(e: FlowEdge) {
+    const src = nodes.value.find((n) => n.id === e.source)
+    const port = src && typeById.value.get(src.data.nodeType)?.outputs
+    const t = port?.find((p) => p.name === e.sourceHandle)?.type ?? 'unknown'
+    return problemIndex.value.edges[e.id] ? `edge-${t} edge-problem` : `edge-${t}`
+}
+
+function decorateEdges() {
+    edges.value = edges.value.map((e) => ({ ...e, class: edgeClass(e) }))
+}
+
+watch([problemIndex, typeById], decorateEdges)
+
+// --- Canvas ---
+
+const wiredInputs = computed(() => {
+    const out: Record<string, string[]> = {}
+    for (const e of edges.value) (out[e.target] ??= []).push(e.targetHandle)
+    return out
+})
+
+function isValidConnection(c: Candidate) {
+    return canConnect(types.value, nodes.value, edges.value, c)
+}
+
+function onConnect(c: Connection) {
+    if (!c.sourceHandle || !c.targetHandle || !isValidConnection(c)) return
+    const e: FlowEdge = {
+        id: crypto.randomUUID(),
+        source: c.source,
+        sourceHandle: c.sourceHandle,
+        target: c.target,
+        targetHandle: c.targetHandle
+    }
+    edges.value = [...edges.value, { ...e, class: edgeClass(e) }]
+}
+
+// Vue Flow hands back its own node and edge objects; the graph fields are ours.
+function onNodes(v: unknown) {
+    nodes.value = v as FlowNode[]
+}
+function onEdges(v: unknown) {
+    edges.value = v as CanvasEdge[]
+}
+
+function patchData(nodeId: string, f: (d: FlowNode['data']) => FlowNode['data']) {
+    nodes.value = nodes.value.map((n) => (n.id === nodeId ? { ...n, data: f(n.data) } : n))
+}
+
+function withValue(m: Record<string, unknown>, key: string, value: unknown) {
+    const out = { ...m }
+    if (value === undefined) delete out[key]
+    else out[key] = value
+    return out
+}
+
+function setSetting(nodeId: string, key: string, value: unknown) {
+    patchData(nodeId, (d) => ({ ...d, settings: withValue(d.settings, key, value) }))
+}
+
+function setInput(nodeId: string, port: string, value: unknown) {
+    patchData(nodeId, (d) => ({ ...d, inputs: withValue(d.inputs, port, value) }))
+}
+
+function removeNode(nodeId: string) {
+    nodes.value = nodes.value.filter((n) => n.id !== nodeId)
+    edges.value = edges.value.filter((e) => e.source !== nodeId && e.target !== nodeId)
+    if (selectedId.value === nodeId) selectedId.value = undefined
+}
+
+const selected = computed(() => nodes.value.find((n) => n.id === selectedId.value))
+
+// The viewport centre, stepped down-right for each node already there so
+// clicked-in nodes don't hide each other.
+function centre(): XY {
+    const rect = canvas.value?.getBoundingClientRect()
+    if (!flow.value || !rect) return { x: 0, y: 0 }
+    const c = flow.value.screenToFlowCoordinate({
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2
+    })
+    const near = (n: FlowNode) =>
+        Math.abs(n.position.x - c.x) < 200 && Math.abs(n.position.y - c.y) < 200
+    const step = 40 * nodes.value.filter(near).length
+    return { x: c.x + step, y: c.y + step }
+}
+
+// Fit the saved graph on open; an empty one stays at zoom 1.
+function onInit(store: VueFlowStore) {
+    flow.value = store
+    if (nodes.value.length) store.fitView({ maxZoom: 1, padding: 0.2 })
+}
+
+function addNode(typeId: string, at?: XY) {
+    const t = typeById.value.get(typeId)
+    if (!t) return
+    const n = newNode(t, at ?? centre(), nodes.value)
+    nodes.value = [...nodes.value, n]
+    selectedId.value = n.id
+}
+
+function onDragOver(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes(NODE_TYPE_MIME)) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+}
+
+function onDrop(e: DragEvent) {
+    const typeId = e.dataTransfer?.getData(NODE_TYPE_MIME)
+    if (!typeId) return
+    e.preventDefault()
+    const at = flow.value?.screenToFlowCoordinate({ x: e.clientX, y: e.clientY })
+    addNode(typeId, at)
+}
+
+// --- Save ---
+
+async function save() {
+    errors.value = {}
+    saving.value = true
+    const input = {
+        name: name.value.trim(),
+        description: description.value,
+        graph: fromFlow(nodes.value, edges.value)
+    }
+    try {
+        const p = await updatePipeline.mutateAsync({ id: id.value, input })
+        saved.value = p
+        if (name.value.trim() === p.name) name.value = p.name
+        savedSnapshot.value = snapshot(p.name, p.description, input.graph)
+        toast.add({
+            severity: p.valid ? 'success' : 'warn',
+            summary: 'Pipeline saved',
+            detail: p.valid
+                ? undefined
+                : 'It has problems, listed below the canvas; it cannot run until they are fixed.',
+            life: 3000
+        })
+    } catch (err) {
+        const fields = apiErrorStatus(err) === 422 ? fieldErrors(err) : {}
+        errors.value = fields
+        const others = Object.entries(fields)
+            .filter(([k]) => k !== 'name' && k !== 'description')
+            .map(([, v]) => v)
+        toast.add({
+            severity: 'error',
+            summary: 'The pipeline could not be saved',
+            detail: others.length ? others.join(' ') : apiErrorMessage(err),
+            life: 5000
+        })
+    } finally {
+        saving.value = false
+    }
+}
+
+// --- Leaving with unsaved changes ---
+
+function confirmLeave(): Promise<boolean> {
+    return new Promise((resolve) =>
+        confirm.require({
+            header: 'Unsaved changes',
+            message: 'Leave the editor and discard the unsaved changes?',
+            icon: 'pi pi-exclamation-triangle',
+            rejectProps: { label: 'Stay', severity: 'secondary', text: true },
+            acceptProps: { label: 'Discard changes', severity: 'danger' },
+            accept: () => resolve(true),
+            reject: () => resolve(false),
+            onHide: () => resolve(false)
+        })
+    )
+}
+
+onBeforeRouteLeave(() => (dirty.value ? confirmLeave() : true))
+onBeforeRouteUpdate(() => (dirty.value ? confirmLeave() : true))
+
+function onBeforeUnload(e: BeforeUnloadEvent) {
+    if (!dirty.value) return
+    e.preventDefault()
+    // Older browsers show the prompt only with returnValue set.
+    e.returnValue = ''
+}
+
+onMounted(() => window.addEventListener('beforeunload', onBeforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload))
+</script>
+
+<template>
+    <div class="editor">
+        <header class="editor-head">
+            <RouterLink
+                :to="{ name: 'settings-pipelines' }"
+                class="back"
+                aria-label="Back to the pipelines"
+                title="Back to the pipelines"
+            >
+                <i class="pi pi-arrow-left" aria-hidden="true" />
+            </RouterLink>
+            <template v-if="saved">
+                <div class="head-field name">
+                    <InputText
+                        v-model="name"
+                        size="small"
+                        aria-label="Name"
+                        placeholder="Name"
+                        :invalid="!!errors.name"
+                        fluid
+                        data-test="pipeline-name"
+                    />
+                    <small v-if="errors.name" class="error" data-test="pipeline-name-error">
+                        {{ errors.name }}
+                    </small>
+                </div>
+                <div class="head-field description">
+                    <InputText
+                        v-model="description"
+                        size="small"
+                        aria-label="Description"
+                        placeholder="Description"
+                        :invalid="!!errors.description"
+                        fluid
+                        data-test="pipeline-description"
+                    />
+                    <small v-if="errors.description" class="error">
+                        {{ errors.description }}
+                    </small>
+                </div>
+                <div class="head-status">
+                    <Tag v-if="dirty" value="Unsaved changes" severity="warn" data-test="unsaved" />
+                    <Tag v-else-if="!saved.valid" value="Invalid" severity="danger" />
+                    <Button
+                        label="Save"
+                        icon="pi pi-save"
+                        size="small"
+                        :loading="saving"
+                        data-test="pipeline-save"
+                        @click="save"
+                    />
+                </div>
+            </template>
+        </header>
+
+        <Message v-if="loadError" severity="error" :closable="false" class="load-error">
+            {{ loadError }}
+        </Message>
+
+        <div v-else-if="saved" class="editor-body">
+            <aside class="side left">
+                <NodePalette :types="types" @add="addNode" />
+            </aside>
+
+            <div ref="canvas" class="canvas" @dragover="onDragOver" @drop="onDrop">
+                <VueFlow
+                    :nodes="nodes"
+                    :edges="edges"
+                    :connection-mode="ConnectionMode.Strict"
+                    :is-valid-connection="isValidConnection"
+                    :delete-key-code="['Delete', 'Backspace']"
+                    :min-zoom="0.2"
+                    @update:nodes="onNodes"
+                    @update:edges="onEdges"
+                    @connect="onConnect"
+                    @node-click="selectedId = $event.node.id"
+                    @pane-click="selectedId = undefined"
+                    @init="onInit"
+                >
+                    <template #node-pipeline="np">
+                        <PipelineNode
+                            :id="np.id"
+                            :data="np.data"
+                            :selected="np.selected"
+                            :node-type="typeById.get(np.data.nodeType)"
+                            :wired="wiredInputs[np.id] ?? []"
+                            :problems="problemIndex.nodes[np.id] ?? []"
+                            @input="(port, value) => setInput(np.id, port, value)"
+                        />
+                    </template>
+                </VueFlow>
+            </div>
+
+            <aside class="side right">
+                <NodeSettingsPanel
+                    v-if="selected"
+                    :node-id="selected.id"
+                    :title="titleOf(selected)"
+                    :node-type="typeById.get(selected.data.nodeType)"
+                    :settings="selected.data.settings"
+                    @update="(key, value) => setSetting(selected!.id, key, value)"
+                    @remove="removeNode(selected.id)"
+                />
+                <p v-else class="muted hint">
+                    Select a node to edit its settings. Drag between sockets of the same colour to
+                    wire nodes; Delete removes the selection.
+                </p>
+            </aside>
+
+            <footer class="bottom">
+                <ProblemsPanel
+                    :index="problemIndex"
+                    :node-labels="nodeLabels"
+                    :edge-labels="edgeLabels"
+                    @select="selectedId = $event"
+                />
+            </footer>
+        </div>
+    </div>
+</template>
+
+<style scoped>
+/* Fills the area under the top bar (the route is fullWidth): a header row,
+   then palette | canvas | settings over the problems. */
+.editor {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+}
+
+.editor-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 0.6rem 1rem;
+    border-bottom: 1px solid var(--app-border);
+    background: var(--app-panel);
+}
+.back {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: var(--app-radius);
+    color: var(--app-text-primary);
+    text-decoration: none;
+}
+.back:hover {
+    background: var(--app-hover);
+}
+.head-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+.head-field.name {
+    width: 16rem;
+}
+.head-field.description {
+    flex: 1;
+    min-width: 8rem;
+}
+.head-status {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-left: auto;
+}
+.error {
+    color: var(--app-danger);
+}
+.load-error {
+    margin: 1rem;
+}
+
+.editor-body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 15rem minmax(0, 1fr) 18rem;
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas:
+        'left canvas right'
+        'bottom bottom bottom';
+}
+.side {
+    min-height: 0;
+    overflow-y: auto;
+    background: var(--app-panel);
+}
+.side.left {
+    grid-area: left;
+    border-right: 1px solid var(--app-border);
+}
+.side.right {
+    grid-area: right;
+    border-left: 1px solid var(--app-border);
+}
+.hint {
+    padding: 0.75rem;
+    font-size: 0.85rem;
+}
+.canvas {
+    grid-area: canvas;
+    position: relative;
+    min-height: 0;
+    height: 100%;
+    background-color: var(--app-background);
+    background-image: radial-gradient(var(--app-border) 1px, transparent 1px);
+    background-size: 20px 20px;
+}
+.bottom {
+    grid-area: bottom;
+    max-height: 10rem;
+    overflow-y: auto;
+    border-top: 1px solid var(--app-border);
+    background: var(--app-panel);
+}
+
+/* The custom node draws its own box. */
+.canvas :deep(.vue-flow__node-pipeline) {
+    padding: 0;
+    border: none;
+    background: none;
+}
+/* Wires coloured like their sockets; red with a problem. */
+.canvas :deep(.vue-flow__edge-path) {
+    stroke-width: 2;
+}
+.canvas :deep(.edge-file .vue-flow__edge-path) {
+    stroke: var(--c-sky-500);
+}
+.canvas :deep(.edge-path .vue-flow__edge-path) {
+    stroke: var(--c-amber-500);
+}
+.canvas :deep(.edge-text .vue-flow__edge-path) {
+    stroke: var(--c-emerald-500);
+}
+.canvas :deep(.edge-number .vue-flow__edge-path) {
+    stroke: var(--c-violet-500);
+}
+.canvas :deep(.edge-bool .vue-flow__edge-path) {
+    stroke: var(--c-pink-500);
+}
+.canvas :deep(.edge-problem .vue-flow__edge-path) {
+    stroke: var(--app-danger);
+    stroke-dasharray: 6 4;
+}
+.canvas :deep(.vue-flow__edge.selected .vue-flow__edge-path) {
+    stroke-width: 3;
+}
+
+@media (max-width: 900px) {
+    .editor-body {
+        grid-template-columns: 12rem minmax(0, 1fr);
+        grid-template-areas:
+            'left canvas'
+            'right right'
+            'bottom bottom';
+        grid-template-rows: minmax(0, 1fr) auto auto;
+    }
+}
+</style>

@@ -7,6 +7,8 @@ import Toast from 'primevue/toast'
 const route = useRoute()
 
 const isSettings = computed(() => route.path === '/settings' || route.path.startsWith('/settings/'))
+// A fullWidth route (the pipeline editor) fills the area under the top bar.
+const fullWidth = computed(() => route.meta.fullWidth === true)
 </script>
 
 <template>
@@ -35,7 +37,7 @@ const isSettings = computed(() => route.path === '/settings' || route.path.start
             </div>
         </header>
 
-        <main class="main-content">
+        <main class="main-content" :class="{ 'full-width': fullWidth }">
             <div class="content-inner">
                 <RouterView />
             </div>
@@ -154,9 +156,19 @@ const isSettings = computed(() => route.path === '/settings' || route.path.start
     margin: 0 auto;
 }
 
+/* A fullWidth view gets the whole area, no padding, and scrolls itself. */
+.main-content.full-width {
+    padding: 0;
+    overflow: hidden;
+}
+.main-content.full-width .content-inner {
+    max-width: none;
+    height: 100%;
+}
+
 @media (max-width: 640px) {
     .topbar,
-    .main-content {
+    .main-content:not(.full-width) {
         padding-left: 1rem;
         padding-right: 1rem;
     }
