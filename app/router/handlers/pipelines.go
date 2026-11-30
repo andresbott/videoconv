@@ -268,6 +268,11 @@ func (h *PipelinesHandler) Update(w http.ResponseWriter, r *http.Request) {
 		h.Problems.Write(w, r, http.StatusBadRequest, SlugBadRequest, err.Error())
 		return
 	}
+	if req.Graph == nil {
+		h.Problems.WriteValidation(w, r, "invalid pipeline: graph: graph is required",
+			problemjson.FieldError{Pointer: "/graph", Detail: "graph is required"})
+		return
+	}
 	p, err := h.Pipelines.Update(r.Context(), mux.Vars(r)["pipelineId"], req.toInput())
 	if err != nil {
 		h.writeError(w, r, err)
