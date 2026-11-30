@@ -6,11 +6,11 @@ import (
 )
 
 // Validate checks g against the registered types and returns one Problem per
-// broken rule, or nil when the graph is valid. It assumes node and edge IDs
-// are unique and that edges reference existing node IDs; the consumer checks
-// that.
+// broken rule, or nil when the graph is valid. It also reports empty or
+// duplicate node and edge IDs and edges naming a node that does not exist.
 func (r *Registry[T]) Validate(g Graph) []Problem {
 	v := newValidator(r, g)
+	v.checkIDs()
 	v.checkNodes()
 	v.resolveEdges()
 	v.checkCycles()
@@ -65,6 +65,28 @@ func findPort(ports []Port, name string) (Port, bool) {
 // nodeIndex returns the index of the node with the given id, or -1.
 func (v *validator[T]) nodeIndex(id string) int {
 	return slices.IndexFunc(v.g.Nodes, func(n Node) bool { return n.ID == id })
+}
+
+// checkIDs reports empty and duplicate node and edge ids, on the later entry.
+func (v *validator[T]) checkIDs() {
+	seen := map[string]bool{}
+	for i, n := range v.g.Nodes {
+		v.checkID(seen, n.ID, nodePtr(i)+"/id", "node")
+	}
+	seen = map[string]bool{}
+	for j, e := range v.g.Edges {
+		v.checkID(seen, e.ID, fmt.Sprintf("/edges/%d/id", j), "edge")
+	}
+}
+
+func (v *validator[T]) checkID(seen map[string]bool, id, ptr, what string) {
+	switch {
+	case id == "":
+		v.add(ptr, "%s id is empty", what)
+	case seen[id]:
+		v.add(ptr, "%s id %q is already used", what, id)
+	}
+	seen[id] = true
 }
 
 // checkNodes reports unknown node types and bad settings.
@@ -149,8 +171,12 @@ func isTextList(val any) bool {
 func (v *validator[T]) resolveEdges() {
 	for j, e := range v.g.Edges {
 		from, to := v.nodeIndex(e.From.Node), v.nodeIndex(e.To.Node)
-		if from < 0 || to < 0 || !v.known[from] || !v.known[to] {
-			continue // missing nodes are the consumer's concern, unknown types are already reported
+		if from < 0 || to < 0 {
+			v.add(fmt.Sprintf("/edges/%d", j), "edge names a node that does not exist")
+			continue
+		}
+		if !v.known[from] || !v.known[to] {
+			continue // unknown types are already reported
 		}
 		out, okOut := findPort(v.types[from].Outputs, e.From.Port)
 		in, okIn := findPort(v.types[to].Inputs, e.To.Port)

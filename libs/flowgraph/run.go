@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 )
 
@@ -70,8 +71,8 @@ func (r Report) Failed() bool { return len(r.Errors) > 0 }
 // first through the outgoing stream edges, in edge order, before the next
 // item starts. props supplies property values by name. A node error is
 // recorded in the report and ends that item's path only. When ctx is done the
-// run stops before the next node call and returns ctx.Err() with the report
-// so far.
+// run stops before the next node call, or after a node call that failed with
+// ctx done, and returns ctx.Err() with the report so far.
 func (r *Registry[T]) Run(ctx context.Context, g Graph, props map[string]any, obs Observer) (Report, error) {
 	if ps := r.Validate(g); len(ps) > 0 {
 		return Report{}, &InvalidGraphError{Problems: ps}
@@ -112,7 +113,11 @@ func (rn *runner[T]) index() {
 	}
 	rn.outs = make([][]int, len(rn.g.Nodes))
 	for _, e := range rn.g.Edges {
-		from, to := rn.byID[e.From.Node], rn.byID[e.To.Node]
+		from, okFrom := rn.byID[e.From.Node]
+		to, okTo := rn.byID[e.To.Node]
+		if !okFrom || !okTo {
+			continue // Validate refuses such graphs; never attach to node 0
+		}
 		if p, _ := findPort(rn.types[from].Outputs, e.From.Port); p.Stream {
 			rn.outs[from] = append(rn.outs[from], to)
 		}
@@ -151,9 +156,13 @@ func (rn *runner[T]) buildContexts(propVals map[int]any) {
 		rn.ncs[i] = rn.baseContext(i)
 	}
 	for _, e := range rn.g.Edges {
-		from := rn.byID[e.From.Node]
+		from, okFrom := rn.byID[e.From.Node]
+		to, okTo := rn.byID[e.To.Node]
+		if !okFrom || !okTo {
+			continue
+		}
 		if v, ok := propVals[from]; ok {
-			rn.ncs[rn.byID[e.To.Node]].Values[e.To.Port] = v
+			rn.ncs[to].Values[e.To.Port] = v
 		}
 	}
 }
@@ -175,6 +184,15 @@ func (rn *runner[T]) baseContext(i int) NodeContext {
 			nc.Values[p.Name] = n.Inputs[p.Name]
 		}
 	}
+	return nc
+}
+
+// callContext returns node i's context with its own copies of the maps, so a
+// node cannot affect other calls by mutating them.
+func (rn *runner[T]) callContext(i int) NodeContext {
+	nc := rn.ncs[i]
+	nc.Settings = maps.Clone(nc.Settings)
+	nc.Values = maps.Clone(nc.Values)
 	return nc
 }
 
@@ -207,7 +225,7 @@ func (rn *runner[T]) runSource(ctx context.Context, i int) error {
 	}
 	id := rn.g.Nodes[i].ID
 	rn.source, rn.item = id, -1
-	items, err := rn.types[i].Emit(ctx, rn.ncs[i])
+	items, err := rn.types[i].Emit(ctx, rn.callContext(i))
 	if err != nil {
 		rn.fail(id, err)
 		return nil
@@ -233,7 +251,7 @@ func (rn *runner[T]) visit(ctx context.Context, i int, item T) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	t, nc, id := rn.types[i], rn.ncs[i], rn.g.Nodes[i].ID
+	t, nc, id := rn.types[i], rn.callContext(i), rn.g.Nodes[i].ID
 	var err error
 	if t.Role == RoleSink {
 		err = t.Consume(ctx, nc, item)
@@ -242,7 +260,7 @@ func (rn *runner[T]) visit(ctx context.Context, i int, item T) error {
 	}
 	if err != nil {
 		rn.fail(id, err)
-		return nil
+		return ctx.Err()
 	}
 	rn.notify(NodeDone, id, nil)
 	for _, next := range rn.outs[i] {

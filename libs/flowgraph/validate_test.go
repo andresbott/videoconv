@@ -218,3 +218,30 @@ func TestValueTypeAccepts(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateReportsBadIDs(t *testing.T) {
+	cases := []struct {
+		name string
+		g    Graph
+		want string
+	}{
+		{"empty node id", Graph{Nodes: []Node{srcNode(), n("", "step")}}, "/nodes/1/id"},
+		{"duplicate node id", Graph{Nodes: []Node{srcNode(), n("s", "step")}}, "/nodes/1/id"},
+		{"empty edge id", Graph{Nodes: []Node{srcNode(), n("t", "step")}, Edges: []Edge{e("", "s", "x", "t", "x")}}, "/edges/0/id"},
+		{"duplicate edge id", Graph{Nodes: []Node{srcNode(), n("t", "step")},
+			Edges: []Edge{e("e", "s", "x", "t", "x"), e("e", "s", "x", "t", "x")}}, "/edges/1/id"},
+		{"ghost from", Graph{Nodes: []Node{srcNode()}, Edges: []Edge{e("e", "nope", "x", "s", "x")}}, "/edges/0"},
+		{"ghost to", Graph{Nodes: []Node{srcNode()}, Edges: []Edge{e("e", "s", "x", "nope", "x")}}, "/edges/0"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := pointers(testRegistry(t).Validate(tc.g))
+			for _, p := range got {
+				if p == tc.want {
+					return
+				}
+			}
+			t.Fatalf("pointers = %v, want %s among them", got, tc.want)
+		})
+	}
+}

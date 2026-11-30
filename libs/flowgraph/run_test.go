@@ -3,6 +3,7 @@ package flowgraph
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -57,7 +58,10 @@ func (r *rig) registry(t *testing.T) *Registry[thing] {
 				if r.values == nil {
 					r.values = map[string]map[string]any{}
 				}
-				r.values[nc.NodeID] = nc.Values
+				r.values[nc.NodeID] = maps.Clone(nc.Values)
+				if r.values[nc.NodeID] == nil {
+					r.values[nc.NodeID] = map[string]any{}
+				}
 				r.values[nc.NodeID]["mode"] = nc.Settings["mode"]
 				return nil
 			}},
@@ -298,5 +302,65 @@ func TestObserverEvents(t *testing.T) {
 	want := []string{"ItemStarted::src", "NodeDone:src:src", "NodeDone:step:src", "NodeDone:sink:src", "ItemFinished::src"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("events = %v\nwant     %v", got, want)
+	}
+}
+
+func TestRunRefusesGhostEdge(t *testing.T) {
+	r := &rig{}
+	g := Graph{
+		Nodes: []Node{n("src", "src"), sinkNode("sink")},
+		Edges: []Edge{sw("e1", "src", "sink"), sw("e2", "src", "ghost")},
+	}
+	_, err := r.registry(t).Run(context.Background(), g, nil, nil)
+	var ig *InvalidGraphError
+	if !errors.As(err, &ig) || len(r.sunk) != 0 {
+		t.Fatalf("err = %v sunk = %v", err, r.sunk)
+	}
+}
+
+func TestCancelInLastNodeOfLastItemIsReported(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	reg, err := NewRegistry(
+		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")},
+			Emit: func(context.Context, NodeContext) ([]thing, error) { return []thing{{Name: "a"}}, nil }},
+		NodeType[thing]{ID: "sink", Role: RoleSink, Inputs: []Port{stream("x", "x")},
+			Consume: func(ctx context.Context, _ NodeContext, _ thing) error { cancel(); return ctx.Err() }},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Graph{Nodes: []Node{n("src", "src"), n("sink", "sink")}, Edges: []Edge{sw("e1", "src", "sink")}}
+	_, err = reg.Run(ctx, g, nil, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestNodeContextMapsArePerCall(t *testing.T) {
+	var seen []map[string]any
+	reg, err := NewRegistry(
+		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")},
+			Emit: func(context.Context, NodeContext) ([]thing, error) { return []thing{{Name: "a"}, {Name: "b"}}, nil }},
+		NodeType[thing]{ID: "sink", Role: RoleSink, Inputs: []Port{stream("x", "x")},
+			Settings: []Setting{{Name: "mode", Kind: KindText, Default: "fast"}},
+			Consume: func(_ context.Context, nc NodeContext, _ thing) error {
+				seen = append(seen, nc.Settings)
+				if nc.Settings["scratch"] != nil {
+					t.Error("mutation leaked between calls")
+				}
+				nc.Settings["scratch"] = true
+				nc.Values["scratch"] = true
+				return nil
+			}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Graph{Nodes: []Node{n("src", "src"), n("sink", "sink")}, Edges: []Edge{sw("e1", "src", "sink")}}
+	if _, err := reg.Run(context.Background(), g, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 2 {
+		t.Fatalf("calls = %d", len(seen))
 	}
 }
