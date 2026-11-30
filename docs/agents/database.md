@@ -64,6 +64,15 @@ way, is a `*ValidationError` on `name`. **Starter profiles are seeded only when 
 (`HasTable` before `AutoMigrate`): deleting them is permanent, and a database that predates profiles gets them on
 its first start with them.
 
+## The pipelines of `internal/pipelines`
+
+One table, `pipelines` (row type `pipelineRow`, `store.go`): the graph is one JSON text column, written and read
+through private structs (`docJSON`) with the wire-shaped tags, so the stored document is the API's. `name` has a
+unique index, checked like the profiles' (`checkNameFree` + `insertErr`). Nothing is seeded. Validity is **computed on
+every read** from the catalogue (`problems`), never stored: a graph with problems still saves, and a node type
+removed from the catalogue shows up as a problem on its node, not as an error. Only the name, the description and the
+document shape (version, node and edge ids, edge endpoints) are rejected on write.
+
 ## Library-owned tables: the jobs of `internal/jobs`
 
 `internal/jobs` owns two tables it never writes itself: tempo's `dbqueue` keeps the runs in `tempo_tasks` and

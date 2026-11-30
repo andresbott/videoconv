@@ -1,0 +1,183 @@
+package pipelines
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// Cfg holds the dependencies of the Service.
+type Cfg struct {
+	// Now is the clock; nil uses time.Now.
+	Now func() time.Time
+}
+
+// Service manages the pipelines; it is the only code that touches the
+// pipelines table.
+type Service struct {
+	db  *gorm.DB
+	now func() time.Time
+}
+
+func errDuplicateName() error {
+	return &ValidationError{Errors: []FieldError{{Field: "name", Msg: "a pipeline with this name already exists"}}}
+}
+
+// New migrates the pipelines table.
+func New(db *gorm.DB, cfg Cfg) (*Service, error) {
+	if db == nil {
+		return nil, errors.New("pipelines: db is required")
+	}
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
+	if err := db.AutoMigrate(&pipelineRow{}); err != nil {
+		return nil, fmt.Errorf("pipelines: migrate: %w", err)
+	}
+	return &Service{db: db, now: now}, nil
+}
+
+// Catalogue returns the node types a graph can use.
+func (s *Service) Catalogue() []NodeType { return Catalogue() }
+
+// List returns every pipeline, ordered by name.
+func (s *Service) List(ctx context.Context) ([]Summary, error) {
+	var rows []pipelineRow
+	if err := s.db.WithContext(ctx).Order("name ASC, id ASC").Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("select pipelines: %w", err)
+	}
+	out := make([]Summary, 0, len(rows))
+	for _, r := range rows {
+		p, err := r.toPipeline()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Summary{
+			ID: p.ID, Name: p.Name, Description: p.Description,
+			NodeCount: len(p.Graph.Nodes), Valid: p.Valid, UpdatedAt: p.UpdatedAt,
+		})
+	}
+	return out, nil
+}
+
+// Get returns one pipeline, or ErrNotFound.
+func (s *Service) Get(ctx context.Context, id string) (Pipeline, error) {
+	r, err := s.get(s.db.WithContext(ctx), id)
+	if err != nil {
+		return Pipeline{}, err
+	}
+	return r.toPipeline()
+}
+
+func (s *Service) get(tx *gorm.DB, id string) (pipelineRow, error) {
+	var r pipelineRow
+	err := tx.Where("id = ?", id).Take(&r).Error
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return pipelineRow{}, ErrNotFound
+	case err != nil:
+		return pipelineRow{}, fmt.Errorf("select pipeline: %w", err)
+	}
+	return r, nil
+}
+
+// Create validates and stores a new pipeline. A graph with problems is saved.
+func (s *Service) Create(ctx context.Context, in Input) (Pipeline, error) {
+	in, err := normalize(in)
+	if err != nil {
+		return Pipeline{}, err
+	}
+	t := dbTime(s.now())
+	row, err := toRow(uuid.NewString(), in, t, t)
+	if err != nil {
+		return Pipeline{}, err
+	}
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := checkNameFree(tx, in.Name, ""); err != nil {
+			return err
+		}
+		return insertErr(tx.Create(&row).Error)
+	})
+	if err != nil {
+		return Pipeline{}, err
+	}
+	return row.toPipeline()
+}
+
+// Update replaces a pipeline in full.
+func (s *Service) Update(ctx context.Context, id string, in Input) (Pipeline, error) {
+	in, verr := normalize(in)
+	var row pipelineRow
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		old, err := s.get(tx, id)
+		if err != nil {
+			return err
+		}
+		if verr != nil {
+			return verr
+		}
+		if err := checkNameFree(tx, in.Name, id); err != nil {
+			return err
+		}
+		row, err = toRow(id, in, old.CreatedAt, dbTime(s.now()))
+		if err != nil {
+			return err
+		}
+		return insertErr(tx.Model(&pipelineRow{ID: id}).Select("*").Updates(&row).Error)
+	})
+	if err != nil {
+		return Pipeline{}, err
+	}
+	return row.toPipeline()
+}
+
+// Delete removes a pipeline, or answers ErrNotFound.
+func (s *Service) Delete(ctx context.Context, id string) error {
+	res := s.db.WithContext(ctx).Where("id = ?", id).Delete(&pipelineRow{})
+	if res.Error != nil {
+		return fmt.Errorf("delete pipeline: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// Run runs a stored pipeline with the given property values. An invalid
+// pipeline returns a *flowgraph.InvalidGraphError.
+func (s *Service) Run(ctx context.Context, id string, props map[string]any) (RunResult, error) {
+	p, err := s.Get(ctx, id)
+	if err != nil {
+		return RunResult{}, err
+	}
+	return RunDocument(ctx, p.Graph, props)
+}
+
+// checkNameFree fails when a pipeline other than exceptID has name.
+func checkNameFree(tx *gorm.DB, name, exceptID string) error {
+	var n int64
+	if err := tx.Model(&pipelineRow{}).Where("name = ? AND id <> ?", name, exceptID).Count(&n).Error; err != nil {
+		return fmt.Errorf("count pipelines by name: %w", err)
+	}
+	if n > 0 {
+		return errDuplicateName()
+	}
+	return nil
+}
+
+// insertErr maps a unique-index clash onto the duplicate-name validation error.
+func insertErr(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, gorm.ErrDuplicatedKey):
+		return errDuplicateName()
+	default:
+		return fmt.Errorf("write pipeline: %w", err)
+	}
+}
