@@ -350,8 +350,30 @@
       "category": "ybxdmtn",
       "sprint": "ygt0x42",
       "title": "Split the pipeline detail view into Run and Runs tabs",
-      "status": "ready",
-      "description": "On the pipeline detail page, move the Run form (property inputs and Run button) and the Runs table (the queue of executions) out of the stacked cards into two tabs.\n\n[qualify-sprint 2026-11-30]\nSize: medium\nScope: In webui/src/views/PipelineDetailView.vue replace the two stacked cards with PrimeVue Tabs/TabList/TabPanels (pattern: views/settings/JobsView.vue): tab \"Run\" (property form + Run button) and tab \"Runs\" (runs table). Keep the invalid-pipeline warning above the tabs. Active tab lives in the URL query ?tab=run|runs (default run). After a run is queued, switch to Runs with router.replace. Keep usePipelineRuns in the view so polling continues while the Runs tab is hidden; keep run-form state in the view or a composable, not inside the lazy panel. Update docs/agents/web-ui.md and features.md. Acceptance: pipelineDetail.spec.ts covers default Run tab, ?tab=runs opening Runs, switching to Runs after Run, and the runs-list test switches tabs first; `make verify` green.\nDepends on: none\nBreaking changes: not allowed (none expected)\nDecided: tab state in the URL query ?tab= (web-ui.md invariant \"UI state lives in the URL or in a composable\"; lets #48/#59 deep-link).\nDecided: default tab is Run (the natural entry point).\nDecided: switch to the Runs tab after a run is queued (shows the result of the action).\nDecided: run-form state is owned by the view/composable, not the lazy tab panel (PrimeVue panels unmount, which would lose edits and pending saves for #51).\nAnswer: \"dont ask me make sensible gueses\""
+      "status": "followup",
+      "description": "On the pipeline detail page, move the Run form (property inputs and Run button) and the Runs table (the queue of executions) out of the stacked cards into two tabs.\n\n[qualify-sprint 2026-11-30]\nSize: medium\nScope: In webui/src/views/PipelineDetailView.vue replace the two stacked cards with PrimeVue Tabs/TabList/TabPanels (pattern: views/settings/JobsView.vue): tab \"Run\" (property form + Run button) and tab \"Runs\" (runs table). Keep the invalid-pipeline warning above the tabs. Active tab lives in the URL query ?tab=run|runs (default run). After a run is queued, switch to Runs with router.replace. Keep usePipelineRuns in the view so polling continues while the Runs tab is hidden; keep run-form state in the view or a composable, not inside the lazy panel. Update docs/agents/web-ui.md and features.md. Acceptance: pipelineDetail.spec.ts covers default Run tab, ?tab=runs opening Runs, switching to Runs after Run, and the runs-list test switches tabs first; `make verify` green.\nDepends on: none\nBreaking changes: not allowed (none expected)\nDecided: tab state in the URL query ?tab= (web-ui.md invariant \"UI state lives in the URL or in a composable\"; lets #48/#59 deep-link).\nDecided: default tab is Run (the natural entry point).\nDecided: switch to the Runs tab after a run is queued (shows the result of the action).\nDecided: run-form state is owned by the view/composable, not the lazy tab panel (PrimeVue panels unmount, which would lose edits and pending saves for #51).\nAnswer: \"dont ask me make sensible gueses\"\n\n[next-iteration 2026-11-30]\nBuilt: 13a74a0 (Run/Runs tabs, ?tab= in URL, switch to Runs after a run is queued), 4840f7f (review fix: no ?tab=runs written onto another page if the user left before the run was accepted). Review: pass on second review.\nDecided: also switch to Runs on a reused 'Already running' run (a run is queued either way). Choosing Run writes ?tab=run rather than dropping the param (stable URLs). Panels are not lazy, so both stay mounted.",
+      "subtasks": [
+        {
+          "id": "g8ggasp",
+          "title": "Guard the post-run tab switch on the view still being mounted",
+          "description": "PipelineDetailView.vue run(): the guard checks the global route, not that this instance is mounted; leaving and returning to the same pipeline before the run is accepted lets the old instance switch the new page to Runs. Fix with an onBeforeUnmount flag."
+        },
+        {
+          "id": "1xb7a1n",
+          "title": "Give the Run form an accessible name",
+          "description": "The Run/Runs h2 headings and aria-labelledby were removed with the cards; the form in the Run tab has no accessible name (e.g. aria-label)."
+        },
+        {
+          "id": "hq6r2yw",
+          "title": "Keep the Jobs settings page tab in the URL too",
+          "description": "settings/JobsView.vue keeps its Jobs/Runs tab in a local ref, while the pipeline page uses ?tab=; web-ui.md says UI state lives in the URL or a composable. Possibly a shared useQueryTab(tabs, default) composable for both."
+        },
+        {
+          "id": "3bwm9kk",
+          "title": "Check the tab panels' look against the Jobs page",
+          "description": "The panels lost the card background (--app-panel and border) along with the stacked cards; verify the look is consistent with the Jobs page."
+        }
+      ]
     },
     {
       "id": "5cbekxe",
