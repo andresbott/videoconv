@@ -30,6 +30,16 @@ export async function mountWithApp(component: Component, props: Record<string, u
                 name: 'settings-profiles',
                 component: { template: '<div />' }
             },
+            {
+                path: '/settings/pipelines',
+                name: 'settings-pipelines',
+                component: { template: '<div />' }
+            },
+            {
+                path: '/pipelines/:id',
+                name: 'pipeline-editor',
+                component: { template: '<div />' }
+            },
             { path: '/settings/jobs', name: 'settings-jobs', component: { template: '<div />' } },
             { path: '/settings/about', name: 'settings-about', component: { template: '<div />' } }
         ]

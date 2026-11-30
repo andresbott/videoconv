@@ -6,6 +6,10 @@ import type {
     JobSchedule,
     JobScheduleInput,
     JobSchedulePatch,
+    NodeType,
+    Pipeline,
+    PipelineInput,
+    PipelineListItem,
     Profile,
     ProfileInput
 } from './types'
@@ -90,4 +94,30 @@ export async function updateProfile(id: string, input: ProfileInput): Promise<Pr
 
 export async function deleteProfile(id: string): Promise<void> {
     await apiClient.delete(`/profiles/${encodeURIComponent(id)}`)
+}
+
+export async function listPipelines(): Promise<PipelineListItem[]> {
+    return (await apiClient.get<{ items: PipelineListItem[] }>('/pipelines')).data.items
+}
+
+export async function getPipeline(id: string): Promise<Pipeline> {
+    return (await apiClient.get<Pipeline>(`/pipelines/${encodeURIComponent(id)}`)).data
+}
+
+// A missing graph creates an empty one.
+export async function createPipeline(input: PipelineInput): Promise<Pipeline> {
+    return (await apiClient.post<Pipeline>('/pipelines', input)).data
+}
+
+// Replaces the pipeline; the graph is required.
+export async function updatePipeline(id: string, input: PipelineInput): Promise<Pipeline> {
+    return (await apiClient.put<Pipeline>(`/pipelines/${encodeURIComponent(id)}`, input)).data
+}
+
+export async function deletePipeline(id: string): Promise<void> {
+    await apiClient.delete(`/pipelines/${encodeURIComponent(id)}`)
+}
+
+export async function listNodeTypes(): Promise<NodeType[]> {
+    return (await apiClient.get<{ items: NodeType[] }>('/pipeline-node-types')).data.items
 }

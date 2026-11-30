@@ -3,19 +3,30 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import {
     cancelJobRun,
     createJobSchedule,
+    createPipeline,
     createProfile,
     deleteJobSchedule,
+    deletePipeline,
     deleteProfile,
     getInfo,
     getJobRunLog,
+    getPipeline,
     listJobRuns,
     listJobs,
+    listNodeTypes,
+    listPipelines,
     listProfiles,
     runJob,
     updateJobSchedule,
+    updatePipeline,
     updateProfile
 } from '@/lib/api/api'
-import type { JobScheduleInput, JobSchedulePatch, ProfileInput } from '@/lib/api/types'
+import type {
+    JobScheduleInput,
+    JobSchedulePatch,
+    PipelineInput,
+    ProfileInput
+} from '@/lib/api/types'
 import { hasActiveRuns } from '@/lib/jobs'
 
 // How often the runs are refetched while one is active, and a run's open log.
@@ -30,7 +41,11 @@ export const queryKeys = {
     jobs: ['jobs'] as const,
     jobRuns: ['jobs', 'runs'] as const,
     jobRunLog: (id: string) => ['jobs', 'runs', id, 'log'] as const,
-    profiles: ['profiles'] as const
+    profiles: ['profiles'] as const,
+    // A pipeline sits under the list key, so invalidating the list covers it.
+    pipelines: ['pipelines'] as const,
+    pipeline: (id: string) => ['pipelines', id] as const,
+    nodeTypes: ['pipeline-node-types'] as const
 }
 
 export function useInfo() {
@@ -145,5 +160,59 @@ export function useDeleteProfile() {
     return useMutation({
         mutationFn: (id: string) => deleteProfile(id),
         onSuccess: () => profilesChanged(qc)
+    })
+}
+
+// The pipelines (without their graphs).
+export function usePipelines() {
+    return useQuery({ queryKey: queryKeys.pipelines, queryFn: listPipelines })
+}
+
+// One pipeline with its graph and problems.
+export function usePipeline(id: MaybeRefOrGetter<string>) {
+    return useQuery({
+        queryKey: computed(() => queryKeys.pipeline(toValue(id))),
+        queryFn: () => getPipeline(toValue(id)),
+        enabled: computed(() => toValue(id) !== '')
+    })
+}
+
+// The node catalogue is fixed for the life of the server.
+export function useNodeTypes() {
+    return useQuery({
+        queryKey: queryKeys.nodeTypes,
+        queryFn: listNodeTypes,
+        staleTime: Infinity
+    })
+}
+
+// Every pipeline change refetches ['pipelines'], which also covers each
+// single-pipeline key under it.
+function pipelinesChanged(qc: QueryClient) {
+    return qc.invalidateQueries({ queryKey: queryKeys.pipelines })
+}
+
+export function useCreatePipeline() {
+    const qc = useQueryClient()
+    return useMutation({
+        mutationFn: (input: PipelineInput) => createPipeline(input),
+        onSuccess: () => pipelinesChanged(qc)
+    })
+}
+
+export function useUpdatePipeline() {
+    const qc = useQueryClient()
+    return useMutation({
+        mutationFn: ({ id, input }: { id: string; input: PipelineInput }) =>
+            updatePipeline(id, input),
+        onSuccess: () => pipelinesChanged(qc)
+    })
+}
+
+export function useDeletePipeline() {
+    const qc = useQueryClient()
+    return useMutation({
+        mutationFn: (id: string) => deletePipeline(id),
+        onSuccess: () => pipelinesChanged(qc)
     })
 }

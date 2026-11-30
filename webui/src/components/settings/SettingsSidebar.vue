@@ -10,6 +10,7 @@ const route = useRoute()
 const PAGES = [
     { name: 'settings-appearance', label: 'Appearance', icon: 'pi pi-palette' },
     { name: 'settings-profiles', label: 'Profiles', icon: 'pi pi-sliders-h' },
+    { name: 'settings-pipelines', label: 'Pipelines', icon: 'pi pi-sitemap' },
     { name: 'settings-jobs', label: 'Jobs', icon: 'pi pi-history' },
     { name: 'settings-about', label: 'About', icon: 'pi pi-info-circle' }
 ] as const

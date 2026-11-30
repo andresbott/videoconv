@@ -91,3 +91,100 @@ export interface Profile extends ProfileInput {
     createdAt: string
     updatedAt: string
 }
+
+export interface PortRef {
+    node: string
+    port: string
+}
+
+export interface GraphNode {
+    id: string
+    type: string
+    position: { x: number; y: number }
+    // Setting values by name.
+    settings: Record<string, unknown>
+    // Inline values of value inputs by port name.
+    inputs: Record<string, unknown>
+}
+
+export interface GraphEdge {
+    id: string
+    from: PortRef
+    to: PortRef
+}
+
+// The pipeline document; version must be 1.
+export interface Graph {
+    version: number
+    nodes: GraphNode[]
+    edges: GraphEdge[]
+}
+
+// A broken graph rule: the pipeline is still saved. The pointer is a JSON
+// pointer into the pipeline; /graph is the whole graph.
+export interface GraphProblem {
+    pointer: string
+    detail: string
+}
+
+// The body of POST /pipelines (graph optional) and PUT /pipelines/{id} (graph required).
+export interface PipelineInput {
+    name: string
+    description?: string
+    graph?: Graph
+}
+
+export interface Pipeline {
+    id: string
+    name: string
+    description: string
+    graph: Graph
+    valid: boolean
+    problems: GraphProblem[]
+    createdAt: string
+    updatedAt: string
+}
+
+// A pipeline as listed by GET /pipelines, without its graph.
+export interface PipelineListItem {
+    id: string
+    name: string
+    description: string
+    nodeCount: number
+    valid: boolean
+    updatedAt: string
+}
+
+export interface NodePort {
+    name: string
+    label: string
+    // 'file' for a stream, or text, number, bool, path for a value.
+    type: string
+    stream: boolean
+}
+
+export type NodeSettingKind = 'text' | 'number' | 'bool' | 'path' | 'select' | 'textList'
+
+export interface NodeSetting {
+    name: string
+    label: string
+    kind: NodeSettingKind
+    // The allowed values of a select.
+    options?: string[]
+    // Depends on kind; absent when there is none.
+    default?: unknown
+    required: boolean
+}
+
+export type NodeRole = 'source' | 'transform' | 'sink' | 'property'
+
+// An entry of GET /pipeline-node-types.
+export interface NodeType {
+    id: string
+    label: string
+    category: string
+    role: NodeRole
+    inputs: NodePort[]
+    outputs: NodePort[]
+    settings: NodeSetting[]
+}

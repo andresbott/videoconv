@@ -24,6 +24,11 @@ const router = createRouter({
                     component: () => import('@/views/settings/ProfilesView.vue')
                 },
                 {
+                    path: 'pipelines',
+                    name: 'settings-pipelines',
+                    component: () => import('@/views/settings/PipelinesView.vue')
+                },
+                {
                     path: 'jobs',
                     name: 'settings-jobs',
                     component: () => import('@/views/settings/JobsView.vue')
@@ -34,6 +39,12 @@ const router = createRouter({
                     component: () => import('@/views/settings/AboutView.vue')
                 }
             ]
+        },
+        {
+            // TODO(Task 8): editor view
+            path: '/pipelines/:id',
+            name: 'pipeline-editor',
+            component: () => import('@/views/NotFoundView.vue')
         },
         {
             path: '/:pathMatch(.*)*',
