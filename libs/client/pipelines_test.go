@@ -1,0 +1,105 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+const pipelineJSON = `{"id":"pl1","name":"Main","description":"d","valid":false,` +
+	`"problems":[{"pointer":"/graph","detail":"no source"}],` +
+	`"graph":{"version":1,"nodes":[{"id":"n1","type":"mock.reencode","position":{"x":1.5,"y":2},` +
+	`"settings":{"quality":"low"},"inputs":{}}],` +
+	`"edges":[{"id":"e1","from":{"node":"n1","port":"out"},"to":{"node":"n2","port":"in"}}]},` +
+	`"createdAt":"2026-01-02T03:04:05Z","updatedAt":"2026-01-02T03:04:05Z"}`
+
+const nodeTypesJSON = `{"items":[{"id":"mock.reencode","label":"Re-encode","category":"Video","role":"transform",` +
+	`"inputs":[{"name":"in","label":"In","type":"file","stream":true}],` +
+	`"outputs":[{"name":"out","label":"Out","type":"file","stream":true}],` +
+	`"settings":[{"name":"quality","label":"Quality","kind":"select","options":["high","low"],"default":"high","required":false}]}]}`
+
+// pipelinesServer answers the pipelines paths with canned responses and
+// records the last request body.
+func pipelinesServer(t *testing.T, body *string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		*body = string(b)
+		switch r.Method + " " + r.URL.EscapedPath() {
+		case "GET /api/v0/pipelines":
+			writeJSON(w, http.StatusOK, `{"items":[{"id":"pl1","name":"Main","description":"d","nodeCount":3,"valid":true,"updatedAt":"2026-01-02T03:04:05Z"}]}`)
+		case "GET /api/v0/pipelines/pl1", "PUT /api/v0/pipelines/pl1":
+			writeJSON(w, http.StatusOK, pipelineJSON)
+		case "POST /api/v0/pipelines":
+			if strings.Contains(*body, `"name":""`) {
+				writeProblem(w, http.StatusUnprocessableEntity, "validation_error", "invalid pipeline")
+				return
+			}
+			writeJSON(w, http.StatusCreated, pipelineJSON)
+		case "DELETE /api/v0/pipelines/pl1":
+			w.WriteHeader(http.StatusNoContent)
+		case "GET /api/v0/pipelines/a%2Fb":
+			writeProblem(w, http.StatusNotFound, "not_found", "pipeline a/b not found")
+		case "GET /api/v0/pipeline-node-types":
+			writeJSON(w, http.StatusOK, nodeTypesJSON)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.EscapedPath())
+			http.NotFound(w, r)
+		}
+	})
+}
+
+func TestPipelines(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(pipelinesServer(t, &body))
+	t.Cleanup(srv.Close)
+	c, err := New(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	list, err := c.Pipelines(ctx)
+	if err != nil || len(list) != 1 || list[0].ID != "pl1" || list[0].NodeCount != 3 || !list[0].Valid {
+		t.Fatalf("pipelines: got %+v, %v", list, err)
+	}
+	p, err := c.Pipeline(ctx, "pl1")
+	if err != nil || p.ID != "pl1" || p.Valid || len(p.Problems) != 1 || p.Problems[0].Pointer != "/graph" ||
+		p.Graph.Version != 1 || len(p.Graph.Nodes) != 1 || p.Graph.Nodes[0].Position.X != 1.5 ||
+		p.Graph.Nodes[0].Settings["quality"] != "low" || p.Graph.Edges[0].To.Node != "n2" {
+		t.Errorf("pipeline: got %+v, %v", p, err)
+	}
+	if _, err := c.Pipeline(ctx, "a/b"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("escaped id: got %v, want ErrNotFound", err)
+	}
+
+	// a nil graph is omitted from the body
+	if got, err := c.CreatePipeline(ctx, PipelineInput{Name: "N"}); err != nil || got.ID != "pl1" {
+		t.Errorf("create: got %+v, %v", got, err)
+	}
+	if strings.Contains(body, "graph") || !strings.Contains(body, `"name":"N"`) {
+		t.Errorf("create body: %s", body)
+	}
+	if _, err := c.CreatePipeline(ctx, PipelineInput{}); !errors.Is(err, ErrValidation) {
+		t.Errorf("invalid create: got %v, want ErrValidation", err)
+	}
+	g := &Graph{Version: 1, Nodes: []GraphNode{{ID: "n1", Type: "mock.container"}}, Edges: []GraphEdge{}}
+	if got, err := c.UpdatePipeline(ctx, "pl1", PipelineInput{Name: "N", Graph: g}); err != nil || got.ID != "pl1" {
+		t.Errorf("update: got %+v, %v", got, err)
+	}
+	if !strings.Contains(body, `"graph":{"version":1`) || !strings.Contains(body, `"position":{"x":0,"y":0}`) {
+		t.Errorf("update body: %s", body)
+	}
+	if err := c.DeletePipeline(ctx, "pl1"); err != nil {
+		t.Errorf("delete: %v", err)
+	}
+
+	types, err := c.PipelineNodeTypes(ctx)
+	if err != nil || len(types) != 1 || types[0].Role != "transform" || !types[0].Inputs[0].Stream ||
+		types[0].Settings[0].Options[1] != "low" || types[0].Settings[0].Default != "high" {
+		t.Errorf("node types: got %+v, %v", types, err)
+	}
+}

@@ -27,6 +27,7 @@ func TestClientAgainstRouter(t *testing.T) {
 	}
 	testJobsClient(ctx, t, c)
 	testProfilesClient(ctx, t, c)
+	testPipelinesClient(ctx, t, c)
 }
 
 // testJobsClient drives every jobs operation of the client; the run is held
@@ -116,5 +117,58 @@ func testProfilesClient(ctx context.Context, t *testing.T, c *client.Client) {
 	}
 	if _, err := c.Profile(ctx, p.ID); !errors.Is(err, client.ErrNotFound) {
 		t.Errorf("deleted profile: got %v, want ErrNotFound", err)
+	}
+}
+
+// testPipelinesClient drives every pipelines operation of the client.
+func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client) {
+	t.Helper()
+	types, err := c.PipelineNodeTypes(ctx)
+	if err != nil || len(types) != 8 {
+		t.Fatalf("node types: got %d, %v; want 8", len(types), err)
+	}
+	p, err := c.CreatePipeline(ctx, client.PipelineInput{Name: "Client pipeline"})
+	if err != nil || p.ID == "" || p.Valid || len(p.Problems) == 0 {
+		t.Fatalf("create draft: got %+v, %v; want an invalid pipeline", p, err)
+	}
+	list, err := c.Pipelines(ctx)
+	if err != nil || len(list) != 1 || list[0].ID != p.ID || list[0].Valid || list[0].NodeCount != 0 {
+		t.Errorf("pipelines: got %+v, %v", list, err)
+	}
+
+	node := func(id, typ string, settings, inputs map[string]any) client.GraphNode {
+		return client.GraphNode{ID: id, Type: typ, Settings: settings, Inputs: inputs}
+	}
+	edge := func(id, from, fromPort, to, toPort string) client.GraphEdge {
+		return client.GraphEdge{ID: id, From: client.PortRef{Node: from, Port: fromPort}, To: client.PortRef{Node: to, Port: toPort}}
+	}
+	graph := &client.Graph{Version: 1,
+		Nodes: []client.GraphNode{
+			node("in", "property.path", map[string]any{"name": "in"}, map[string]any{}),
+			node("load", "mock.load_folder", map[string]any{}, map[string]any{}),
+			node("box", "mock.container", map[string]any{}, map[string]any{}),
+			node("save", "mock.save_folder", map[string]any{}, map[string]any{"folder": "/out"}),
+		},
+		Edges: []client.GraphEdge{
+			edge("e1", "in", "value", "load", "folder"),
+			edge("e2", "load", "files", "box", "in"),
+			edge("e3", "box", "out", "save", "in"),
+		}}
+	put, err := c.UpdatePipeline(ctx, p.ID, client.PipelineInput{Name: "Client pipeline", Graph: graph})
+	if err != nil || !put.Valid || len(put.Problems) != 0 || len(put.Graph.Nodes) != 4 {
+		t.Fatalf("update pipeline: got %+v, %v; want a valid pipeline", put, err)
+	}
+	if got, err := c.Pipeline(ctx, p.ID); err != nil || !got.Valid || got.Graph.Edges[2].To.Node != "save" ||
+		got.Graph.Nodes[3].Inputs["folder"] != "/out" {
+		t.Errorf("get pipeline: got %+v, %v", got, err)
+	}
+	if _, err := c.UpdatePipeline(ctx, p.ID, client.PipelineInput{Name: "x", Graph: &client.Graph{Version: 2}}); !errors.Is(err, client.ErrValidation) {
+		t.Errorf("graph version 2: got %v, want ErrValidation", err)
+	}
+	if err := c.DeletePipeline(ctx, p.ID); err != nil {
+		t.Errorf("delete pipeline: %v", err)
+	}
+	if _, err := c.Pipeline(ctx, p.ID); !errors.Is(err, client.ErrNotFound) {
+		t.Errorf("deleted pipeline: got %v, want ErrNotFound", err)
 	}
 }

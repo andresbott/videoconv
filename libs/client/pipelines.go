@@ -1,0 +1,171 @@
+package client
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+// PipelineInput is the writable part of a pipeline. POST may omit Graph (an
+// empty one is stored); PUT requires it.
+type PipelineInput struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Graph       *Graph `json:"graph,omitempty"`
+}
+
+// Pipeline is a stored pipeline with its graph and the problems found on read.
+type Pipeline struct {
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Graph       Graph          `json:"graph"`
+	Valid       bool           `json:"valid"`
+	Problems    []GraphProblem `json:"problems"`
+	CreatedAt   time.Time      `json:"createdAt"`
+	UpdatedAt   time.Time      `json:"updatedAt"`
+}
+
+// PipelineSummary is a pipeline as listed, without its graph.
+type PipelineSummary struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	NodeCount   int       `json:"nodeCount"`
+	Valid       bool      `json:"valid"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+// Graph is the pipeline document; Version must be 1.
+type Graph struct {
+	Version int         `json:"version"`
+	Nodes   []GraphNode `json:"nodes"`
+	Edges   []GraphEdge `json:"edges"`
+}
+
+// GraphNode is one node of a graph. Settings and Inputs should be non-nil
+// maps: a nil one is sent as null.
+type GraphNode struct {
+	ID       string   `json:"id"`
+	Type     string   `json:"type"`
+	Position Position `json:"position"`
+	// Settings holds the setting values by name.
+	Settings map[string]any `json:"settings"`
+	// Inputs holds the inline values of value inputs by port name.
+	Inputs map[string]any `json:"inputs"`
+}
+
+// Position is where a node sits on the canvas.
+type Position struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+// GraphEdge wires an output port to an input port.
+type GraphEdge struct {
+	ID   string  `json:"id"`
+	From PortRef `json:"from"`
+	To   PortRef `json:"to"`
+}
+
+// PortRef names a port of a node.
+type PortRef struct {
+	Node string `json:"node"`
+	Port string `json:"port"`
+}
+
+// GraphProblem is a broken graph rule; the pipeline is still saved.
+type GraphProblem struct {
+	// Pointer is a JSON pointer into the pipeline; /graph is the whole graph.
+	Pointer string `json:"pointer"`
+	Detail  string `json:"detail"`
+}
+
+// NodeType is an entry of the node catalogue.
+type NodeType struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// Category groups the node in a palette.
+	Category string `json:"category"`
+	// Role is source, transform, sink or property.
+	Role     string        `json:"role"`
+	Inputs   []NodePort    `json:"inputs"`
+	Outputs  []NodePort    `json:"outputs"`
+	Settings []NodeSetting `json:"settings"`
+}
+
+// NodePort is an input or output of a node type.
+type NodePort struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	// Type is file for a stream, or text, number, bool, path for a value.
+	Type   string `json:"type"`
+	Stream bool   `json:"stream"`
+}
+
+// NodeSetting describes a setting of a node type.
+type NodeSetting struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	// Kind is text, number, bool, path, select or textList.
+	Kind string `json:"kind"`
+	// Options are the allowed values of a select.
+	Options []string `json:"options,omitempty"`
+	// Default depends on Kind; nil when there is none.
+	Default  any  `json:"default,omitempty"`
+	Required bool `json:"required"`
+}
+
+// Pipelines returns a summary of every pipeline, ordered by name.
+func (c *Client) Pipelines(ctx context.Context) ([]PipelineSummary, error) {
+	var out struct {
+		Items []PipelineSummary `json:"items"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/pipelines", nil, http.StatusOK, &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
+// Pipeline returns one pipeline; an unknown one is ErrNotFound.
+func (c *Client) Pipeline(ctx context.Context, id string) (Pipeline, error) {
+	var out Pipeline
+	err := c.do(ctx, http.MethodGet, pipelinePath(id), nil, http.StatusOK, &out)
+	return out, err
+}
+
+// CreatePipeline adds a pipeline; a broken name, description or document
+// shape (a duplicate name included) is ErrValidation. Graph rule problems are
+// not an error: they come back in Pipeline.Problems.
+func (c *Client) CreatePipeline(ctx context.Context, in PipelineInput) (Pipeline, error) {
+	var out Pipeline
+	err := c.do(ctx, http.MethodPost, "/pipelines", in, http.StatusCreated, &out)
+	return out, err
+}
+
+// UpdatePipeline replaces a pipeline; in.Graph is required. A missing
+// pipeline is ErrNotFound, a broken rule ErrValidation.
+func (c *Client) UpdatePipeline(ctx context.Context, id string, in PipelineInput) (Pipeline, error) {
+	var out Pipeline
+	err := c.do(ctx, http.MethodPut, pipelinePath(id), in, http.StatusOK, &out)
+	return out, err
+}
+
+// DeletePipeline deletes a pipeline; a missing one is ErrNotFound.
+func (c *Client) DeletePipeline(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, pipelinePath(id), nil, http.StatusNoContent, nil)
+}
+
+// PipelineNodeTypes returns the catalogue of node types.
+func (c *Client) PipelineNodeTypes(ctx context.Context) ([]NodeType, error) {
+	var out struct {
+		Items []NodeType `json:"items"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/pipeline-node-types", nil, http.StatusOK, &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
+func pipelinePath(id string) string { return "/pipelines/" + url.PathEscape(id) }
