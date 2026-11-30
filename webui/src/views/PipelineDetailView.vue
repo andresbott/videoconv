@@ -116,7 +116,8 @@ async function run() {
             detail: reused ? 'This pipeline has a run waiting or running.' : undefined,
             life: 3000
         })
-        activeTab.value = 'runs'
+        // Show the run, unless the user left this pipeline's page while it was queued.
+        if (route.name === 'pipeline' && id.value === p.id) activeTab.value = 'runs'
     } catch (err) {
         toast.add({
             severity: 'error',

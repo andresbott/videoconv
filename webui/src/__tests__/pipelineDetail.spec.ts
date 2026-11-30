@@ -150,6 +150,22 @@ describe('Pipeline page', () => {
         expect(activeTab(w)).toBe('tab-runs')
     })
 
+    it('leaves the page the user went to alone when the run is queued after they left', async () => {
+        let queued: (v: Awaited<ReturnType<typeof api.runPipeline>>) => void = () => {}
+        vi.mocked(api.runPipeline).mockReturnValue(new Promise((resolve) => (queued = resolve)))
+        const w = await mountDetail()
+        await w.find('[data-test="prop-in"]').setValue('/videos')
+        await w.find('[data-test="run-form"]').trigger('submit')
+        await flushPromises()
+        await w.vm.$router.push({ name: 'home' })
+        await flushPromises()
+        queued({ run: { ...done, status: 'waiting' }, reused: false })
+        await flushPromises()
+        const current = w.vm.$router.currentRoute.value
+        expect(current.name).toBe('home')
+        expect(current.query).toEqual({})
+    })
+
     it('stays on the Run tab when the run fails to start', async () => {
         vi.mocked(api.runPipeline).mockRejectedValue(new Error('boom'))
         const w = await mountDetail()
