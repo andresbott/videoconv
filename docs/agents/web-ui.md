@@ -16,7 +16,8 @@ embeds its build into the Go binary. See [api.md](api.md) for the contract it co
 | `src/App.vue` | the shell: a full-width top bar in the accent colour (brand linking home on the left, a **Settings** cog on the right, highlighted on the settings pages) over the scrolling content. Bar and pages share one centred column (`--app-content-max-width`). No sidebar, no search, no profile menu; the server version is in Settings → About |
 | `src/views/HomeView.vue` | the home page `/`: a placeholder ("Videoconv", "Video conversion coming soon.") |
 | `src/composables/useTheme.ts` | module-level UI preferences kept in `localStorage`: light / dark / auto mode and accent theme (`src/theme.ts` holds the palettes) |
-| `src/views/settings/`, `src/components/settings/` | the settings, after codex: `SettingsShell` (title + left nav, `SettingsSidebar`) around Appearance (theme, mode), Jobs and About (server version and commit) |
+| `src/views/settings/`, `src/components/settings/` | the settings, after codex: `SettingsShell` (title + left nav, `SettingsSidebar`) around Appearance (theme, mode), Profiles, Jobs and About (server version and commit) |
+| `src/views/settings/ProfilesView.vue`, `src/components/profiles/ProfileDialog.vue`, `src/lib/profiles.ts` | the conversion profiles: a card listing each profile with a one-line summary (`profileSummary`), **New profile** / edit open `ProfileDialog`, delete asks through the app's `ConfirmDialog`. The dialog shows only the chosen quality mode's numbers, takes bitrates in kbps, disables subtitle copy for MP4 and puts each `422` field message under its input. `lib/profiles.ts` holds the pure form mapping: `toProfileForm` (bps → kbps, defaults of a new profile) and `toProfileInput` (only the chosen mode's numbers, kbps → bps, subtitles off for MP4) |
 | `src/views/settings/JobsView.vue`, `src/components/jobs/`, `src/lib/jobs.ts` | the jobs page, after aether's Tasks page: a Jobs tab (each job's last run or live stage, schedule summary, **Run now** that turns into the run's progress; a `200` answer toasts "Already in progress") and a Runs tab (`JobRunsTable`: status counts, cancel a waiting or running run, a row opens `JobRunLogDialog`). `JobScheduleDialog` lists, adds, edits and removes the job's schedules, with 6-field presets and a `422` shown under the cron field. `lib/jobs.ts` holds the pure helpers (status labels, progress text, the latest run per job) |
 | `src/views/NotFoundView.vue` | the catch-all route of the client router |
 | `src/views/`, `src/router/` | screens and routes |
@@ -33,7 +34,8 @@ embeds its build into the Go binary. See [api.md](api.md) for the contract it co
 - **The job runs poll only while one is active**: `useJobRuns` refetches every second while a run is waiting or
   running, and stops when none is; a run's log polls only while its dialog is open. Query keys are a factory in
   `useApi.ts`: `['info']`, and every jobs key starts with `jobs` (`['jobs']`, `['jobs','runs']`,
-  `['jobs','runs',id,'log']`); a schedule change refetches `['jobs']` alone.
+  `['jobs','runs',id,'log']`); a schedule change refetches `['jobs']` alone. Profiles live under `['profiles']`; every
+  profile change refetches it.
 - **A caller that needs every call's outcome uses `mutateAsync`**: `mutate`'s per-call callbacks fire for the latest
   call of the observer only.
 - **Views never parse errors themselves**; they call `apiError.ts`. A `422` maps to per-field messages through the

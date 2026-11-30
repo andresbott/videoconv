@@ -58,3 +58,36 @@ export interface JobRun {
     // Present only while the run is running.
     progress?: JobProgress
 }
+
+export type VideoCodec = 'h265'
+export type Encoder = 'software' | 'vaapi' | 'nvenc'
+export type Container = 'mkv' | 'mp4'
+export type QualityMode = 'bitrate_by_height' | 'fixed_bitrate' | 'quality_level'
+export type H265Profile = 'auto' | 'main' | 'main10'
+
+// The body of POST /profiles and PUT /profiles/{id}: only the chosen quality
+// mode's numbers are set. Bitrates are bits per second.
+export interface ProfileInput {
+    name: string
+    videoCodec: VideoCodec
+    encoder: Encoder
+    container: Container
+    qualityMode: QualityMode
+    bitrateSmall?: number
+    bitrateMedium?: number
+    bitrateHigh?: number
+    bitrate?: number
+    qualityLevel?: number
+    maxHeight?: number
+    h265Profile?: H265Profile
+    // Must be false for mp4.
+    copySubtitles: boolean
+}
+
+// A conversion profile.
+export interface Profile extends ProfileInput {
+    id: string
+    h265Profile: H265Profile
+    createdAt: string
+    updatedAt: string
+}

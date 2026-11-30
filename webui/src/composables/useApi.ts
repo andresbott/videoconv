@@ -3,15 +3,19 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import {
     cancelJobRun,
     createJobSchedule,
+    createProfile,
     deleteJobSchedule,
+    deleteProfile,
     getInfo,
     getJobRunLog,
     listJobRuns,
     listJobs,
+    listProfiles,
     runJob,
-    updateJobSchedule
+    updateJobSchedule,
+    updateProfile
 } from '@/lib/api/api'
-import type { JobScheduleInput, JobSchedulePatch } from '@/lib/api/types'
+import type { JobScheduleInput, JobSchedulePatch, ProfileInput } from '@/lib/api/types'
 import { hasActiveRuns } from '@/lib/jobs'
 
 // How often the runs are refetched while one is active, and a run's open log.
@@ -25,7 +29,8 @@ export const queryKeys = {
     // 'runs', and each run's log under the run.
     jobs: ['jobs'] as const,
     jobRuns: ['jobs', 'runs'] as const,
-    jobRunLog: (id: string) => ['jobs', 'runs', id, 'log'] as const
+    jobRunLog: (id: string) => ['jobs', 'runs', id, 'log'] as const,
+    profiles: ['profiles'] as const
 }
 
 export function useInfo() {
@@ -106,5 +111,39 @@ export function useDeleteJobSchedule() {
     return useMutation({
         mutationFn: ({ job, id }: { job: string; id: string }) => deleteJobSchedule(job, id),
         onSuccess: () => schedulesChanged(qc)
+    })
+}
+
+// The conversion profiles; every profile change refetches the list.
+export function useProfiles() {
+    return useQuery({ queryKey: queryKeys.profiles, queryFn: listProfiles })
+}
+
+function profilesChanged(qc: QueryClient) {
+    return qc.invalidateQueries({ queryKey: queryKeys.profiles })
+}
+
+export function useCreateProfile() {
+    const qc = useQueryClient()
+    return useMutation({
+        mutationFn: (input: ProfileInput) => createProfile(input),
+        onSuccess: () => profilesChanged(qc)
+    })
+}
+
+export function useUpdateProfile() {
+    const qc = useQueryClient()
+    return useMutation({
+        mutationFn: ({ id, input }: { id: string; input: ProfileInput }) =>
+            updateProfile(id, input),
+        onSuccess: () => profilesChanged(qc)
+    })
+}
+
+export function useDeleteProfile() {
+    const qc = useQueryClient()
+    return useMutation({
+        mutationFn: (id: string) => deleteProfile(id),
+        onSuccess: () => profilesChanged(qc)
     })
 }

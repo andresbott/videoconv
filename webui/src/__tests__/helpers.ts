@@ -25,6 +25,11 @@ export async function mountWithApp(component: Component, props: Record<string, u
                 name: 'settings-appearance',
                 component: { template: '<div />' }
             },
+            {
+                path: '/settings/profiles',
+                name: 'settings-profiles',
+                component: { template: '<div />' }
+            },
             { path: '/settings/jobs', name: 'settings-jobs', component: { template: '<div />' } },
             { path: '/settings/about', name: 'settings-about', component: { template: '<div />' } }
         ]

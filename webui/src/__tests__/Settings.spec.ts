@@ -61,6 +61,7 @@ describe('Settings', () => {
         const w = await mountWithApp(SettingsSidebar)
         expect(w.findAll('[data-test^="nav-settings-"]').map((l) => l.text())).toEqual([
             'Appearance',
+            'Profiles',
             'Jobs',
             'About'
         ])
