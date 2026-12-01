@@ -22,7 +22,8 @@ import {
     usePipeline,
     usePipelineRuns,
     useRunPipeline,
-    useSetPipelineDefaults
+    useSetPipelineDefaults,
+    useSetPipelineDefaultsKeepalive
 } from '@/composables/useApi'
 import { useDebouncedSave } from '@/composables/useDebouncedSave'
 import { useQueryTab } from '@/composables/useQueryTab'
@@ -52,6 +53,7 @@ const runsQuery = usePipelineRuns(id)
 const runPipeline = useRunPipeline()
 const cancelRun = useCancelJobRun()
 const setDefaults = useSetPipelineDefaults()
+const setDefaultsKeepalive = useSetPipelineDefaultsKeepalive()
 
 const pipeline = computed(() => query.data.value)
 const runs = computed(() => runsQuery.data.value ?? [])
@@ -87,7 +89,8 @@ watch(
 // Every edit becomes the property's default: typed values 600 ms after the
 // last change (or when the field loses focus), toggles at once. A cleared field
 // removes the default. What is pending is saved before a run, and when the
-// user leaves the page or moves to another pipeline.
+// user leaves the page or moves to another pipeline; when the browser unloads
+// the page (closed, reloaded), through a keepalive request.
 const SAVE_DELAY_MS = 600
 
 type DefaultValue = string | number | boolean | null
@@ -97,6 +100,7 @@ const defaults = useDebouncedSave<string, DefaultValue>(
     {
         target: () => id.value,
         delay: SAVE_DELAY_MS,
+        sendOnPageHide: setDefaultsKeepalive,
         onError: (err) =>
             toast.add({
                 severity: 'error',

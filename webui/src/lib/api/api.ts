@@ -142,6 +142,30 @@ export async function setPipelineDefaults(
     await apiClient.patch(`/pipelines/${encodeURIComponent(id)}/defaults`, body)
 }
 
+// setPipelineDefaults for a page being unloaded: the browser drops an axios
+// (XHR) request then, but finishes a fetch with keepalive. A failure throws an
+// axios-shaped error, so apiError.ts reads it like any other.
+export async function setPipelineDefaultsKeepalive(
+    id: string,
+    properties: PipelineDefaultsInput['properties']
+): Promise<void> {
+    const body: PipelineDefaultsInput = { properties }
+    const res = await fetch(
+        `${apiClient.defaults.baseURL ?? ''}/pipelines/${encodeURIComponent(id)}/defaults`,
+        {
+            method: 'PATCH',
+            keepalive: true,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        }
+    )
+    if (res.ok) return
+    const data: unknown = await res.json().catch(() => undefined)
+    throw Object.assign(new Error(`status ${res.status}`), {
+        response: { status: res.status, data }
+    })
+}
+
 export async function listPipelineRuns(id: string, signal?: AbortSignal): Promise<JobRun[]> {
     const path = `/pipelines/${encodeURIComponent(id)}/runs`
     return (await apiClient.get<{ items: JobRun[] }>(path, { signal })).data.items

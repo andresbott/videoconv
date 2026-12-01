@@ -442,6 +442,53 @@ describe('Pipeline page', () => {
             )
         })
 
+        describe('when the page is unloaded', () => {
+            // An unloading page drops axios requests: the pending batch goes out
+            // through fetch with keepalive, which the browser finishes anyway.
+            let fetchMock: ReturnType<typeof vi.fn>
+            beforeEach(async () => {
+                const actual = await vi.importActual<typeof api>('@/lib/api/api')
+                vi.mocked(api.setPipelineDefaultsKeepalive).mockImplementation(
+                    actual.setPipelineDefaultsKeepalive
+                )
+                fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }))
+                vi.stubGlobal('fetch', fetchMock)
+            })
+            afterEach(() => vi.unstubAllGlobals())
+
+            it('sends what is pending with a keepalive fetch', async () => {
+                const w = await mountDetail()
+                await w.find('[data-test="prop-in"]').setValue('/videos')
+                await wait(300)
+                window.dispatchEvent(new Event('pagehide'))
+                await flushPromises()
+                expect(fetchMock).toHaveBeenCalledTimes(1)
+                expect(fetchMock).toHaveBeenCalledWith(
+                    '/api/v0/pipelines/p1/defaults',
+                    expect.objectContaining({
+                        method: 'PATCH',
+                        keepalive: true,
+                        body: JSON.stringify({ properties: { in: '/videos' } })
+                    })
+                )
+                await wait(600)
+                expect(api.setPipelineDefaults).not.toHaveBeenCalled()
+                expect(fetchMock).toHaveBeenCalledTimes(1)
+            })
+
+            it('sends nothing when nothing is pending, as leaving the page saved it already', async () => {
+                const w = await mountDetail()
+                window.dispatchEvent(new Event('pagehide'))
+                await w.find('[data-test="prop-in"]').setValue('/videos')
+                await w.vm.$router.push({ name: 'home' })
+                await flushPromises()
+                window.dispatchEvent(new Event('pagehide'))
+                await flushPromises()
+                expect(fetchMock).not.toHaveBeenCalled()
+                expect(api.setPipelineDefaults).toHaveBeenCalledTimes(1)
+            })
+        })
+
         describe('follows defaults changed elsewhere', () => {
             /**
              * A server holding the defaults of `in` and `count`. The pipeline is

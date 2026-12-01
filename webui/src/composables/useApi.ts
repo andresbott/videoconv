@@ -21,6 +21,7 @@ import {
     runJob,
     runPipeline,
     setPipelineDefaults,
+    setPipelineDefaultsKeepalive,
     updateJobSchedule,
     updatePipeline,
     updateProfile
@@ -279,6 +280,16 @@ export function useSetPipelineDefaults() {
         onSettled: (_data, _err, { id }) =>
             qc.invalidateQueries({ queryKey: queryKeys.pipeline(id), exact: true })
     })
+}
+
+// The same save for a page being unloaded (see setPipelineDefaultsKeepalive);
+// if the page lives on (back/forward cache), the pipeline is refetched after it.
+export function useSetPipelineDefaultsKeepalive() {
+    const qc = useQueryClient()
+    return (id: string, properties: PipelineDefaultsInput['properties']) =>
+        setPipelineDefaultsKeepalive(id, properties).finally(() =>
+            qc.invalidateQueries({ queryKey: queryKeys.pipeline(id), exact: true })
+        )
 }
 
 // Copies a pipeline under `name`: its description and graph, read fresh.
