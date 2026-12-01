@@ -337,12 +337,22 @@ export function propertiesOf(g: Graph, types: NodeType[]): PipelineProperty[] {
     return out
 }
 
+const RUN_ERROR_PREFIX = 'properties/'
+
+/** A run error's field as its property name ("properties/a~1b" → "a/b"), or undefined for another field. */
+function runErrorProperty(field: string): string | undefined {
+    if (!field.startsWith(RUN_ERROR_PREFIX)) return undefined
+    return field.slice(RUN_ERROR_PREFIX.length).replace(/~1/g, '/').replace(/~0/g, '~')
+}
+
 /**
  * The property names of a run's 422 field errors (`fieldErrors` of the
- * problem): "properties/a~1b" → "a/b", in the server's order.
+ * problem): "properties/a~1b" → "a/b", in the server's order. Decoded straight
+ * from the fields, as an object keyed by the names would move names that look
+ * like numbers ("2") first.
  */
 export function propertiesOfRunErrors(fields: Record<string, string>): string[] {
-    return Object.keys(runErrorsByProperty(fields))
+    return Object.keys(fields).flatMap((k) => runErrorProperty(k) ?? [])
 }
 
 /**
@@ -350,14 +360,11 @@ export function propertiesOfRunErrors(fields: Record<string, string>): string[] 
  * with the server's messages: "properties/a~1b" → "a/b"; other fields are left out.
  */
 export function runErrorsByProperty(fields: Record<string, string>): Record<string, string> {
-    const prefix = 'properties/'
     return Object.fromEntries(
-        Object.entries(fields)
-            .filter(([k]) => k.startsWith(prefix))
-            .map(([k, msg]) => [
-                k.slice(prefix.length).replace(/~1/g, '/').replace(/~0/g, '~'),
-                msg
-            ])
+        Object.entries(fields).flatMap(([k, msg]) => {
+            const name = runErrorProperty(k)
+            return name === undefined ? [] : [[name, msg]]
+        })
     )
 }
 

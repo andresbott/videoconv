@@ -12,7 +12,9 @@ import {
     outputsOf,
     problemsByElement,
     propertiesOf,
+    propertiesOfRunErrors,
     propertyType,
+    runErrorsByProperty,
     toFlow
 } from '@/lib/pipelines'
 import type { NodeType } from '@/lib/api/types'
@@ -348,6 +350,21 @@ describe('propertiesOf', () => {
             { name: 'in', type: 'path' },
             { name: 'n', type: 'number', default: 3 },
             { name: 'b', type: 'bool' }
+        ])
+    })
+})
+
+describe('run errors by property', () => {
+    it('decodes the property names and leaves other fields out', () => {
+        expect(
+            runErrorsByProperty({ 'properties/a~1b': 'x', 'properties/c~0d': 'y', name: 'z' })
+        ).toEqual({ 'a/b': 'x', 'c~d': 'y' })
+    })
+
+    it('keeps the server’s order, even for names that look like numbers', () => {
+        expect(propertiesOfRunErrors({ 'properties/b': 'x', 'properties/2': 'y' })).toEqual([
+            'b',
+            '2'
         ])
     })
 })
