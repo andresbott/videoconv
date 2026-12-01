@@ -11,8 +11,10 @@ import {
     deletePipelineSchedule,
     deleteProfile,
     getInfo,
+    getJobRun,
     getJobRunLog,
     getPipeline,
+    getPipelinePreview,
     listDirectories,
     listJobRuns,
     listJobs,
@@ -21,6 +23,7 @@ import {
     listPipelineSchedules,
     listPipelines,
     listProfiles,
+    previewPipeline,
     runJob,
     runPipeline,
     setPipelineDefaults,
@@ -57,6 +60,9 @@ export const queryKeys = {
     // 'runs', and each run's log under the run.
     jobs: ['jobs'] as const,
     jobRuns: ['jobs', 'runs'] as const,
+    // One run, under the runs: a run or cancel (which invalidate the runs)
+    // refetches it.
+    jobRun: (id: string) => ['jobs', 'runs', id] as const,
     jobRunLog: (id: string) => ['jobs', 'runs', id, 'log'] as const,
     // A pipeline's runs sit under the runs key, so a cancel refetches them too.
     pipelineRuns: (id: string) => ['jobs', 'runs', 'pipeline', id] as const,
@@ -67,6 +73,9 @@ export const queryKeys = {
     // A pipeline's schedules, under the pipeline: the pipeline's exact
     // invalidations leave them alone, a change to every pipeline refetches them.
     pipelineSchedules: (id: string) => ['pipelines', id, 'schedules'] as const,
+    // What a preview run found, under the pipeline like its schedules: the
+    // pipeline's exact invalidations leave it alone.
+    pipelinePreview: (id: string, runId: string) => ['pipelines', id, 'previews', runId] as const,
     nodeTypes: ['pipeline-node-types'] as const,
     // The server's folders, by path and whether dot-folders are included.
     directories: (path: string, hidden: boolean) => ['fs', 'directories', path, hidden] as const
@@ -451,5 +460,53 @@ export function useRunPipeline() {
                 qc.invalidateQueries({ queryKey: queryKeys.pipelines, exact: true }),
                 qc.invalidateQueries({ queryKey: queryKeys.pipeline(id), exact: true })
             ])
+    })
+}
+
+// Starts a preview (a dry run that writes nothing) of a pipeline. Only the
+// runs change (a preview is a run of the hidden preview job, listed in Settings
+// → Jobs); the pipeline's own runs and last run leave previews out. The run is
+// put in the cache, so the preview dialog starts from it. The caller reads
+// `reused` like useRunPipeline's.
+export function usePreviewPipeline() {
+    const qc = useQueryClient()
+    return useMutation({
+        mutationFn: ({ id, properties }: { id: string; properties: Record<string, unknown> }) =>
+            previewPipeline(id, properties),
+        onSuccess: ({ run }) => qc.setQueryData(queryKeys.jobRun(run.id), run),
+        onSettled: () => qc.invalidateQueries({ queryKey: queryKeys.jobRuns })
+    })
+}
+
+// One preview run, fetched while `enabled` (its dialog is open) and polled
+// every second until it ends.
+export function usePreviewRun(id: MaybeRefOrGetter<string>, enabled: MaybeRefOrGetter<boolean>) {
+    return useQuery({
+        queryKey: computed(() => queryKeys.jobRun(toValue(id))),
+        queryFn: () => getJobRun(toValue(id)),
+        enabled: computed(() => toValue(enabled) && toValue(id) !== ''),
+        refetchInterval: (query) =>
+            isActiveStatus(query.state.data?.status) ? JOB_RUNS_POLL_MS : false,
+        refetchIntervalInBackground: false
+    })
+}
+
+// What an ended preview run found, fetched once `enabled` (the run ended).
+// It never changes, so it never goes stale. A 404 (the run ended before the
+// preview started, or the preview was dropped for newer ones) is an answer:
+// never retried. Any other failure is retried once.
+export function usePipelinePreview(
+    pipelineId: MaybeRefOrGetter<string>,
+    runId: MaybeRefOrGetter<string>,
+    enabled: MaybeRefOrGetter<boolean>
+) {
+    return useQuery({
+        queryKey: computed(() => queryKeys.pipelinePreview(toValue(pipelineId), toValue(runId))),
+        queryFn: ({ signal }) => getPipelinePreview(toValue(pipelineId), toValue(runId), signal),
+        enabled: computed(
+            () => toValue(enabled) && toValue(pipelineId) !== '' && toValue(runId) !== ''
+        ),
+        staleTime: Infinity,
+        retry: (failures, err) => apiErrorStatus(err) !== 404 && failures < 1
     })
 }
