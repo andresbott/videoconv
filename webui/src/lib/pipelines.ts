@@ -348,9 +348,9 @@ export function propertiesOf(g: Graph, types: NodeType[]): PipelineProperty[] {
 /**
  * What makes a scheduled run of the pipeline fail, as the schedule dialog
  * warns about it: a fire runs with the saved values only, so an invalid
- * pipeline fails, and so does one with a property whose default is missing (or
- * does not fit its type). Schedules can still be added; fixing these later
- * makes the next fire succeed.
+ * pipeline fails, and so does one with a property whose default is missing or
+ * does not fit its type (each with its own message). Schedules can still be
+ * added; fixing these later makes the next fire succeed.
  */
 export function scheduleWarnings(
     p: Pick<Pipeline, 'valid' | 'graph'>,
@@ -360,8 +360,17 @@ export function scheduleWarnings(
     if (!p.valid)
         out.push('This pipeline has problems; scheduled runs will fail until you fix them.')
     for (const prop of propertiesOf(p.graph, types)) {
-        if (!('default' in prop))
-            out.push(`${prop.name} has no saved value; scheduled runs will fail until it has one.`)
+        if ('default' in prop) continue
+        const node = p.graph.nodes.find(
+            (n) =>
+                n.settings.name === prop.name &&
+                types.find((t) => t.id === n.type)?.role === 'property'
+        )
+        if (node?.settings.default !== undefined)
+            out.push(
+                `${prop.name} has a saved value of the wrong type; scheduled runs will fail until it is fixed.`
+            )
+        else out.push(`${prop.name} has no saved value; scheduled runs will fail until it has one.`)
     }
     return out
 }

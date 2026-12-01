@@ -368,10 +368,17 @@ describe('scheduleWarnings', () => {
         return g
     }
 
-    it('names each property with no saved value, or one of the wrong type', () => {
-        expect(scheduleWarnings({ valid: true, graph: withCount('x') }, nodeTypes)).toEqual([
+    it('names each property with no saved value', () => {
+        expect(scheduleWarnings({ valid: true, graph: withCount(undefined) }, nodeTypes)).toEqual([
             'in has no saved value; scheduled runs will fail until it has one.',
             'count has no saved value; scheduled runs will fail until it has one.'
+        ])
+    })
+
+    it('names a property whose saved value has the wrong type apart', () => {
+        expect(scheduleWarnings({ valid: true, graph: withCount('x') }, nodeTypes)).toEqual([
+            'in has no saved value; scheduled runs will fail until it has one.',
+            'count has a saved value of the wrong type; scheduled runs will fail until it is fixed.'
         ])
     })
 
