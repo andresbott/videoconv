@@ -561,17 +561,29 @@
         {
           "id": "pdh52mj",
           "title": "Preview mode, item metadata and previews store in internal/pipelines",
+          "done": true,
           "description": "Catalogue preview mode (sources record inputs, sinks record planned outputs, nothing writes); module metadata type on video items filled by mocks, outputs predicted from settings; pipeline_previews table keyed by run id, keep last 5 per pipeline, delete with pipeline. Done when: previewing a mock pipeline stores inputs/outputs with metadata, records no writes, store tests pass."
         },
         {
           "id": "ywmyc66",
           "title": "pipeline-preview job and previews API",
+          "done": true,
           "description": "Hidden pipeline-preview job; PipelineExecutor.Preview with run id threaded from tempo; POST /pipelines/{id}/previews and GET /pipelines/{id}/previews/{runId}; spec, handlers, libs/client, types.ts, docs. Done when: POST returns a run; GET returns details once complete, 404 before; PipelineRuns excludes previews; preview runs alongside a real run; contract tests pass."
         },
         {
           "id": "cbqzsq7",
           "title": "Preview button and split view in the Run tab",
           "description": "Preview button next to Run; split view: inputs left, outputs right; click a file to see tracks/codec/bitrate details; poll until the preview completes. Done when: webui gates pass and it renders against the mock pipeline."
+        },
+        {
+          "id": "nwrkx7j",
+          "title": "tempo should expose the task id in the handler ctx",
+          "description": "jobs.runPreview finds its own run id through a nonce in the params because tempo v0.4.3 does not pass the task id to handlers. Once tempo exposes it (e.g. tempo.TaskID(ctx)), only runPreview changes. (Meant for TODO.md; recorded here because this run does not edit TODO.md.)"
+        },
+        {
+          "id": "mmzrt2e",
+          "title": "Per-job run-history limits",
+          "description": "Previews share tempo's 100-run history and can push real runs (and a pipeline's lastRun) out sooner. docs/agents/database.md points to 'TODO.md -> per-job history limits', which does not exist yet. (Meant for TODO.md; recorded here because this run does not edit TODO.md.)"
         }
       ]
     },
