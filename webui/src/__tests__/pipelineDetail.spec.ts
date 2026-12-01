@@ -252,6 +252,27 @@ describe('Pipeline page', () => {
         expect(w.find('[data-test="prop-in-error"]').text()).toBe('A value is required')
     })
 
+    it('shows the server’s property errors under their fields', async () => {
+        storeDefaults()
+        vi.mocked(api.runPipeline).mockRejectedValue(
+            problem(422, {
+                detail: 'invalid pipeline: properties/in: must be a path value',
+                errors: [{ pointer: '/properties/in', detail: 'must be a path value' }]
+            })
+        )
+        const w = await mountDetail()
+        await w.find('[data-test="prop-in"]').setValue('/videos')
+        await w.find('[data-test="run-form"]').trigger('submit')
+        await flushPromises()
+        // the refetches after the save and the run do not clear the error
+        expect(vi.mocked(api.getPipeline).mock.calls.length).toBeGreaterThan(1)
+        expect(w.find('[data-test="prop-in-error"]').text()).toBe('must be a path value')
+        expect(w.find('[data-test="prop-count-error"]').exists()).toBe(false)
+        expect(document.body.textContent).toContain('Some properties need a valid value')
+        expect(document.body.textContent).not.toContain('invalid pipeline:')
+        expect(activeTab(w)).toBe('tab-run')
+    })
+
     it('says so when the pipeline is already running', async () => {
         vi.mocked(api.runPipeline).mockResolvedValue({ run: done, reused: true })
         const w = await mountDetail()

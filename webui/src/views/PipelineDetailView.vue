@@ -27,9 +27,14 @@ import {
 } from '@/composables/useApi'
 import { useDebouncedSave } from '@/composables/useDebouncedSave'
 import { useQueryTab } from '@/composables/useQueryTab'
-import { apiErrorMessage, apiErrorStatus } from '@/lib/apiError'
+import { apiErrorMessage, apiErrorStatus, fieldErrors } from '@/lib/apiError'
 import type { JobRun } from '@/lib/api/types'
-import { propertiesOf, VALUE_TYPE_LABELS, type PipelineProperty } from '@/lib/pipelines'
+import {
+    propertiesOf,
+    runErrorsByProperty,
+    VALUE_TYPE_LABELS,
+    type PipelineProperty
+} from '@/lib/pipelines'
 
 // A pipeline's page: what it is, then two tabs: Run, a form with a field per
 // property (filled with the property's default; an edit is saved as the new
@@ -197,6 +202,23 @@ async function run() {
         // pipeline while it was queued.
         if (mounted && id.value === p.id) activeTab.value = 'runs'
     } catch (err) {
+        // A property the server refused (no value, or the wrong type) shows its
+        // message under its field. The run's refetch has settled by now; the
+        // re-sync from the server clears it only when it replaces the field's
+        // value with a different stored default (a failed save, an edit
+        // elsewhere), which makes the message stale.
+        const refused = apiErrorStatus(err) === 422 ? runErrorsByProperty(fieldErrors(err)) : {}
+        const names = Object.keys(refused)
+        if (names.length) {
+            errors.value = { ...errors.value, ...refused }
+            toast.add({
+                severity: 'warn',
+                summary: 'Some properties need a valid value',
+                detail: names.join(', '),
+                life: 5000
+            })
+            return
+        }
         toast.add({
             severity: 'error',
             summary: 'The pipeline could not be run',

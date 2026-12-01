@@ -342,10 +342,23 @@ export function propertiesOf(g: Graph, types: NodeType[]): PipelineProperty[] {
  * problem): "properties/a~1b" → "a/b", in the server's order.
  */
 export function propertiesOfRunErrors(fields: Record<string, string>): string[] {
+    return Object.keys(runErrorsByProperty(fields))
+}
+
+/**
+ * A run's 422 field errors (`fieldErrors` of the problem) by property name,
+ * with the server's messages: "properties/a~1b" → "a/b"; other fields are left out.
+ */
+export function runErrorsByProperty(fields: Record<string, string>): Record<string, string> {
     const prefix = 'properties/'
-    return Object.keys(fields)
-        .filter((k) => k.startsWith(prefix))
-        .map((k) => k.slice(prefix.length).replace(/~1/g, '/').replace(/~0/g, '~'))
+    return Object.fromEntries(
+        Object.entries(fields)
+            .filter(([k]) => k.startsWith(prefix))
+            .map(([k, msg]) => [
+                k.slice(prefix.length).replace(/~1/g, '/').replace(/~0/g, '~'),
+                msg
+            ])
+    )
 }
 
 /** The name of a copy of `name` that none of `taken` has: "X (copy)", "X (copy 2)", … */
