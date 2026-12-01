@@ -40,6 +40,9 @@ Jobs:
 # Folders the web UI's folder picker may browse, with everything below them.
 # Unset or empty means the home folder of the videoconv user; list your media
 # folders here, e.g. ["/srv/media"].
+# WARNING: there is no authentication, so anyone who can reach the port can
+# list every folder under the roots, including dot-folders by direct path;
+# narrow Roots on shared networks.
 Files:
   Roots: []
 

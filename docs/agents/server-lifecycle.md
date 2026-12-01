@@ -52,8 +52,9 @@ See [architecture.md](architecture.md) for the tiers, [database.md](database.md)
 - `Files.Roots` are the folders `GET /fs/directories` (the UI's folder picker) may list, with everything below them.
   `normalizeFilesCfg` drops blank entries and makes the others absolute; unset or empty (`go-bumbu/config` turns
   `[]` into unset) means the home folder of the user running the server, none without one. Not settable through an
-  env var. There is no authentication, so the roots are what the API shows of the file system: keep them to the
-  media folders. `newMainHandler` builds `libs/fsbrowse` on them and logs them. The image's sample uses `/data`.
+  env var. There is no authentication, so anyone who can reach the port can list every folder under the roots,
+  including dot-folders by direct path; narrow `Roots` on shared networks (keep them to the media folders); the
+  config samples say so above `Files.Roots`. `newMainHandler` builds `libs/fsbrowse` on them and logs them. The image's sample uses `/data`.
 - Servers set `ReadHeaderTimeout: 5s` (gosec G112, Slowloris).
 
 ## Servers and shutdown (`app/cmd/serve.go`)
