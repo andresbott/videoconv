@@ -35,8 +35,9 @@ var (
 	// ErrNotDirectory is returned for a path that names no folder: a file, a
 	// path through a file, a symlink loop or a name too long.
 	ErrNotDirectory = errors.New("not a folder")
-	// ErrOutsideRoots is returned for a relative path or one outside every
-	// root, or whose symlinks lead outside its root at any step.
+	// ErrOutsideRoots is returned for a relative path, a path holding a NUL
+	// byte, or one outside every root, or whose symlinks lead outside its root
+	// at any step, including an escape the os.Root reading the folder refuses.
 	ErrOutsideRoots = errors.New("outside the allowed folders")
 	// ErrNotReadable is returned for a folder the process may not read.
 	ErrNotReadable = errors.New("folder not readable")
@@ -115,6 +116,9 @@ func (b *Browser) List(path string, opts Options) (Listing, error) {
 	}
 	if !filepath.IsAbs(path) {
 		return Listing{}, fmt.Errorf("%w: %q is not an absolute path", ErrOutsideRoots, path)
+	}
+	if strings.ContainsRune(path, 0) {
+		return Listing{}, fmt.Errorf("%w: %q holds a NUL byte", ErrOutsideRoots, path)
 	}
 	path = filepath.Clean(path)
 	root, ok := b.rootOf(path)
@@ -257,7 +261,8 @@ func (sc scope) step(cur, name string, more bool, path string) (next, target str
 	return next, "", nil
 }
 
-// readSubfolders reads the folder rel of the resolved root through an os.Root, which refuses every escape a concurrent change could introduce, and returns
+// readSubfolders reads the folder rel of the resolved root through an os.Root,
+// which refuses every escape a concurrent change could introduce, and returns
 // its subfolders. path is the folder's absolute path as asked, the base
 // of the entries' paths.
 func (sc scope) readSubfolders(rel, path string, opts Options) ([]Entry, error) {
@@ -269,14 +274,14 @@ func (sc scope) readSubfolders(rel, path string, opts Options) ([]Entry, error) 
 
 	info, err := r.Stat(rel)
 	if err != nil {
-		return nil, classify(err, path)
+		return nil, classifyInRoot(err, path)
 	}
 	if !info.IsDir() {
 		return nil, fmt.Errorf("%w: %q", ErrNotDirectory, path)
 	}
 	f, err := r.Open(rel)
 	if err != nil {
-		return nil, classify(err, path)
+		return nil, classifyInRoot(err, path)
 	}
 	defer func() { _ = f.Close() }()
 	des, err := f.ReadDir(-1)
@@ -329,6 +334,19 @@ func classify(err error, path string) error {
 	default:
 		return fmt.Errorf("fsbrowse: %q: %w", path, err)
 	}
+}
+
+// classifyInRoot is classify for an error of an os.Root. The os.Root's escape
+// error is unexported and carries no errno, so an error classify does not
+// recognise and that carries no syscall.Errno is taken for an escape,
+// ErrOutsideRoots; one with an errno, a real I/O error such as EIO, stays
+// generic.
+func classifyInRoot(err error, path string) error {
+	var errno syscall.Errno
+	if errors.As(err, &errno) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+		return classify(err, path)
+	}
+	return fmt.Errorf("%w: %q: %w", ErrOutsideRoots, path, err)
 }
 
 // within reports whether path is root or lies below it; both are clean.

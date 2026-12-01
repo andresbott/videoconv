@@ -2,10 +2,12 @@ package fsbrowse
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -169,6 +171,7 @@ func TestListRefusals(t *testing.T) {
 		{name: "dot-dot out of the root", path: root + "/inside/../../outside", want: ErrOutsideRoots},
 		{name: "relative", path: "root/inside", want: ErrOutsideRoots},
 		{name: "symlink escaping the root", path: filepath.Join(root, "escape"), want: ErrOutsideRoots},
+		{name: "a NUL byte", path: root + "/a\x00b", want: ErrOutsideRoots},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -413,5 +416,41 @@ func TestListAbsoluteLinkThroughTheConfiguredRoot(t *testing.T) {
 	}
 	if want := []string{"latest", "movies"}; !reflect.DeepEqual(names(root.Entries), want) {
 		t.Errorf("root entries: got %v, want %v", names(root.Entries), want)
+	}
+}
+
+func TestClassifyInRoot(t *testing.T) {
+	pathErr := func(err error) error { return &fs.PathError{Op: "openat", Path: "x", Err: err} }
+	tests := []struct {
+		name    string
+		err     error
+		want    error
+		generic bool
+	}{
+		{name: "an escape without an errno", err: pathErr(errors.New("path escapes from parent")), want: ErrOutsideRoots},
+		{name: "an I/O error", err: pathErr(syscall.EIO), generic: true},
+		{name: "missing", err: pathErr(syscall.ENOENT), want: ErrNotFound},
+		{name: "permission", err: pathErr(syscall.EACCES), want: ErrNotReadable},
+		{name: "not a folder", err: pathErr(syscall.ENOTDIR), want: ErrNotDirectory},
+	}
+	sentinels := []error{ErrNotFound, ErrNotDirectory, ErrOutsideRoots, ErrNotReadable}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := classifyInRoot(tc.err, "/root/x")
+			if tc.generic {
+				for _, s := range sentinels {
+					if errors.Is(got, s) {
+						t.Fatalf("classifyInRoot: got %v, want a generic error", got)
+					}
+				}
+				if !errors.Is(got, tc.err) {
+					t.Errorf("classifyInRoot: got %v, want it to wrap %v", got, tc.err)
+				}
+				return
+			}
+			if !errors.Is(got, tc.want) {
+				t.Errorf("classifyInRoot: got %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
