@@ -92,7 +92,12 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   shape are a `422`). The engine (model, validation, runner) is `libs/flowgraph`, with no video words; the node
   catalogue is the module's. Only mock nodes ship, and pipelines built from them carry no compatibility promise.
   There is one property node type; its `type` setting chooses the type of its value (`flowgraph.PropertyNodeType`,
-  resolved by the validator and the runner from the node, not the type).
+  resolved by the validator and the runner from the node, not the type). The catalogue has a **preview mode**
+  (2026-12-01, `execEnv` in `nodes.go`): the same node types, built for one run or one preview, where in a preview
+  no node writes anything, the sources log the files they find and the sinks the files they would write. Every node
+  predicts the media of its item (the mock source makes it up from the file name), so a preview shows inputs and
+  outputs with their tracks; `pipelines.Service.Preview` stores the result (`pipeline_previews`,
+  [database.md](database.md)). Validation builds a run catalogue, so it is the same in both modes.
 - **A pipeline runs as a job** (2026-11-30, scheduled 2026-12-01): `internal/jobs` has a hidden job `pipeline` (not
   listed, triggered or scheduled by name) whose run params carry the pipeline id and property values; it calls the
   `jobs.PipelineExecutor` interface, which `pipelines.Service.Execute` satisfies and `app/cmd` passes in. So a

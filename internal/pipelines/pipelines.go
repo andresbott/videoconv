@@ -18,8 +18,8 @@ type Cfg struct {
 	Now func() time.Time
 }
 
-// Service manages the pipelines; it is the only code that touches the
-// pipelines table.
+// Service manages the pipelines and their previews; it is the only code that
+// touches the pipelines and pipeline_previews tables.
 type Service struct {
 	db  *gorm.DB
 	now func() time.Time
@@ -29,7 +29,7 @@ func errDuplicateName() error {
 	return &ValidationError{Errors: []FieldError{{Field: "name", Msg: "a pipeline with this name already exists"}}}
 }
 
-// New migrates the pipelines table.
+// New migrates the pipelines and pipeline_previews tables.
 func New(db *gorm.DB, cfg Cfg) (*Service, error) {
 	if db == nil {
 		return nil, errors.New("pipelines: db is required")
@@ -38,7 +38,7 @@ func New(db *gorm.DB, cfg Cfg) (*Service, error) {
 	if now == nil {
 		now = time.Now
 	}
-	if err := db.AutoMigrate(&pipelineRow{}); err != nil {
+	if err := db.AutoMigrate(&pipelineRow{}, &previewRow{}); err != nil {
 		return nil, fmt.Errorf("pipelines: migrate: %w", err)
 	}
 	return &Service{db: db, now: now}, nil
@@ -138,16 +138,23 @@ func (s *Service) Update(ctx context.Context, id string, in Input) (Pipeline, er
 	return row.toPipeline()
 }
 
-// Delete removes a pipeline, or answers ErrNotFound.
+// Delete removes a pipeline and its previews, or answers ErrNotFound.
 func (s *Service) Delete(ctx context.Context, id string) error {
-	res := s.db.WithContext(ctx).Where("id = ?", id).Delete(&pipelineRow{})
-	if res.Error != nil {
-		return fmt.Errorf("delete pipeline: %w", res.Error)
-	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// The pipeline goes first: its row lock waits for a preview being
+		// stored (savePreview), whose row the next statement then sees.
+		res := tx.Where("id = ?", id).Delete(&pipelineRow{})
+		if res.Error != nil {
+			return fmt.Errorf("delete pipeline: %w", res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		if err := tx.Where("pipeline_id = ?", id).Delete(&previewRow{}).Error; err != nil {
+			return fmt.Errorf("delete previews: %w", err)
+		}
+		return nil
+	})
 }
 
 // ErrInvalid is returned by Execute for a pipeline whose graph has problems.
@@ -160,18 +167,8 @@ var ErrInvalid = errors.New("pipeline is not valid")
 // per property in the log), when the run cannot start, and when any item
 // failed.
 func (s *Service) Execute(ctx context.Context, id string, props map[string]any, log *slog.Logger) error {
-	p, err := s.Get(ctx, id)
+	p, err := s.runnable(ctx, id, props, log)
 	if err != nil {
-		return err
-	}
-	if !p.Valid {
-		for _, pr := range p.Problems {
-			log.Error("problem", slog.String("pointer", pr.Pointer), slog.String("detail", pr.Msg))
-		}
-		return fmt.Errorf("%s: %w", p.Name, ErrInvalid)
-	}
-	if err := p.CheckProperties(props); err != nil {
-		logPropertyErrors(log, err)
 		return err
 	}
 	log.Info(fmt.Sprintf("running pipeline %q", p.Name))
@@ -179,9 +176,7 @@ func (s *Service) Execute(ctx context.Context, id string, props map[string]any, 
 	for _, o := range res.Outputs {
 		log.Info("wrote " + o)
 	}
-	for _, e := range res.Errors {
-		log.Error(fmt.Sprintf("item %d of %s failed in node %s: %s", e.Item, e.Source, e.NodeID, e.Msg))
-	}
+	logItemErrors(log, res.Errors)
 	switch {
 	case err != nil:
 		return err
@@ -190,6 +185,35 @@ func (s *Service) Execute(ctx context.Context, id string, props map[string]any, 
 	}
 	log.Info(fmt.Sprintf("done: %d output(s)", len(res.Outputs)))
 	return nil
+}
+
+// runnable returns pipeline id when it can run with props: it exists
+// (ErrNotFound), is valid (ErrInvalid, one log line per problem) and every
+// property has a value of its type (a *ValidationError, one log line per
+// property).
+func (s *Service) runnable(ctx context.Context, id string, props map[string]any, log *slog.Logger) (Pipeline, error) {
+	p, err := s.Get(ctx, id)
+	if err != nil {
+		return Pipeline{}, err
+	}
+	if !p.Valid {
+		for _, pr := range p.Problems {
+			log.Error("problem", slog.String("pointer", pr.Pointer), slog.String("detail", pr.Msg))
+		}
+		return Pipeline{}, fmt.Errorf("%s: %w", p.Name, ErrInvalid)
+	}
+	if err := p.CheckProperties(props); err != nil {
+		logPropertyErrors(log, err)
+		return Pipeline{}, err
+	}
+	return p, nil
+}
+
+// logItemErrors writes one error line per failed item.
+func logItemErrors(log *slog.Logger, errs []ItemError) {
+	for _, e := range errs {
+		log.Error(fmt.Sprintf("item %d of %s failed in node %s: %s", e.Item, e.Source, e.NodeID, e.Msg))
+	}
 }
 
 // logPropertyErrors writes one error line per property a *ValidationError

@@ -2,7 +2,7 @@
 
 [`github.com/go-bumbu/db/gormdb`](https://github.com/go-bumbu/db) opens a `*gorm.DB` for the driver named in
 `DB.Type`; nothing above it knows which one it is. Each business module receives that handle, migrates its own tables
-and is the only code that touches them. Today the tables are tempo's, owned by `internal/jobs`, and `profiles`, owned by `internal/profiles`.
+and is the only code that touches them. Today the tables are tempo's, owned by `internal/jobs`, `profiles`, owned by `internal/profiles`, and `pipelines` and `pipeline_previews`, owned by `internal/pipelines`.
 See [architecture.md](architecture.md) for module boundaries, [testing.md](testing.md) for the database matrix.
 
 | `DB.Type` | Settings | Notes |
@@ -35,7 +35,7 @@ See [architecture.md](architecture.md) for module boundaries, [testing.md](testi
 
 ## Module persistence rules
 
-Every module with a store of its own (today `internal/profiles`) follows these rules:
+Every module with a store of its own (today `internal/profiles` and `internal/pipelines`) follows these rules:
 
 - **Only a module's own store reads or writes its tables.** No joins or queries across modules, no shared
   persistence models. Need another module's data? Ask its API through an interface `app/` passes in.
@@ -74,6 +74,18 @@ removed from the catalogue shows up as a problem on its node, not as an error. O
 document shape (version, node and edge ids, edge endpoints) are rejected on write. `SetDefaults` (`defaults.go`) is the one partial write: in one transaction (the row read
 `FOR UPDATE` where the database supports it) it rewrites the property nodes' `default` setting in the graph column
 and nothing else, so `updated_at` stays.
+
+A second table, `pipeline_previews` (row type `previewRow`, `preview_store.go`), keeps the result of a preview (a dry
+run, `Service.Preview`), keyed by the id of the job run that made it (`run_id`): `pipeline_id`, `status`
+(`complete`, `failed` or `canceled`), `error` (at most `MaxPreviewErrorLen`, 1000, characters) and `result`, one JSON
+text column written through private wire-shaped structs (`previewJSON`) holding the inputs found, the outputs
+planned (each with its media and tracks), the failed items, `inputsTotal`, `outputsTotal` and `truncated`: each
+list keeps at most `MaxPreviewItems` (1000). A preview is stored whether it completes, fails or is canceled (on a
+context without the run's cancel), in one transaction that locks the pipeline row, skips the write when the pipeline
+is gone, replaces a row of the same run and keeps the last `MaxPreviewsPerPipeline` (5) of the pipeline
+(`created_at DESC, run_id ASC`, indexed on `(pipeline_id, created_at)`). `Delete` removes the pipeline row, then its
+previews, in one transaction, so a preview stored concurrently is removed too. A preview's `run_id` is never
+checked against tempo's runs: the pipelines module does not know the jobs module.
 
 ## Library-owned tables: the jobs of `internal/jobs`
 
