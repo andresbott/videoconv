@@ -162,6 +162,31 @@ describe('Settings → Jobs', () => {
         expect(api.cancelJobRun).toHaveBeenCalledWith('run-1')
     })
 
+    it('counts stopping and canceled runs in the summary, only when there are any', async () => {
+        vi.mocked(api.listJobRuns).mockResolvedValue([
+            done,
+            { ...running, id: 'run-2', status: 'cancel_error' },
+            { ...done, id: 'run-3', status: 'canceled' }
+        ])
+        const w = await mountWithApp(WithToast)
+        await w.find('[data-test="tab-runs"]').trigger('click')
+        await flushPromises()
+
+        const summary = w.find('[data-test="runs-summary"]').text()
+        expect(summary).toContain('Total: 3')
+        expect(summary).toContain('Stopping: 1')
+        expect(summary).toContain('Canceled: 1')
+
+        vi.mocked(api.listJobRuns).mockResolvedValue([running, done])
+        const plain = await mountWithApp(WithToast)
+        await plain.find('[data-test="tab-runs"]').trigger('click')
+        await flushPromises()
+
+        const plainSummary = plain.find('[data-test="runs-summary"]').text()
+        expect(plainSummary).not.toContain('Stopping')
+        expect(plainSummary).not.toContain('Canceled')
+    })
+
     it('keeps the open tab in the URL', async () => {
         const w = await mountWithApp(WithToast, {}, { path: '/settings/jobs' })
         await w.find('[data-test="tab-runs"]').trigger('click')

@@ -36,7 +36,9 @@ const counts = computed(() => {
         waiting: by('waiting'),
         running: by('running'),
         complete: by('complete'),
-        failed: by('failed') + by('panicked')
+        failed: by('failed') + by('panicked'),
+        stopping: by('cancel_error'),
+        canceled: by('canceled')
     }
 })
 
@@ -53,6 +55,8 @@ const jobTitle = (name: string) =>
             <span v-if="counts.total > 0">
                 · Queued: {{ counts.waiting }} · Running: {{ counts.running }} · Complete:
                 {{ counts.complete }} · Failed: {{ counts.failed }}
+                <template v-if="counts.stopping > 0">· Stopping: {{ counts.stopping }}</template>
+                <template v-if="counts.canceled > 0">· Canceled: {{ counts.canceled }}</template>
             </span>
         </p>
         <div class="table-fit">
