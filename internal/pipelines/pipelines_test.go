@@ -375,6 +375,31 @@ func TestExecute(t *testing.T) {
 	})
 }
 
+func TestExecuteLogsMissingProperties(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		p, err := s.Create(ctx, Input{Name: "Example", Graph: userExample()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		err = s.Execute(ctx, p.ID, nil, slog.New(slog.NewTextHandler(&buf, nil)))
+		var verr *ValidationError
+		if !errors.As(err, &verr) || len(verr.Errors) != 1 || verr.Errors[0].Field != "properties/in" {
+			t.Fatalf("want a ValidationError on properties/in, got %v", err)
+		}
+		for _, want := range []string{"level=ERROR", `property \"in\": a value is required`} {
+			if !strings.Contains(buf.String(), want) {
+				t.Errorf("log lacks %q:\n%s", want, buf.String())
+			}
+		}
+		if strings.Contains(buf.String(), "running pipeline") {
+			t.Errorf("a run with a missing property must not start:\n%s", buf.String())
+		}
+	})
+}
+
 func TestExecuteLogsFailedItems(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB) {
 		ctx := context.Background()

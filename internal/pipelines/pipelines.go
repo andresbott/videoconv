@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -154,8 +155,10 @@ var ErrInvalid = errors.New("pipeline is not valid")
 
 // Execute runs a stored pipeline with the given property values and logs what
 // it does: one line per output written and per failed item. It fails when the
-// pipeline is missing (ErrNotFound) or not valid (ErrInvalid), when the run
-// cannot start, and when any item failed.
+// pipeline is missing (ErrNotFound) or not valid (ErrInvalid), when a
+// property has no value or a wrong one (a *ValidationError, one error line
+// per property in the log), when the run cannot start, and when any item
+// failed.
 func (s *Service) Execute(ctx context.Context, id string, props map[string]any, log *slog.Logger) error {
 	p, err := s.Get(ctx, id)
 	if err != nil {
@@ -166,6 +169,10 @@ func (s *Service) Execute(ctx context.Context, id string, props map[string]any, 
 			log.Error("problem", slog.String("pointer", pr.Pointer), slog.String("detail", pr.Msg))
 		}
 		return fmt.Errorf("%s: %w", p.Name, ErrInvalid)
+	}
+	if err := p.CheckProperties(props); err != nil {
+		logPropertyErrors(log, err)
+		return err
 	}
 	log.Info(fmt.Sprintf("running pipeline %q", p.Name))
 	res, err := RunDocument(ctx, p.Graph, props)
@@ -183,6 +190,20 @@ func (s *Service) Execute(ctx context.Context, id string, props map[string]any, 
 	}
 	log.Info(fmt.Sprintf("done: %d output(s)", len(res.Outputs)))
 	return nil
+}
+
+// logPropertyErrors writes one error line per property a *ValidationError
+// from CheckProperties names; any other error is the caller's to report.
+func logPropertyErrors(log *slog.Logger, err error) {
+	var verr *ValidationError
+	if !errors.As(err, &verr) {
+		return
+	}
+	unescape := strings.NewReplacer("~1", "/", "~0", "~")
+	for _, fe := range verr.Errors {
+		name := unescape.Replace(strings.TrimPrefix(fe.Field, "properties/"))
+		log.Error(fmt.Sprintf("property %q: %s", name, fe.Msg))
+	}
 }
 
 // checkNameFree fails when a pipeline other than exceptID has name.
