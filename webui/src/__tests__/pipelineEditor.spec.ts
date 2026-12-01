@@ -325,6 +325,54 @@ describe('Pipeline editor', () => {
         )
     })
 
+    it('keeps the canvas when a refetch after a save differs only in key order', async () => {
+        // The server stores settings and inputs as maps and answers with sorted
+        // keys; a new property's settings are built as { type, name }.
+        // A running pipeline is polled every second, so refetches keep coming.
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        try {
+            const running = { lastRun: { id: 'r1', status: 'running' as const } }
+            vi.mocked(api.getPipeline).mockResolvedValue(pipeline(running))
+            let stored: Pipeline | undefined
+            const sorted = (r: Record<string, unknown>) =>
+                Object.fromEntries(Object.entries(r).sort(([a], [b]) => a.localeCompare(b)))
+            vi.mocked(api.updatePipeline).mockImplementation(async (_id, input) => {
+                const graph = {
+                    ...input.graph!,
+                    nodes: input.graph!.nodes.map((n) => ({
+                        ...n,
+                        settings: sorted(n.settings),
+                        inputs: sorted(n.inputs)
+                    }))
+                }
+                stored = pipeline({ ...running, ...input, graph })
+                vi.mocked(api.getPipeline).mockResolvedValue(stored)
+                return stored
+            })
+            const w = await mountEditor()
+            await w.find('[data-test="palette-item-property"]').trigger('click')
+            await flushPromises()
+            expect(w.find('[data-test="node-details"]').exists()).toBe(true)
+
+            await w.find('[data-test="pipeline-save"]').trigger('click')
+            await flushPromises()
+            // The run ends: the next poll brings the same graph, in the server's order.
+            vi.mocked(api.getPipeline).mockResolvedValue({
+                ...stored!,
+                lastRun: { id: 'r1', status: 'complete' }
+            })
+            await vi.advanceTimersByTimeAsync(1000)
+            await flushPromises()
+            expect(api.getPipeline).toHaveBeenCalledTimes(3)
+            expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+            // no reload: the new node is still selected
+            expect(w.find('[data-test="node-details"]').exists()).toBe(true)
+            expect(w.findAll('[data-node]')).toHaveLength(10)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it('loads a default changed elsewhere, which keeps updatedAt, and saves it', async () => {
         // A running pipeline is polled every second: the refetch brings the new default.
         vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })

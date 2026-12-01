@@ -77,8 +77,18 @@ const loadError = computed(() => {
         : apiErrorMessage(query.error.value)
 })
 
+// Object keys sorted, so equal content gives the same snapshot whatever the
+// key order: the server answers settings and inputs with sorted keys, while
+// the canvas keeps the order they were built in.
+function sortedKeys(_key: string, v: unknown) {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return v
+    return Object.fromEntries(
+        Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    )
+}
+
 function snapshot(n: string, d: string, g: Graph) {
-    return JSON.stringify({ name: n, description: d, graph: g })
+    return JSON.stringify({ name: n, description: d, graph: g }, sortedKeys)
 }
 
 // A pipeline's snapshot as the canvas would hold it, comparable with savedSnapshot.
