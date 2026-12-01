@@ -265,7 +265,6 @@ func TestFoldersInternalErrorLogsTheQueryPath(t *testing.T) {
 	t.Fatalf("no folders handler line in %s", logs.String())
 }
 
-// createPipelineID creates a pipeline through the API and returns its id.
 // TestJobSchedulesCapAPI checks a 6th schedule of a job is a 422 with the
 // job's own detail and no field errors.
 func TestJobSchedulesCapAPI(t *testing.T) {
@@ -285,6 +284,7 @@ func TestJobSchedulesCapAPI(t *testing.T) {
 	validateResponse(t, doc, http.MethodPost, "/jobs/{jobName}/schedules", rec)
 }
 
+// createPipelineID creates a pipeline through the API and returns its id.
 func createPipelineID(t *testing.T, h http.Handler, name string) string {
 	t.Helper()
 	rec := serve(h, http.MethodPost, "/pipelines", `{"name":"`+name+`"}`)
