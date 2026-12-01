@@ -15,6 +15,7 @@ import { useToast } from 'primevue/usetoast'
 import FolderPickerDialog from '@/components/files/FolderPickerDialog.vue'
 import JobRunLogDialog from '@/components/jobs/JobRunLogDialog.vue'
 import JobRunsTable from '@/components/jobs/JobRunsTable.vue'
+import PipelinePreviewDialog from '@/components/pipelines/PipelinePreviewDialog.vue'
 import PipelineScheduleDialog from '@/components/pipelines/PipelineScheduleDialog.vue'
 import PipelineStatusTags from '@/components/pipelines/PipelineStatusTags.vue'
 import {
@@ -22,6 +23,7 @@ import {
     useNodeTypes,
     usePipeline,
     usePipelineRuns,
+    usePreviewPipeline,
     useRunPipeline,
     useSetPipelineDefaults,
     useSetPipelineDefaultsKeepalive
@@ -40,7 +42,7 @@ import {
 
 // A pipeline's page: what it is, then two tabs: Run, a form with a field per
 // property (filled with the property's default; an edit is saved as the new
-// default), Run and Schedule, and Runs, the
+// default), Run, Preview and Schedule, and Runs, the
 // pipeline's runs with their logs. The graph is changed in the editor, one
 // click away. The form's state and the runs query live here, not in the tab
 // panels, so they outlive a tab switch and the runs keep polling.
@@ -202,30 +204,30 @@ onBeforeUnmount(() => {
     mounted = false
 })
 
-async function run() {
+type Started = { run: JobRun; reused: boolean }
+
+// What Run and Preview share: save what is pending (without waiting), flag the
+// properties with no value, send the form's values, and on failure show the
+// properties the server refused under their fields, or `failure` with the
+// server's message. Resolves to the accepted run and the pipeline it is for,
+// or null when nothing was started.
+async function start(
+    send: (pipelineId: string, values: Record<string, unknown>) => Promise<Started>,
+    failure: string
+): Promise<(Started & { pipelineId: string }) | null> {
     const p = pipeline.value
-    if (!p || deleted.value) return
+    if (!p || deleted.value) return null
     void defaults.flush()
     const missing = properties.value.filter((x) => values.value[x.name] === undefined)
     errors.value = Object.fromEntries(missing.map((x) => [x.name, 'A value is required']))
-    if (missing.length) return
+    if (missing.length) return null
     try {
-        const { reused } = await runPipeline.mutateAsync({ id: p.id, properties: values.value })
-        toast.add({
-            severity: reused ? 'info' : 'success',
-            summary: reused ? 'Already running' : 'Run queued',
-            detail: reused ? 'This pipeline has a run waiting or running.' : undefined,
-            life: 3000
-        })
-        // Show the run, unless the user left this page or moved to another
-        // pipeline while it was queued.
-        if (mounted && id.value === p.id) activeTab.value = 'runs'
+        return { ...(await send(p.id, values.value)), pipelineId: p.id }
     } catch (err) {
         // A property the server refused (no value, or the wrong type) shows its
-        // message under its field. The run's refetch has settled by now; the
-        // re-sync from the server clears it only when it replaces the field's
-        // value with a different stored default (a failed save, an edit
-        // elsewhere), which makes the message stale.
+        // message under its field. The re-sync from the server clears it only
+        // when it replaces the field's value with a different stored default (a
+        // failed save, an edit elsewhere), which makes the message stale.
         const refused = apiErrorStatus(err) === 422 ? runErrorsByProperty(fieldErrors(err)) : {}
         const names = Object.keys(refused)
         if (names.length) {
@@ -236,15 +238,50 @@ async function run() {
                 detail: names.join(', '),
                 life: 5000
             })
-            return
+            return null
         }
-        toast.add({
-            severity: 'error',
-            summary: 'The pipeline could not be run',
-            detail: apiErrorMessage(err),
-            life: 5000
-        })
+        toast.add({ severity: 'error', summary: failure, detail: apiErrorMessage(err), life: 5000 })
+        return null
     }
+}
+
+// Still the page the request was sent from: the user did not leave it or move
+// to another pipeline meanwhile.
+const showsPipeline = (pipelineId: string) => mounted && id.value === pipelineId
+
+async function run() {
+    const started = await start(
+        (pipelineId, properties) => runPipeline.mutateAsync({ id: pipelineId, properties }),
+        'The pipeline could not be run'
+    )
+    if (!started) return
+    const { reused } = started
+    toast.add({
+        severity: reused ? 'info' : 'success',
+        summary: reused ? 'Already running' : 'Run queued',
+        detail: reused ? 'This pipeline has a run waiting or running.' : undefined,
+        life: 3000
+    })
+    if (showsPipeline(started.pipelineId)) activeTab.value = 'runs'
+}
+
+// --- Preview ---
+
+// A dry run with the form's values, shown in its dialog: the one just queued,
+// or on a 200 the preview already waiting or running. The dialog is mounted
+// from its opening until it has closed, so the run stops polling then.
+const previewPipeline = usePreviewPipeline()
+const previewOf = ref<{ pipelineId: string; runId: string } | null>(null)
+const previewVisible = ref(false)
+
+async function preview() {
+    const started = await start(
+        (pipelineId, properties) => previewPipeline.mutateAsync({ id: pipelineId, properties }),
+        'The preview could not be started'
+    )
+    if (!started || !showsPipeline(started.pipelineId)) return
+    previewOf.value = { pipelineId: started.pipelineId, runId: started.run.id }
+    previewVisible.value = true
 }
 
 // --- Schedules ---
@@ -438,7 +475,16 @@ async function cancel(runId: string) {
                                     :loading="runPipeline.isPending.value"
                                     data-test="run-pipeline"
                                 />
-                                <!-- Preview goes here, between Run and Schedule. -->
+                                <Button
+                                    type="button"
+                                    label="Preview"
+                                    icon="pi pi-eye"
+                                    severity="secondary"
+                                    :disabled="!pipeline.valid || deleted"
+                                    :loading="previewPipeline.isPending.value"
+                                    data-test="preview-pipeline"
+                                    @click="preview"
+                                />
                                 <Button
                                     type="button"
                                     label="Schedule"
@@ -480,6 +526,14 @@ async function cancel(runId: string) {
                 v-model:visible="scheduleVisible"
                 :pipeline-id="pipeline.id"
                 @hidden="scheduleMounted = false"
+            />
+            <PipelinePreviewDialog
+                v-if="previewOf"
+                v-model:visible="previewVisible"
+                :pipeline-id="previewOf.pipelineId"
+                :run-id="previewOf.runId"
+                :title="pipeline.name"
+                @hidden="previewOf = null"
             />
             <FolderPickerDialog
                 v-model:visible="pickerVisible"

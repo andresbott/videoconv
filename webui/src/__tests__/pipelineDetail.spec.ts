@@ -9,7 +9,7 @@ import PipelineDetailView from '@/views/PipelineDetailView.vue'
 import type { Graph, JobRun, Pipeline } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
 import { mountWithApp, problem } from './helpers'
-import { nodeTypes, userExample } from './pipelineFixtures'
+import { nodeTypes, previewFixture, userExample } from './pipelineFixtures'
 
 vi.mock('@/lib/api/api')
 
@@ -291,14 +291,103 @@ describe('Pipeline page', () => {
         const w = await mountDetail()
         expect(w.find('[data-test="invalid-note"]').text()).toContain('1 problem')
         expect(w.find('[data-test="run-pipeline"]').attributes('disabled')).toBeDefined()
+        expect(w.find('[data-test="preview-pipeline"]').attributes('disabled')).toBeDefined()
     })
 
-    it('puts Schedule after Run, as a button that does not submit the form', async () => {
+    describe('Preview', () => {
+        const previewRun: JobRun = { ...done, id: 'v1', job: 'pipeline-preview' }
+
+        beforeEach(() => {
+            vi.mocked(api.getJobRun).mockResolvedValue(previewRun)
+            vi.mocked(api.getPipelinePreview).mockResolvedValue(previewFixture())
+        })
+
+        it('sits between Run and Schedule, as a button that does not submit the form', async () => {
+            const w = await mountDetail()
+            const preview = w.find('[data-test="preview-pipeline"]')
+            expect(preview.attributes('type')).toBe('button')
+            expect(preview.text()).toBe('Preview')
+            expect(preview.find('.pi-eye').exists()).toBe(true)
+        })
+
+        it('previews with the form’s values and shows what the preview found', async () => {
+            vi.mocked(api.previewPipeline).mockResolvedValue({
+                run: { ...previewRun, status: 'waiting' },
+                reused: false
+            })
+            const w = await mountDetail()
+            await w.find('[data-test="prop-in"]').setValue('/videos')
+            await w.find('[data-test="preview-pipeline"]').trigger('click')
+            await flushPromises()
+            expect(api.previewPipeline).toHaveBeenCalledWith('p1', { in: '/videos', count: 2 })
+            expect(api.runPipeline).not.toHaveBeenCalled()
+            // what was typed is saved without waiting for the debounce
+            expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { in: '/videos' })
+            expect(api.getJobRun).toHaveBeenCalledWith('v1')
+            expect(document.body.textContent).toContain('Preview: Example')
+            expect(document.body.querySelector('[data-test="preview-inputs"]')).not.toBeNull()
+            expect(activeTab(w)).toBe('tab-run')
+        })
+
+        it('opens the preview already in flight on a 200', async () => {
+            vi.mocked(api.getJobRun).mockResolvedValue({ ...previewRun, status: 'running' })
+            vi.mocked(api.previewPipeline).mockResolvedValue({
+                run: { ...previewRun, status: 'running' },
+                reused: true
+            })
+            const w = await mountDetail()
+            await w.find('[data-test="prop-in"]').setValue('/videos')
+            await w.find('[data-test="preview-pipeline"]').trigger('click')
+            await flushPromises()
+            expect(document.body.textContent).toContain('Preparing preview…')
+        })
+
+        it('asks for a property that has no value and no default', async () => {
+            const w = await mountDetail()
+            await w.find('[data-test="preview-pipeline"]').trigger('click')
+            await flushPromises()
+            expect(api.previewPipeline).not.toHaveBeenCalled()
+            expect(w.find('[data-test="prop-in-error"]').text()).toBe('A value is required')
+        })
+
+        it('shows the server’s property errors under their fields', async () => {
+            storeDefaults()
+            vi.mocked(api.previewPipeline).mockRejectedValue(
+                problem(422, {
+                    detail: 'invalid pipeline: properties/in: must be a path value',
+                    errors: [{ pointer: '/properties/in', detail: 'must be a path value' }]
+                })
+            )
+            const w = await mountDetail()
+            await w.find('[data-test="prop-in"]').setValue('/videos')
+            await w.find('[data-test="preview-pipeline"]').trigger('click')
+            await flushPromises()
+            expect(w.find('[data-test="prop-in-error"]').text()).toBe('must be a path value')
+            expect(document.body.textContent).toContain('Some properties need a valid value')
+            expect(document.body.querySelector('[data-test="preview"]')).toBeNull()
+        })
+
+        it('says so when the preview cannot start', async () => {
+            vi.mocked(api.previewPipeline).mockRejectedValue(
+                problem(500, { detail: 'database is locked' })
+            )
+            const w = await mountDetail()
+            await w.find('[data-test="prop-in"]').setValue('/videos')
+            await w.find('[data-test="preview-pipeline"]').trigger('click')
+            await flushPromises()
+            expect(document.body.textContent).toContain('The preview could not be started')
+            expect(document.body.textContent).toContain('database is locked')
+            expect(document.body.querySelector('[data-test="preview"]')).toBeNull()
+        })
+    })
+
+    it('puts Schedule after Run and Preview, as a button that does not submit the form', async () => {
         vi.mocked(api.listPipelineSchedules).mockResolvedValue([])
         const w = await mountDetail()
         const buttons = w.find('.run-actions').findAll('button')
         expect(buttons.map((b) => b.attributes('data-test'))).toEqual([
             'run-pipeline',
+            'preview-pipeline',
             'schedule-pipeline'
         ])
         const schedule = w.find('[data-test="schedule-pipeline"]')
@@ -549,6 +638,7 @@ describe('Pipeline page', () => {
             await flushPromises()
             expect(w.find('[data-test="run-pipeline"]').attributes('disabled')).toBeDefined()
             expect(w.find('[data-test="schedule-pipeline"]').attributes('disabled')).toBeDefined()
+            expect(w.find('[data-test="preview-pipeline"]').attributes('disabled')).toBeDefined()
             await w.find('[data-test="prop-in"]').setValue('/videos')
             await wait(600)
             expect(api.setPipelineDefaults).not.toHaveBeenCalled()
