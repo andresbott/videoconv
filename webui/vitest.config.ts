@@ -15,8 +15,6 @@ export default defineConfig({
         setupFiles: ['./src/test-setup.ts'],
         // Node 25+ ships its own global localStorage, which shadows jsdom's and
         // is undefined without --localstorage-file; turn it off in the workers.
-        poolOptions: {
-            forks: { execArgv: ['--no-experimental-webstorage'] }
-        }
+        execArgv: ['--no-experimental-webstorage']
     }
 })

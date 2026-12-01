@@ -1,22 +1,24 @@
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
+import { useRouter, type Router } from 'vue-router'
 import { useQueryTab } from '@/composables/useQueryTab'
 import { mountWithApp } from './helpers'
 
-// Shows the open tab, so a test can read it and set it through the exposed ref.
+// Shows the open tab, so a test can read it and set it through the exposed ref;
+// also exposes the router, which the exposed proxy does not reach otherwise.
 const Host = defineComponent({
     setup(_, { expose }) {
         const tab = useQueryTab(['a', 'b'] as const, 'a')
-        expose({ tab })
+        expose({ tab, router: useRouter() })
         return () => h('span', { 'data-test': 'tab' }, tab.value)
     }
 })
 
 async function mountAt(path: string) {
     const w = await mountWithApp(Host, {}, { path })
-    const vm = w.vm as unknown as { tab: 'a' | 'b' }
-    return { w, vm, router: w.vm.$router }
+    const vm = w.vm as unknown as { tab: 'a' | 'b'; router: Router }
+    return { w, vm, router: vm.router }
 }
 
 describe('useQueryTab', () => {
