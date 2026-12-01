@@ -11,6 +11,7 @@ import { apiErrorMessage, apiErrorStatus, fieldErrors } from '@/lib/apiError'
 // It opens at `start`; a start folder that is missing falls back to its
 // nearest existing parent, one naming a file to its parent, and one the server
 // refuses otherwise (outside the roots) to the list of roots. Select emits the shown folder and closes.
+// With no roots at all it only says browsing is off.
 const visible = defineModel<boolean>('visible', { required: true })
 const props = defineProps<{ start: string }>()
 const emit = defineEmits<{ select: [path: string] }>()
@@ -34,6 +35,9 @@ watch(
 const query = useDirectories(current, hidden, visible)
 const listing = computed(() => (query.isError.value ? undefined : query.data.value))
 const atRoots = computed(() => current.value === '')
+// No root to list: the server has browsing off (Files.Disabled), or none of its
+// folders exist. The property field still takes a typed path.
+const off = computed(() => atRoots.value && !!listing.value && !listing.value.entries.length)
 
 // The folder above path, or '' (the roots) when there is none.
 function parentOf(path: string): string {
@@ -113,8 +117,12 @@ function select() {
                     {{ atRoots ? 'Folders you can browse' : (listing?.path ?? current) }}
                 </span>
             </div>
+            <Message v-if="off" severity="info" :closable="false" data-test="folder-off">
+                Folder browsing is turned off on the server, or none of its folders exist. Type the
+                path in the field instead.
+            </Message>
             <Message
-                v-if="notice"
+                v-else-if="notice"
                 severity="warn"
                 size="small"
                 :closable="false"
@@ -125,7 +133,7 @@ function select() {
             <Message v-if="fatalError" severity="error" :closable="false" data-test="folder-error">
                 {{ fatalError }}
             </Message>
-            <div v-else class="entries" role="list" aria-label="Subfolders">
+            <div v-else-if="!off" class="entries" role="list" aria-label="Subfolders">
                 <button
                     v-for="e in listing?.entries ?? []"
                     :key="e.path"
@@ -139,10 +147,10 @@ function select() {
                     {{ e.name }}
                 </button>
                 <p v-if="listing && !listing.entries.length" class="muted" data-test="folder-empty">
-                    {{ atRoots ? 'No folder can be browsed.' : 'No subfolders.' }}
+                    No subfolders.
                 </p>
             </div>
-            <label class="hidden-toggle">
+            <label v-if="!off" class="hidden-toggle">
                 <Checkbox v-model="hidden" binary data-test="folder-hidden" />
                 Show hidden folders
             </label>

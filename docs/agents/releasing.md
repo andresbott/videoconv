@@ -39,7 +39,7 @@ Both jobs run `make package-ui` first, then goreleaser:
 ## Container image (`zarf/docker/`)
 
 `ghcr.io/andresbott/videoconv`, linux/amd64 + arm64: Alpine plus the prebuilt binary (not built inside the image),
-uid 1000, the database in the `/var/lib/videoconv` volume, listening on `0.0.0.0:8080`. Docker image tags: the exact
+uid 1000, the database in the `/var/lib/videoconv` volume, the media in the `/data` volume (the folder picker's root), listening on `0.0.0.0:8080`. Docker image tags: the exact
 version always; `MAJOR.MINOR` and `latest` only move on non-prerelease versions. The first push creates a
 **private** package; making it public is a one-time step in the package settings.
 

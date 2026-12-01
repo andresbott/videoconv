@@ -18,6 +18,8 @@ COPY zarf/docker/config.yaml /etc/videoconv/config.yaml
 USER videoconv
 WORKDIR /var/lib/videoconv
 VOLUME /var/lib/videoconv
+# Your media, the folder picker's root (Files.Roots in config.yaml).
+VOLUME /data
 EXPOSE 8080
 
 ENTRYPOINT ["/usr/bin/videoconv"]

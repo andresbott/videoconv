@@ -147,6 +147,23 @@ describe('FolderPickerDialog', () => {
         expect(el('[data-test="folder-empty"]').textContent).toContain('No subfolders')
     })
 
+    it('says browsing is off when the server has no folders to browse', async () => {
+        vi.mocked(api.listDirectories).mockImplementation(async (path) => {
+            if (path === '') return { path: '', parent: '', entries: [] }
+            throw problem(422, {
+                errors: [{ pointer: '/path', detail: 'outside the allowed folders' }]
+            })
+        })
+        await mountPicker('/data/videos')
+        expect(entryNames()).toEqual([])
+        expect(el('[data-test="folder-off"]').textContent).toContain(
+            'Folder browsing is turned off on the server'
+        )
+        expect(document.body.querySelector('[data-test="folder-empty"]')).toBeNull()
+        expect(document.body.querySelector('[data-test="folder-hidden"]')).toBeNull()
+        expect((el('[data-test="folder-select"]') as HTMLButtonElement).disabled).toBe(true)
+    })
+
     it('shows an error the listing cannot recover from', async () => {
         vi.mocked(api.listDirectories).mockRejectedValue(problem(500, { detail: 'disk gone' }))
         await mountPicker('/data')

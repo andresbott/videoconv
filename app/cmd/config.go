@@ -121,6 +121,9 @@ type filesCfg struct {
 	// Unset or empty means the home folder of the user running the server
 	// (none when it has no home folder).
 	Roots []string
+	// Disabled turns browsing off: there are no roots, so the list of roots is
+	// empty and every path is outside them. Roots is then ignored.
+	Disabled bool
 }
 
 func listenAddr(bindIP string, port int) string {
@@ -247,7 +250,12 @@ func getAppCfg(file string, mandatory bool) (AppCfg, error) {
 
 // normalizeFilesCfg drops empty Roots entries, makes the others absolute and
 // defaults an empty list to the home folder (none when there is no home).
+// Disabled leaves no roots at all.
 func normalizeFilesCfg(c *filesCfg, home func() (string, error)) error {
+	if c.Disabled {
+		c.Roots = nil
+		return nil
+	}
 	roots := make([]string, 0, len(c.Roots))
 	for _, r := range c.Roots {
 		if strings.TrimSpace(r) == "" {

@@ -43,8 +43,11 @@ Jobs:
 # WARNING: there is no authentication, so anyone who can reach the port can
 # list every folder under the roots, including dot-folders by direct path;
 # narrow Roots on shared networks.
+# Disabled: true turns browsing off (no folder is listed; paths can still be
+# typed), also through VIDEOCONV_FILES_DISABLED=true.
 Files:
   Roots: []
+  # Disabled: true
 
 Env:
   LogLevel: "info"

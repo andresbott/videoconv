@@ -290,6 +290,60 @@ func TestNormalizeFilesCfgWithoutHome(t *testing.T) {
 	}
 }
 
+// TestNormalizeFilesCfgDisabled checks Files.Disabled leaves no root, even
+// with configured roots and a home folder.
+func TestNormalizeFilesCfgDisabled(t *testing.T) {
+	c := filesCfg{Disabled: true, Roots: []string{"/data"}}
+	if err := normalizeFilesCfg(&c, func() (string, error) { return "/home/u", nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Roots) != 0 {
+		t.Errorf("roots: got %v, want none", c.Roots)
+	}
+}
+
+// TestGetAppCfgFilesDisabled covers Files.Disabled from the file and from the
+// env var: no roots, where Roots: [] still means the home folder.
+func TestGetAppCfgFilesDisabled(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(file, []byte("Files:\n  Roots: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := getAppCfg(file, true)
+	if err != nil {
+		t.Fatalf("getAppCfg: %v", err)
+	}
+	if cfg.Files.Disabled {
+		t.Error("Disabled: got true by default, want false")
+	}
+	if want := []string{home}; !slices.Equal(cfg.Files.Roots, want) {
+		t.Errorf("Roots: []: got %v, want %v", cfg.Files.Roots, want)
+	}
+
+	if err := os.WriteFile(file, []byte("Files:\n  Disabled: true\n  Roots: [\"/data\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = getAppCfg(file, true)
+	if err != nil {
+		t.Fatalf("getAppCfg: %v", err)
+	}
+	if !cfg.Files.Disabled || len(cfg.Files.Roots) != 0 {
+		t.Errorf("from the file: got Disabled %v, Roots %v, want true and none", cfg.Files.Disabled, cfg.Files.Roots)
+	}
+
+	t.Setenv(EnvVarPrefix+"_FILES_DISABLED", "true")
+	cfg, err = getAppCfg("", false)
+	if err != nil {
+		t.Fatalf("getAppCfg: %v", err)
+	}
+	if !cfg.Files.Disabled || len(cfg.Files.Roots) != 0 {
+		t.Errorf("from the env: got Disabled %v, Roots %v, want true and none", cfg.Files.Disabled, cfg.Files.Roots)
+	}
+}
+
 // TestRunServerWiresTheRouter runs the real composition root past the router:
 // the main server's port is taken, so runServer fails only once it binds, after
 // router.New accepted every dependency it was given.

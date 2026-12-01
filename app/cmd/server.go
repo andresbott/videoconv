@@ -181,7 +181,11 @@ func newMainHandler(cfg AppCfg, mods modules, l *slog.Logger) (http.Handler, err
 	if err != nil {
 		return nil, fmt.Errorf("config Files: %w", err)
 	}
-	l.Info("file browsing", slog.String("component", "files"), slog.Any("roots", folders.Roots()))
+	if cfg.Files.Disabled {
+		l.Info("file browsing is off (Files.Disabled)", slog.String("component", "files"))
+	} else {
+		l.Info("file browsing", slog.String("component", "files"), slog.Any("roots", folders.Roots()))
+	}
 	ui, err := spa.Handler()
 	if err != nil {
 		return nil, fmt.Errorf("init web UI: %w", err)
