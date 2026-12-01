@@ -36,9 +36,9 @@ embeds its build into the Go binary. See [api.md](api.md) for the contract it co
 - **UI state lives in the URL or in a composable, not a store.** The mode and theme are a `useTheme` singleton
   kept in `localStorage` (`useTheme`, applied in `main.ts` after PrimeVue
   installs, whose install would reset a swapped primary palette).
-- **The job runs poll only while one is active**: `useJobRuns` refetches every second while a run is waiting or
-  running, and stops when none is (the pipeline queries below poll slowly instead); a run's log polls only while its
-  dialog is open. Query keys are a factory in `useApi.ts`: `['info']`, and every jobs key starts with `jobs`
+- **The job runs poll fast only while one is active**: `useJobRuns` refetches every second while a run is waiting
+  or running, and every 15 seconds (`IDLE_POLL_MS`) when none is, so a run started elsewhere shows up (the jobs
+  list `useJobs` does not poll); a run's log polls only while its dialog is open. Query keys are a factory in `useApi.ts`: `['info']`, and every jobs key starts with `jobs`
   (`['jobs']`, `['jobs','runs']`, `['jobs','runs',id,'log']`); a schedule change refetches `['jobs']` alone. Profiles
   live under `['profiles']`; every profile change refetches it. Pipelines live under `['pipelines']` (one pipeline is
   `['pipelines', id]`, so a pipeline change invalidating the list covers it; saving property defaults refetches only

@@ -178,6 +178,23 @@ describe('Settings → Jobs', () => {
         expect(w.find('[data-test="run-run-0"]').isVisible()).toBe(true)
     })
 
+    it('polls the runs every 15 seconds while none is active', async () => {
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        try {
+            vi.mocked(api.listJobRuns).mockResolvedValue([done])
+            const w = await mountWithApp(WithToast, {}, { path: '/settings/jobs?tab=runs' })
+            expect(api.listJobRuns).toHaveBeenCalledTimes(1)
+            const later: JobRun = { ...done, id: 'run-2' }
+            vi.mocked(api.listJobRuns).mockResolvedValue([later, done])
+            await vi.advanceTimersByTimeAsync(15000)
+            await flushPromises()
+            expect(api.listJobRuns).toHaveBeenCalledTimes(2)
+            expect(w.find('[data-test="run-run-2"]').exists()).toBe(true)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it('opens a run’s log', async () => {
         vi.mocked(api.listJobRuns).mockResolvedValue([done])
         vi.mocked(api.getJobRunLog).mockResolvedValue('2026-11-10T09:00:01Z INFO task started\n')

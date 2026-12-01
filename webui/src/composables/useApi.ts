@@ -39,7 +39,7 @@ import { hasActiveRuns, isActiveStatus } from '@/lib/jobs'
 
 // How often the runs are refetched while one is active, and a run's open log.
 const JOB_RUNS_POLL_MS = 1000
-// How often the pipelines and their runs are refetched while no run is active,
+// How often the runs and the pipelines are refetched while no run is active,
 // so a run started elsewhere (another tab, the CLI, a schedule) shows up:
 // refetchOnWindowFocus is off.
 const IDLE_POLL_MS = 15000
@@ -74,12 +74,14 @@ export function useJobs() {
     return useQuery({ queryKey: queryKeys.jobs, queryFn: listJobs })
 }
 
-// The runs, polled while one of them is waiting or running.
+// The runs, polled every second while one of them is waiting or running, and
+// every 15 seconds otherwise, so a run started elsewhere shows up.
 export function useJobRuns() {
     return useQuery({
         queryKey: queryKeys.jobRuns,
         queryFn: ({ signal }) => listJobRuns(signal),
-        refetchInterval: (query) => (hasActiveRuns(query.state.data) ? JOB_RUNS_POLL_MS : false),
+        refetchInterval: (query) =>
+            hasActiveRuns(query.state.data) ? JOB_RUNS_POLL_MS : IDLE_POLL_MS,
         refetchIntervalInBackground: false
     })
 }
