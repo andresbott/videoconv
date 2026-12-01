@@ -798,6 +798,16 @@ func TestFoldersContractDetails(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"/path"`) {
 		t.Errorf("outside: got %d %s, want a 422 pointing at /path", rec.Code, rec.Body.String())
 	}
+
+	// The web UI's folder picker goes up to the parent on this exact detail.
+	file := filepath.Join(deps.filesRoot, "clip.mkv")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec = serve(r, http.MethodGet, "/fs/directories?path="+url.QueryEscape(file), "")
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"detail":"not a folder"`) {
+		t.Errorf("a file: got %d %s, want a 422 with the detail not a folder", rec.Code, rec.Body.String())
+	}
 }
 
 // failingPipelines is a pipelines module whose every call fails like a broken db.

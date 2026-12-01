@@ -28,7 +28,12 @@ const tree: Record<string, DirectoryListing> = {
 
 function serveTree() {
     vi.mocked(api.listDirectories).mockImplementation(async (path, hidden) => {
-        if (path === '/etc') throw problem(422, { errors: [{ pointer: '/path', detail: 'x' }] })
+        if (path === '/etc') {
+            throw problem(422, { errors: [{ pointer: '/path', detail: 'outside the allowed folders' }] })
+        }
+        if (path === '/data/x.mkv') {
+            throw problem(422, { errors: [{ pointer: '/path', detail: 'not a folder' }] })
+        }
         const l = tree[path]
         if (!l) throw problem(404)
         if (hidden && path === '/data') {
@@ -114,6 +119,16 @@ describe('FolderPickerDialog', () => {
         await mountPicker('/etc')
         expect(entryNames()).toEqual(['/data'])
         expect(el('[data-test="folder-notice"]').textContent).toContain('/etc')
+    })
+
+    it('falls back to the parent of a start path that names a file', async () => {
+        await mountPicker('/data/x.mkv')
+        expect(vi.mocked(api.listDirectories).mock.calls.map((c) => c[0])).toEqual([
+            '/data/x.mkv',
+            '/data'
+        ])
+        expect(shownPath()).toBe('/data')
+        expect(el('[data-test="folder-notice"]').textContent).toContain('/data/x.mkv')
     })
 
     it('shows hidden folders on demand', async () => {

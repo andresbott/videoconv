@@ -5,12 +5,12 @@ import Checkbox from 'primevue/checkbox'
 import Dialog from 'primevue/dialog'
 import Message from 'primevue/message'
 import { useDirectories } from '@/composables/useApi'
-import { apiErrorMessage, apiErrorStatus } from '@/lib/apiError'
+import { apiErrorMessage, apiErrorStatus, fieldErrors } from '@/lib/apiError'
 
 // Browses the server's folders (inside the configured roots) and picks one.
 // It opens at `start`; a start folder that is missing falls back to its
-// nearest existing parent, one the server refuses (outside the roots, a file)
-// to the list of roots. Select emits the shown folder and closes.
+// nearest existing parent, one naming a file to its parent, and one the server
+// refuses otherwise (outside the roots) to the list of roots. Select emits the shown folder and closes.
 const visible = defineModel<boolean>('visible', { required: true })
 const props = defineProps<{ start: string }>()
 const emit = defineEmits<{ select: [path: string] }>()
@@ -43,8 +43,16 @@ function parentOf(path: string): string {
     return i === 0 ? '/' : trimmed.slice(0, i)
 }
 
-// A missing folder moves up to its parent, one the server refuses to the
-// roots; the first one that failed is noted.
+// The /path detail of the 422 the server sends for a path that names no folder
+// (fsbrowse.ErrNotDirectory), compared trimmed and case-insensitively.
+const NOT_A_FOLDER = 'not a folder'
+
+function namesNoFolder(err: unknown): boolean {
+    return fieldErrors(err).path?.trim().toLowerCase() === NOT_A_FOLDER
+}
+
+// A missing folder or one naming a file moves up to its parent, one the server
+// refuses otherwise to the roots; the first one that failed is noted.
 watch(
     () => query.error.value,
     (err) => {
@@ -52,7 +60,8 @@ watch(
         const status = apiErrorStatus(err)
         if (status !== 404 && status !== 422) return
         if (!notice.value) notice.value = current.value
-        current.value = status === 404 ? parentOf(current.value) : ''
+        const up = status === 404 || namesNoFolder(err)
+        current.value = up ? parentOf(current.value) : ''
     }
 )
 
