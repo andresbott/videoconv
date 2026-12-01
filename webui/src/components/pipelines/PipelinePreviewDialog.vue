@@ -40,7 +40,13 @@ const runQuery = usePreviewRun(
     () => visible.value
 )
 const run = computed(() => runQuery.data.value)
+// A stopping run (cancel_error) is still going: it ends with its own status,
+// and the preview is stored only then.
 const ended = computed(() => !!run.value && !isActiveStatus(run.value.status))
+const waitingLabel = computed(() => {
+    if (ended.value) return 'Loading the preview…'
+    return run.value?.status === 'cancel_error' ? 'Stopping the preview…' : 'Preparing preview…'
+})
 
 const previewQuery = usePipelinePreview(
     () => props.pipelineId,
@@ -169,7 +175,7 @@ const kindLabels = { video: 'Video', audio: 'Audio', subtitle: 'Subtitle' } as c
 
             <div v-if="state === 'waiting'" class="waiting" data-test="preview-waiting">
                 <ProgressSpinner style="width: 2rem; height: 2rem" stroke-width="4" />
-                <span>{{ ended ? 'Loading the preview…' : 'Preparing preview…' }}</span>
+                <span>{{ waitingLabel }}</span>
             </div>
 
             <Message

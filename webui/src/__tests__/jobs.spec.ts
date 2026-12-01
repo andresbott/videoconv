@@ -33,7 +33,10 @@ describe('jobs helpers', () => {
     it('knows which runs are still going', () => {
         expect(isActiveStatus('waiting')).toBe(true)
         expect(isActiveStatus('running')).toBe(true)
+        // a cancel that timed out: still running, it ends with its own status
+        expect(isActiveStatus('cancel_error')).toBe(true)
         expect(isActiveStatus('complete')).toBe(false)
+        expect(isActiveStatus('canceled')).toBe(false)
         expect(isActiveStatus(null)).toBe(false)
         expect(hasActiveRuns([run({ status: 'failed' }), run({ status: 'running' })])).toBe(true)
         expect(hasActiveRuns(undefined)).toBe(false)
@@ -51,6 +54,7 @@ describe('jobs helpers', () => {
         expect(progressLabel('running', { done: 1, total: 4 })).toBe('25% complete')
         expect(progressLabel('running', { done: 3, total: 0 })).toBe('Running')
         expect(progressLabel('waiting', undefined)).toBe('Queued')
+        expect(progressLabel('cancel_error', { done: 1, total: 4 })).toBe('Stopping')
     })
 
     it('summarises the schedules of a job', () => {

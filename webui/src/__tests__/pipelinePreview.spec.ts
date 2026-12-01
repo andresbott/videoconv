@@ -257,6 +257,30 @@ describe('Pipeline preview dialog', () => {
         expect($('[data-test="preview-not-found"]')).not.toBeNull()
     })
 
+    it('keeps polling a stopping run and reads the preview only once it ended', async () => {
+        vi.mocked(api.getJobRun)
+            .mockResolvedValueOnce({ ...running, status: 'cancel_error' })
+            .mockResolvedValueOnce({ ...running, status: 'cancel_error' })
+            .mockResolvedValue({ ...complete, status: 'canceled' })
+        vi.mocked(api.getPipelinePreview).mockResolvedValue({
+            ...previewFixture(),
+            status: 'canceled'
+        })
+        await mountDialog()
+        expect(text('[data-test="preview-run"]')).toContain('stopping')
+        expect(text('[data-test="preview-waiting"]')).toBe('Stopping the preview…')
+        expect(api.getPipelinePreview).not.toHaveBeenCalled()
+
+        await vi.advanceTimersByTimeAsync(1000)
+        await flushPromises()
+        expect(api.getPipelinePreview).not.toHaveBeenCalled()
+
+        await vi.advanceTimersByTimeAsync(1000)
+        await flushPromises()
+        expect(api.getPipelinePreview).toHaveBeenCalledTimes(1)
+        expect($('[data-test="preview-canceled"]')).not.toBeNull()
+    })
+
     it('says so when the cancel fails', async () => {
         vi.mocked(api.getJobRun).mockResolvedValue(running)
         vi.mocked(api.cancelJobRun).mockRejectedValue(problem(500, { detail: 'boom' }))

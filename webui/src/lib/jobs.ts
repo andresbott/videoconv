@@ -14,9 +14,12 @@ export const SCHEDULE_PRESETS = [
     { label: 'Monthly', cron: '0 0 0 1 * *' }
 ] as const
 
-/** Whether the run still has to end: waiting or running. */
+/**
+ * Whether the run still has to end: waiting, running, or cancel_error (a cancel
+ * that timed out; the run is still going and ends with its own status).
+ */
 export function isActiveStatus(status: JobRunStatus | string | null | undefined): boolean {
-    return status === 'waiting' || status === 'running'
+    return status === 'waiting' || status === 'running' || status === 'cancel_error'
 }
 
 export function hasActiveRuns(runs: JobRun[] | undefined): boolean {
@@ -50,14 +53,15 @@ export function statusLabel(status: JobRunStatus | string): string {
 }
 
 /**
- * The Run button's text while a run is going: a percentage when the step has
- * a known size, else the state. The API carries done/total; the percentage is
- * derived here.
+ * The Run button's text while a run is going: "Stopping" after a cancel that
+ * timed out, else a percentage when the step has a known size, else the state.
+ * The API carries done/total; the percentage is derived here.
  */
 export function progressLabel(
     status: JobRunStatus | string | null | undefined,
     progress: JobProgress | null | undefined
 ): string {
+    if (status === 'cancel_error') return 'Stopping'
     if (progress && progress.total > 0) {
         const pct = Math.min(100, Math.round((progress.done / progress.total) * 100))
         return `${pct}% complete`
