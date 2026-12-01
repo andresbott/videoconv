@@ -98,7 +98,7 @@ them only through tempo's runner and scheduler. Only the hidden jobs use params:
 `pipeline-preview` run's `{pipeline, properties, nonce}` (the nonce lets the run find its own id,
 [architecture.md](architecture.md)). Previews are runs like any other: they take slots of tempo's run history
 (`Jobs.HistorySize`, 100 by default, every job together), so many previews push older real runs, and their logs,
-out of it; accepted for now (`TODO.md` → per-job history limits). Runs are mirrored, not queried: the queue lives
+out of it; accepted for now, a known limitation tracked in the project's task list (per-job history limits). Runs are mirrored, not queried: the queue lives
 in memory and is recovered from `tempo_tasks` at startup, where a run that was running when the process died is
 marked `failed`. Run logs are not in the database but in `Jobs.LogDir`, one JSON Lines file per run, deleted with the
 run when the history is trimmed.
