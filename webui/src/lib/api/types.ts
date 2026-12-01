@@ -52,9 +52,11 @@ export interface JobProgress {
 
 export interface JobRun {
     id: string
-    // A job's name, or 'pipeline' for a pipeline run (a hidden job).
+    // A job's name, 'pipeline' for a pipeline run or 'pipeline-preview' for a
+    // pipeline preview (hidden jobs).
     job: string
-    // The pipeline a 'pipeline' run runs; absent for the other jobs.
+    // The pipeline a 'pipeline' or 'pipeline-preview' run runs; absent for the
+    // other jobs.
     pipelineId?: string
     status: JobRunStatus
     queuedAt: string
@@ -175,6 +177,68 @@ export interface PipelineListItem {
     valid: boolean
     updatedAt: string
     lastRun?: PipelineLastRun
+}
+
+export type PreviewStatus = 'complete' | 'failed' | 'canceled'
+
+// GET /pipelines/{id}/previews/{runId}: what a preview run found. Each list
+// holds at most 1000 entries; the totals count what was found and truncated
+// is true when a list was cut.
+export interface PipelinePreview {
+    runId: string
+    pipelineId: string
+    status: PreviewStatus
+    // Why a failed preview failed; absent otherwise.
+    error?: string
+    createdAt: string
+    inputs: PreviewFile[]
+    outputs: PreviewFile[]
+    inputsTotal: number
+    outputsTotal: number
+    truncated: boolean
+    errors: PreviewItemError[]
+}
+
+// An input file a preview found, or a file it would write.
+export interface PreviewFile {
+    path: string
+    // The input an output comes from; absent on inputs.
+    source?: string
+    media: MediaInfo
+}
+
+// A video file; predicted for an output. Bit rates are bits per second.
+export interface MediaInfo {
+    container: string
+    durationSeconds: number
+    sizeBytes: number
+    bitRate: number
+    tracks: MediaTrack[]
+}
+
+export type TrackKind = 'video' | 'audio' | 'subtitle'
+
+// One stream of a file; the fields that do not apply to its kind are absent.
+export interface MediaTrack {
+    index: number
+    kind: TrackKind
+    codec: string
+    language?: string
+    title?: string
+    bitRate?: number
+    width?: number
+    height?: number
+    frameRate?: number
+    channels?: number
+    sampleRate?: number
+}
+
+// A node failure on one item of a preview; item is -1 when the source failed.
+export interface PreviewItemError {
+    source: string
+    item: number
+    node: string
+    message: string
 }
 
 export interface NodePort {

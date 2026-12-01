@@ -12,6 +12,7 @@ import type {
     PipelineDefaultsInput,
     PipelineInput,
     PipelineListItem,
+    PipelinePreview,
     Profile,
     ProfileInput
 } from './types'
@@ -130,6 +131,31 @@ export async function runPipeline(
         properties
     })
     return { run: res.data, reused: res.status === 200 }
+}
+
+// Queues a preview (a dry run that writes nothing) of the pipeline with
+// property values by name, checked like runPipeline's. reused is true when the
+// pipeline already had a preview waiting or running (200, not 202); a real run
+// does not count.
+export async function previewPipeline(
+    id: string,
+    properties: Record<string, unknown>
+): Promise<{ run: JobRun; reused: boolean }> {
+    const res = await apiClient.post<JobRun>(`/pipelines/${encodeURIComponent(id)}/previews`, {
+        properties
+    })
+    return { run: res.data, reused: res.status === 200 }
+}
+
+// What the preview run found; a 404 until the run ended, and for a run that
+// ended before previewing anything.
+export async function getPipelinePreview(
+    id: string,
+    runId: string,
+    signal?: AbortSignal
+): Promise<PipelinePreview> {
+    const path = `/pipelines/${encodeURIComponent(id)}/previews/${encodeURIComponent(runId)}`
+    return (await apiClient.get<PipelinePreview>(path, { signal })).data
 }
 
 // Stores new defaults of the named properties (null removes one); the others
