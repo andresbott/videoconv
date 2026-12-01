@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -11,14 +12,21 @@ import (
 	"gorm.io/gorm"
 )
 
-// fakePipelines records the runs it executes; block holds each run until
-// closed when set, and fail makes every run fail.
+// fakePipelines records the runs and previews it executes; block holds each
+// run and preview until closed when set, and fail makes every one fail.
 type fakePipelines struct {
-	mu    sync.Mutex
-	calls []map[string]any
-	ids   []string
-	block chan struct{}
-	fail  error
+	mu       sync.Mutex
+	calls    []map[string]any
+	ids      []string
+	previews []fakePreview
+	block    chan struct{}
+	fail     error
+}
+
+// fakePreview is one call of fakePipelines.Preview.
+type fakePreview struct {
+	runID, pipelineID string
+	props             map[string]any
 }
 
 func (f *fakePipelines) Execute(ctx context.Context, id string, props map[string]any, log *slog.Logger) error {
@@ -27,6 +35,25 @@ func (f *fakePipelines) Execute(ctx context.Context, id string, props map[string
 	f.calls = append(f.calls, props)
 	f.mu.Unlock()
 	log.Info("ran " + id)
+	return f.wait(ctx)
+}
+
+func (f *fakePipelines) Preview(ctx context.Context, runID, id string, props map[string]any, log *slog.Logger) error {
+	f.mu.Lock()
+	f.previews = append(f.previews, fakePreview{runID: runID, pipelineID: id, props: props})
+	f.mu.Unlock()
+	log.Info("previewed " + id)
+	return f.wait(ctx)
+}
+
+func (f *fakePipelines) previewCalls() []fakePreview {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.previews)
+}
+
+// wait holds the call until block is closed or ctx ends, then fails with fail.
+func (f *fakePipelines) wait(ctx context.Context) error {
 	if f.block != nil {
 		select {
 		case <-ctx.Done():

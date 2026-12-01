@@ -95,6 +95,9 @@ type Cfg struct {
 // it does to log. It is implemented by the pipelines module; app/ passes it in.
 type PipelineExecutor interface {
 	Execute(ctx context.Context, pipelineID string, props map[string]any, log *slog.Logger) error
+	// Preview dry-runs the pipeline, writing nothing, and keeps what it found
+	// under runID, the id of the PreviewJob run.
+	Preview(ctx context.Context, runID, pipelineID string, props map[string]any, log *slog.Logger) error
 }
 
 // Job is a kind of background work the app defines, with its schedules.
@@ -108,7 +111,8 @@ type Job struct {
 
 // definition is a job of the catalogue: what the API shows and what a run does.
 // A hidden job is not listed, triggered by name or scheduled; its runs are
-// started through its own method (RunPipeline) and listed like any other.
+// started through its own method (RunPipeline, RunPreview) and listed like
+// any other.
 type definition struct {
 	name        string
 	title       string

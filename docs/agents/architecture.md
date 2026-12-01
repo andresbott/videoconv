@@ -109,6 +109,14 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   under `/pipelines/{id}/schedules`; deleting a pipeline deletes them, and `app/cmd` sweeps the ones of pipelines
   gone at startup ([server-lifecycle.md](server-lifecycle.md)). A schedule may point at an invalid pipeline: the
   web UI warns, and the next fire after a fix succeeds.
+- **A pipeline preview runs as a job of its own** (2026-12-01): the hidden job `pipeline-preview`
+  (`internal/jobs/preview.go`) calls `jobs.PipelineExecutor.Preview` (`pipelines.Service.Preview`), which dry-runs
+  the pipeline in the catalogue's preview mode and stores the result under the id of the job run. One pipeline has at
+  most one waiting or running preview, independent of its real runs (the two run side by side); previews are listed
+  in the job runs but are never a pipeline's runs or its `lastRun`. tempo does not hand a handler its task id, so the
+  run looks itself up: `RunPreview` puts a random nonce in the params and `runPreview` finds the task carrying it in
+  the runner's list (the nonce is not part of the one-per-pipeline check). When tempo passes the id, only
+  `runPreview` changes. Previews take slots of tempo's run history like any run.
 
 ## Known debt
 

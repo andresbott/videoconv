@@ -33,6 +33,13 @@ func (s *Service) catalogue() []definition {
 			hidden:      true,
 			run:         s.runPipeline,
 		},
+		{
+			name:        PreviewJob,
+			title:       "Pipeline preview",
+			description: "Previews a pipeline without writing anything; started from the pipeline's page.",
+			hidden:      true,
+			run:         s.runPreview,
+		},
 	}
 }
 

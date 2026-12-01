@@ -13,10 +13,12 @@ import (
 // PipelineJob is the name of the hidden job that runs a pipeline.
 const PipelineJob = "pipeline"
 
-// pipelineParams are the params of a PipelineJob run.
+// pipelineParams are the params of a PipelineJob or PreviewJob run. Nonce
+// is set on a preview only, for it to find its own run (runPreview).
 type pipelineParams struct {
 	Pipeline   string         `json:"pipeline"`
 	Properties map[string]any `json:"properties"`
+	Nonce      string         `json:"nonce,omitempty"`
 }
 
 // RunPipeline queues a run of the pipeline with the given property values.
@@ -39,7 +41,8 @@ func (s *Service) RunPipeline(_ context.Context, pipelineID string, props map[st
 	return s.toRun(info), reused, nil
 }
 
-// PipelineRuns returns the runs of one pipeline, newest first.
+// PipelineRuns returns the runs of one pipeline, newest first. Previews
+// (PreviewJob) are not runs of the pipeline and are left out on purpose.
 func (s *Service) PipelineRuns(ctx context.Context, pipelineID string) ([]Run, error) {
 	all, err := s.Runs(ctx)
 	if err != nil {
@@ -47,7 +50,7 @@ func (s *Service) PipelineRuns(ctx context.Context, pipelineID string) ([]Run, e
 	}
 	out := []Run{}
 	for _, r := range all {
-		if r.Job == PipelineJob && r.Pipeline == pipelineID {
+		if r.Job == PipelineJob && r.Pipeline == pipelineID { // not PreviewJob, see above
 			out = append(out, r)
 		}
 	}
@@ -56,7 +59,8 @@ func (s *Service) PipelineRuns(ctx context.Context, pipelineID string) ([]Run, e
 
 // LatestPipelineRuns returns the latest run (the one queued last) of every
 // pipeline that has a run in the history, keyed by pipeline id. Only runs of
-// PipelineJob count.
+// PipelineJob count: a preview (PreviewJob) is no run of the pipeline, so it
+// is never its lastRun.
 func (s *Service) LatestPipelineRuns(ctx context.Context) (map[string]Run, error) {
 	all, err := s.Runs(ctx)
 	if err != nil {
@@ -74,15 +78,17 @@ func (s *Service) LatestPipelineRuns(ctx context.Context) (map[string]Run, error
 	return out, nil
 }
 
-// pipelineOf returns the pipeline id of a PipelineJob task, or "".
+// pipelineOf returns the pipeline id of a PipelineJob or PreviewJob task, or
+// "".
 func pipelineOf(t tempo.TaskInfo) string {
-	if t.Name != PipelineJob {
+	if t.Name != PipelineJob && t.Name != PreviewJob {
 		return ""
 	}
 	return pipelineIDOf(t.Params)
 }
 
-// pipelineIDOf returns the pipeline id of PipelineJob params, or "".
+// pipelineIDOf returns the pipeline id of PipelineJob or PreviewJob params,
+// or "".
 func pipelineIDOf(params []byte) string {
 	var p pipelineParams
 	if err := json.Unmarshal(params, &p); err != nil {
