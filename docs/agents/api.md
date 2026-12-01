@@ -115,7 +115,9 @@ Hand-written against the spec, stdlib only, shares no types with the server. It 
 - jobs: `Jobs`, `RunJob`, `JobRuns`, `JobRun`, `CancelJobRun`, `JobRunLog` and the schedule methods;
 - profiles: `Profiles`, `Profile`, `CreateProfile`, `UpdateProfile`, `DeleteProfile`;
 - pipelines: `Pipelines`, `Pipeline`, `CreatePipeline`, `UpdatePipeline`, `DeletePipeline`, `PipelineNodeTypes`,
-  `RunPipeline`, `SetPipelineDefaults`, `PipelineRuns` (a run is a `JobRun` with `PipelineID`; follow it with `JobRun` / `JobRunLog`);
+  `RunPipeline`, `SetPipelineDefaults`, `PipelineRuns` (a run is a `JobRun` with `PipelineID`; follow it with `JobRun` / `JobRunLog`),
+  `PipelineSchedules`, `CreatePipelineSchedule`, `UpdatePipelineSchedule`, `DeletePipelineSchedule` (with the jobs'
+  `JobSchedule`, `JobScheduleInput` and `JobSchedulePatch` types);
   `Pipeline` and `PipelineSummary` carry `LastRun` (nil when the pipeline has no run in the history).
   `PipelineInput.Graph` is omitted when nil, and `UpdatePipeline` needs it. A graph is sent with `{}` and `[]`
   where its maps and slices are nil, never `null`;

@@ -250,4 +250,43 @@ func (c *Client) PipelineRuns(ctx context.Context, id string) ([]JobRun, error) 
 	return out.Items, nil
 }
 
+// PipelineSchedules returns the cron schedules of the pipeline, oldest first;
+// a missing pipeline is ErrNotFound.
+func (c *Client) PipelineSchedules(ctx context.Context, id string) ([]JobSchedule, error) {
+	var out struct {
+		Items []JobSchedule `json:"items"`
+	}
+	if err := c.do(ctx, http.MethodGet, pipelinePath(id)+"/schedules", nil, http.StatusOK, &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
+// CreatePipelineSchedule adds a schedule that runs the pipeline with its
+// stored defaults. A missing pipeline is ErrNotFound; a bad cron expression,
+// or one schedule too many, ErrValidation.
+func (c *Client) CreatePipelineSchedule(ctx context.Context, id string, in JobScheduleInput) (JobSchedule, error) {
+	var out JobSchedule
+	err := c.do(ctx, http.MethodPost, pipelinePath(id)+"/schedules", in, http.StatusCreated, &out)
+	return out, err
+}
+
+// UpdatePipelineSchedule changes one of the pipeline's schedules; a missing
+// pipeline or schedule, or one of another pipeline, is ErrNotFound.
+func (c *Client) UpdatePipelineSchedule(ctx context.Context, id, scheduleID string, p JobSchedulePatch) (JobSchedule, error) {
+	var out JobSchedule
+	err := c.do(ctx, http.MethodPatch, pipelineSchedulePath(id, scheduleID), p, http.StatusOK, &out)
+	return out, err
+}
+
+// DeletePipelineSchedule deletes one of the pipeline's schedules; a missing
+// pipeline or schedule, or one of another pipeline, is ErrNotFound.
+func (c *Client) DeletePipelineSchedule(ctx context.Context, id, scheduleID string) error {
+	return c.do(ctx, http.MethodDelete, pipelineSchedulePath(id, scheduleID), nil, http.StatusNoContent, nil)
+}
+
 func pipelinePath(id string) string { return "/pipelines/" + url.PathEscape(id) }
+
+func pipelineSchedulePath(id, scheduleID string) string {
+	return pipelinePath(id) + "/schedules/" + url.PathEscape(scheduleID)
+}

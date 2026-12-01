@@ -227,10 +227,47 @@ func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client) {
 	if _, err := c.UpdatePipeline(ctx, p.ID, client.PipelineInput{Name: "x", Graph: &client.Graph{Version: 2}}); !errors.Is(err, client.ErrValidation) {
 		t.Errorf("graph version 2: got %v, want ErrValidation", err)
 	}
+	testPipelineSchedulesClient(ctx, t, c, p.ID, never.ID)
 	if err := c.DeletePipeline(ctx, p.ID); err != nil {
 		t.Errorf("delete pipeline: %v", err)
 	}
 	if _, err := c.Pipeline(ctx, p.ID); !errors.Is(err, client.ErrNotFound) {
 		t.Errorf("deleted pipeline: got %v, want ErrNotFound", err)
+	}
+}
+
+// testPipelineSchedulesClient drives the schedule operations of a pipeline
+// through the client; the pipelines exist and have no schedules yet.
+func testPipelineSchedulesClient(ctx context.Context, t *testing.T, c *client.Client, id, other string) {
+	t.Helper()
+	off, on := false, true
+	sched, err := c.CreatePipelineSchedule(ctx, id, client.JobScheduleInput{Cron: "0 3 * * *", Enabled: &off})
+	if err != nil || sched.ID == "" || sched.Enabled || sched.Cron != "0 0 3 * * *" {
+		t.Fatalf("create pipeline schedule: got %+v, %v", sched, err)
+	}
+	if _, err := c.CreatePipelineSchedule(ctx, id, client.JobScheduleInput{Cron: "bad"}); !errors.Is(err, client.ErrValidation) {
+		t.Errorf("bad cron: got %v, want ErrValidation", err)
+	}
+	if _, err := c.CreatePipelineSchedule(ctx, "missing", client.JobScheduleInput{Cron: "0 3 * * *"}); !errors.Is(err, client.ErrNotFound) {
+		t.Errorf("schedule of a missing pipeline: got %v, want ErrNotFound", err)
+	}
+	resumed, err := c.UpdatePipelineSchedule(ctx, id, sched.ID, client.JobSchedulePatch{Enabled: &on})
+	if err != nil || !resumed.Enabled || resumed.NextRunAt == nil {
+		t.Errorf("resume pipeline schedule: got %+v, %v", resumed, err)
+	}
+	if _, err := c.UpdatePipelineSchedule(ctx, other, sched.ID, client.JobSchedulePatch{Enabled: &on}); !errors.Is(err, client.ErrNotFound) {
+		t.Errorf("schedule under another pipeline: got %v, want ErrNotFound", err)
+	}
+	if list, err := c.PipelineSchedules(ctx, id); err != nil || len(list) != 1 || list[0].ID != sched.ID {
+		t.Errorf("pipeline schedules: got %+v, %v", list, err)
+	}
+	if list, err := c.PipelineSchedules(ctx, other); err != nil || len(list) != 0 {
+		t.Errorf("schedules of the other pipeline: got %+v, %v; want none", list, err)
+	}
+	if err := c.DeletePipelineSchedule(ctx, id, sched.ID); err != nil {
+		t.Errorf("delete pipeline schedule: %v", err)
+	}
+	if err := c.DeletePipelineSchedule(ctx, id, sched.ID); !errors.Is(err, client.ErrNotFound) {
+		t.Errorf("delete twice: got %v, want ErrNotFound", err)
 	}
 }

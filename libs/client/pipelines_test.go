@@ -59,6 +59,20 @@ func pipelinesServer(t *testing.T, body *string) http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 		case "PATCH /api/v0/pipelines/bad/defaults":
 			writeProblem(w, http.StatusUnprocessableEntity, "validation_error", "invalid defaults")
+		case "GET /api/v0/pipelines/pl1/schedules":
+			writeJSON(w, http.StatusOK, `{"items":[`+scheduleJSON+`]}`)
+		case "POST /api/v0/pipelines/pl1/schedules":
+			if strings.Contains(*body, `"bad"`) {
+				writeProblem(w, http.StatusUnprocessableEntity, "validation_error", "invalid cron")
+				return
+			}
+			writeJSON(w, http.StatusCreated, scheduleJSON)
+		case "PATCH /api/v0/pipelines/pl1/schedules/s1":
+			writeJSON(w, http.StatusOK, scheduleJSON)
+		case "DELETE /api/v0/pipelines/pl1/schedules/s1":
+			w.WriteHeader(http.StatusNoContent)
+		case "DELETE /api/v0/pipelines/pl1/schedules/a%2Fb":
+			writeProblem(w, http.StatusNotFound, "not_found", "pipeline schedule a/b not found")
 		case "GET /api/v0/pipeline-node-types":
 			writeJSON(w, http.StatusOK, nodeTypesJSON)
 		default:
@@ -150,6 +164,44 @@ func TestPipelines(t *testing.T) {
 	if err != nil || len(types) != 1 || types[0].Role != "transform" || !types[0].Inputs[0].Stream ||
 		types[0].Settings[0].Options[1] != "low" || types[0].Settings[0].Default != "high" {
 		t.Errorf("node types: got %+v, %v", types, err)
+	}
+}
+
+const scheduleJSON = `{"id":"s1","cron":"0 0 3 * * *","enabled":true,"nextRunAt":"2026-01-03T03:00:00Z",` +
+	`"createdAt":"2026-01-02T03:04:05Z","updatedAt":"2026-01-02T03:04:05Z"}`
+
+func TestPipelineSchedules(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(pipelinesServer(t, &body))
+	t.Cleanup(srv.Close)
+	c, err := New(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	list, err := c.PipelineSchedules(ctx, "pl1")
+	if err != nil || len(list) != 1 || list[0].ID != "s1" || list[0].Cron != "0 0 3 * * *" || list[0].NextRunAt == nil {
+		t.Errorf("schedules: got %+v, %v", list, err)
+	}
+	off := false
+	if s, err := c.CreatePipelineSchedule(ctx, "pl1", JobScheduleInput{Cron: "0 3 * * *", Enabled: &off}); err != nil ||
+		s.ID != "s1" || body != `{"cron":"0 3 * * *","enabled":false}` {
+		t.Errorf("create: got %+v, %v; body %s", s, err, body)
+	}
+	if _, err := c.CreatePipelineSchedule(ctx, "pl1", JobScheduleInput{Cron: "bad"}); !errors.Is(err, ErrValidation) {
+		t.Errorf("bad cron: got %v, want ErrValidation", err)
+	}
+	on := true
+	if s, err := c.UpdatePipelineSchedule(ctx, "pl1", "s1", JobSchedulePatch{Enabled: &on}); err != nil ||
+		!s.Enabled || body != `{"enabled":true}` {
+		t.Errorf("update: got %+v, %v; body %s", s, err, body)
+	}
+	if err := c.DeletePipelineSchedule(ctx, "pl1", "s1"); err != nil {
+		t.Errorf("delete: %v", err)
+	}
+	if err := c.DeletePipelineSchedule(ctx, "pl1", "a/b"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("escaped id: got %v, want ErrNotFound", err)
 	}
 }
 
