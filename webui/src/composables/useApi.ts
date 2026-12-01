@@ -29,6 +29,7 @@ import {
 import type {
     JobScheduleInput,
     JobSchedulePatch,
+    Pipeline,
     PipelineDefaultsInput,
     PipelineInput,
     ProfileInput
@@ -264,8 +265,24 @@ export function useDeletePipeline() {
     })
 }
 
+// The pipeline with the given defaults set on its property nodes (null removes
+// one), as the server stores them.
+function withDefaults(p: Pipeline, properties: PipelineDefaultsInput['properties']): Pipeline {
+    const nodes = p.graph.nodes.map((n) => {
+        const name = n.settings.name
+        if (n.type !== 'property' || typeof name !== 'string' || !(name in properties)) return n
+        const settings = { ...n.settings }
+        const value = properties[name]
+        if (value === null) delete settings.default
+        else settings.default = value
+        return { ...n, settings }
+    })
+    return { ...p, graph: { ...p.graph, nodes } }
+}
+
 // Stores property defaults; refetches only that pipeline (the list shows no
-// defaults).
+// defaults). A success also writes them into the cached pipeline at once, so a
+// failed refetch does not bring back the old defaults.
 export function useSetPipelineDefaults() {
     const qc = useQueryClient()
     return useMutation({
@@ -276,6 +293,10 @@ export function useSetPipelineDefaults() {
             id: string
             properties: PipelineDefaultsInput['properties']
         }) => setPipelineDefaults(id, properties),
+        onSuccess: (_data, { id, properties }) =>
+            qc.setQueryData<Pipeline>(queryKeys.pipeline(id), (p) =>
+                p ? withDefaults(p, properties) : p
+            ),
         // Also after a failure, so the form shows what is stored again.
         onSettled: (_data, _err, { id }) =>
             qc.invalidateQueries({ queryKey: queryKeys.pipeline(id), exact: true })

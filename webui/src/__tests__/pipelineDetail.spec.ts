@@ -446,6 +446,28 @@ describe('Pipeline page', () => {
             expect((input.element as HTMLInputElement).value).toBe('/videos')
         })
 
+        it('keeps a saved value when the refetch after the save fails', async () => {
+            vi.mocked(api.setPipelineDefaults).mockResolvedValue(undefined)
+            vi.mocked(api.runPipeline).mockResolvedValue({
+                run: { ...done, status: 'waiting' },
+                reused: false
+            })
+            const w = await mountDetail()
+            await w.find('[data-test="prop-in"]').setValue('/videos')
+            const input = w.find('[data-test="prop-count"] input')
+            await input.setValue('5')
+            vi.mocked(api.getPipeline).mockRejectedValue(problem(500))
+            await input.trigger('blur')
+            await wait(600)
+            expect(api.setPipelineDefaults).toHaveBeenCalledTimes(1)
+            expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { in: '/videos', count: 5 })
+            expect(api.getPipeline).toHaveBeenCalledTimes(2)
+            expect((input.element as HTMLInputElement).value).toBe('5')
+            await w.find('[data-test="run-form"]').trigger('submit')
+            await flushPromises()
+            expect(api.runPipeline).toHaveBeenCalledWith('p1', { in: '/videos', count: 5 })
+        })
+
         it('shows the saved default after a reload', async () => {
             let stored = pipeline()
             vi.mocked(api.getPipeline).mockImplementation(async () => stored)

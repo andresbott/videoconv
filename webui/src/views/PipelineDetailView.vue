@@ -63,8 +63,10 @@ const setDefaultsKeepalive = useSetPipelineDefaultsKeepalive()
 const pipeline = computed(() => query.data.value)
 const runs = computed(() => runsQuery.data.value ?? [])
 
+// Only when there is no pipeline to show: a failed refetch keeps the page (and
+// the form) on the data already loaded.
 const loadError = computed(() => {
-    if (!query.isError.value) return ''
+    if (!query.isError.value || pipeline.value) return ''
     return apiErrorStatus(query.error.value) === 404
         ? 'This pipeline does not exist.'
         : apiErrorMessage(query.error.value)
