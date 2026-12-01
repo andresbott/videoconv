@@ -80,6 +80,13 @@ const refreshError = computed(() =>
     query.isError.value && pipeline.value ? pipelineRefreshError(query.error.value) : ''
 )
 
+// The shown pipeline was deleted (a refetch answered 404): the page keeps it,
+// with the notice, but nothing is sent for it any more (no run, no default).
+// usePipeline stops polling it; a later successful refetch clears this.
+const deleted = computed(
+    () => query.isError.value && !!pipeline.value && apiErrorStatus(query.error.value) === 404
+)
+
 const properties = computed<PipelineProperty[]>(() =>
     pipeline.value ? propertiesOf(pipeline.value.graph, typesQuery.data.value ?? []) : []
 )
@@ -160,6 +167,7 @@ function setValue(name: string, v: unknown, immediate = false) {
     const value = v === '' || v === null ? undefined : v
     values.value = { ...values.value, [name]: value }
     if (errors.value[name]) errors.value = { ...errors.value, [name]: '' }
+    if (deleted.value) return
     defaults.change(name, (value ?? null) as DefaultValue, immediate)
 }
 
@@ -195,7 +203,7 @@ onBeforeUnmount(() => {
 
 async function run() {
     const p = pipeline.value
-    if (!p) return
+    if (!p || deleted.value) return
     void defaults.flush()
     const missing = properties.value.filter((x) => values.value[x.name] === undefined)
     errors.value = Object.fromEntries(missing.map((x) => [x.name, 'A value is required']))
@@ -399,7 +407,7 @@ async function cancel(runId: string) {
                                     type="submit"
                                     label="Run"
                                     icon="pi pi-play"
-                                    :disabled="!pipeline.valid"
+                                    :disabled="!pipeline.valid || deleted"
                                     :loading="runPipeline.isPending.value"
                                     data-test="run-pipeline"
                                 />

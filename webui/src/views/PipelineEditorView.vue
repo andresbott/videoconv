@@ -85,6 +85,13 @@ const refreshError = computed(() =>
     query.isError.value && saved.value ? pipelineRefreshError(query.error.value) : ''
 )
 
+// The pipeline was deleted (a refetch answered 404): the canvas stays, with
+// the notice, but cannot be saved. usePipeline stops polling it; a later
+// successful refetch clears this.
+const deleted = computed(
+    () => query.isError.value && !!saved.value && apiErrorStatus(query.error.value) === 404
+)
+
 // Object keys sorted, so equal content gives the same snapshot whatever the
 // key order: the server answers settings and inputs with sorted keys, while
 // the canvas keeps the order they were built in.
@@ -317,6 +324,7 @@ function onDrop(e: DragEvent) {
 // --- Save ---
 
 async function save() {
+    if (deleted.value) return
     errors.value = {}
     saving.value = true
     const input = {
@@ -433,6 +441,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
                         icon="pi pi-save"
                         size="small"
                         :loading="saving"
+                        :disabled="deleted"
                         data-test="pipeline-save"
                         @click="save"
                     />

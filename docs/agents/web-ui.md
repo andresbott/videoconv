@@ -58,7 +58,10 @@ embeds its build into the Go binary. See [api.md](api.md) for the contract it co
   the loaded data (the rows, the Run form, the canvas with its unsaved changes) and show a small `warn` message
   (`data-test="refresh-error"`, above the table, the tabs or the canvas), not closable, which the next successful
   refetch clears: "Could not refresh the pipelines: …" on the list, and `pipelineRefreshError` on a pipeline ("This
-  pipeline no longer exists." on a `404`, otherwise "Could not refresh this pipeline: …").
+  pipeline no longer exists." on a `404`, otherwise "Could not refresh this pipeline: …"). A `404` on one pipeline
+  is final: `usePipeline` never retries it (other failures are retried once) and stops polling, and the page
+  (`deleted`) disables Run and the defaults autosave, the editor its Save; the loaded data and the notice stay, and a
+  mutation's invalidation still refetches it, so the page recovers if the pipeline exists again.
 - **A caller that needs every call's outcome uses `mutateAsync`**: `mutate`'s per-call callbacks fire for the latest
   call of the observer only.
 - **Views never parse errors themselves**; they call `apiError.ts`. A `422` maps to per-field messages through the

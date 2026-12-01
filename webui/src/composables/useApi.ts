@@ -34,6 +34,7 @@ import type {
     PipelineInput,
     ProfileInput
 } from '@/lib/api/types'
+import { apiErrorStatus } from '@/lib/apiError'
 import { hasActiveRuns, isActiveStatus } from '@/lib/jobs'
 
 // How often the runs are refetched while one is active, and a run's open log.
@@ -200,14 +201,22 @@ export function usePipelines() {
 }
 
 // One pipeline with its graph, problems and last run; polled every second
-// while that run is waiting or running, every 15 seconds otherwise.
+// while that run is waiting or running, every 15 seconds otherwise. A 404 is
+// final, as in useDirectories: never retried, and the polling stops (a
+// mutation's invalidation still refetches, so the page recovers if the
+// pipeline exists again). Any other failure is retried once.
 export function usePipeline(id: MaybeRefOrGetter<string>) {
     return useQuery({
         queryKey: computed(() => queryKeys.pipeline(toValue(id))),
         queryFn: () => getPipeline(toValue(id)),
         enabled: computed(() => toValue(id) !== ''),
-        refetchInterval: (query) =>
-            isActiveStatus(query.state.data?.lastRun?.status) ? JOB_RUNS_POLL_MS : IDLE_POLL_MS,
+        retry: (failures, err) => apiErrorStatus(err) !== 404 && failures < 1,
+        refetchInterval: (query) => {
+            if (apiErrorStatus(query.state.error) === 404) return false
+            return isActiveStatus(query.state.data?.lastRun?.status)
+                ? JOB_RUNS_POLL_MS
+                : IDLE_POLL_MS
+        },
         refetchIntervalInBackground: false
     })
 }

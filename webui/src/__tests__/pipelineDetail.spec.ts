@@ -486,18 +486,39 @@ describe('Pipeline page', () => {
             expect((input.element as HTMLInputElement).value).toBe('/videos')
         })
 
+        it('stops polling a deleted pipeline and blocks Run and the autosave', async () => {
+            const w = await mountDetail()
+            vi.mocked(api.getPipeline).mockRejectedValue(problem(404))
+            await wait(15000)
+            expect(api.getPipeline).toHaveBeenCalledTimes(2)
+            expect(w.find('[data-test="refresh-error"]').text()).toBe(
+                'This pipeline no longer exists.'
+            )
+            await wait(60000)
+            expect(api.getPipeline).toHaveBeenCalledTimes(2)
+            expect(w.find('[data-test="run-pipeline"]').attributes('disabled')).toBeDefined()
+            await w.find('[data-test="prop-in"]').setValue('/videos')
+            await wait(600)
+            expect(api.setPipelineDefaults).not.toHaveBeenCalled()
+            expect(w.find('[data-test="prop-count"]').exists()).toBe(true)
+        })
+
         it('says why a poll failed, and clears it on the next successful one', async () => {
             const w = await mountDetail()
-            vi.mocked(api.getPipeline).mockRejectedValueOnce(
-                problem(500, { detail: 'database is locked' })
-            )
+            // The poll fails, and so does its one retry a second later.
+            vi.mocked(api.getPipeline)
+                .mockRejectedValueOnce(problem(500, { detail: 'database is locked' }))
+                .mockRejectedValueOnce(problem(500, { detail: 'database is locked' }))
             await wait(15000)
+            expect(w.find('[data-test="refresh-error"]').exists()).toBe(false)
+            await wait(1000)
+            expect(api.getPipeline).toHaveBeenCalledTimes(3)
             expect(w.find('[data-test="refresh-error"]').text()).toBe(
                 'Could not refresh this pipeline: database is locked'
             )
             expect(w.find('[data-test="prop-count"]').exists()).toBe(true)
             await wait(15000)
-            expect(api.getPipeline).toHaveBeenCalledTimes(3)
+            expect(api.getPipeline).toHaveBeenCalledTimes(4)
             expect(w.find('[data-test="refresh-error"]').exists()).toBe(false)
         })
 

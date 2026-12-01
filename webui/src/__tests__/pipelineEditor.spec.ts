@@ -374,7 +374,10 @@ describe('Pipeline editor', () => {
     })
 
     it('keeps the canvas and the unsaved changes when a refetch fails, with a notice', async () => {
-        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        // setTimeout too: a failed refetch is retried once, a second later.
+        vi.useFakeTimers({
+            toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval']
+        })
         try {
             const w = await mountEditor()
             await type(w, '[data-test="pipeline-name"]', 'Renamed')
@@ -386,9 +389,9 @@ describe('Pipeline editor', () => {
             vi.mocked(api.getPipeline).mockRejectedValue(
                 problem(500, { detail: 'database is locked' })
             )
-            await vi.advanceTimersByTimeAsync(15000)
+            await vi.advanceTimersByTimeAsync(16000)
             await flushPromises()
-            expect(api.getPipeline).toHaveBeenCalledTimes(2)
+            expect(api.getPipeline).toHaveBeenCalledTimes(3)
             expect(w.find('[data-test="refresh-error"]').text()).toBe(
                 'Could not refresh this pipeline: database is locked'
             )
@@ -416,6 +419,26 @@ describe('Pipeline editor', () => {
                 'This pipeline no longer exists.'
             )
             expect(w.findAll('[data-node]')).toHaveLength(9)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('stops polling a deleted pipeline and disables Save', async () => {
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        try {
+            const w = await mountEditor()
+            vi.mocked(api.getPipeline).mockRejectedValue(problem(404))
+            await vi.advanceTimersByTimeAsync(15000)
+            await flushPromises()
+            expect(api.getPipeline).toHaveBeenCalledTimes(2)
+            await vi.advanceTimersByTimeAsync(60000)
+            await flushPromises()
+            expect(api.getPipeline).toHaveBeenCalledTimes(2)
+            expect(w.find('[data-test="refresh-error"]').text()).toBe(
+                'This pipeline no longer exists.'
+            )
+            expect(w.find('[data-test="pipeline-save"]').attributes('disabled')).toBeDefined()
         } finally {
             vi.useRealTimers()
         }
