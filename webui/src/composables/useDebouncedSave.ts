@@ -31,7 +31,9 @@ export interface DebouncedSaveOptions<C, V> {
  * skipped by the queue, so a page restored from the back/forward cache does not
  * send their older values after it. That send can race the batch already being
  * sent and, should that one land last, its older value wins. What is pending is
- * also flushed when the calling component unmounts. `busy(key)` tells
+ * also flushed when the calling component unmounts. `discard` drops what is
+ * pending and the batches still waiting their turn, without sending them (for
+ * a target that is gone); the batch being sent is left alone. `busy(key)` tells
  * (reactively) whether a key has a change pending or in a batch not settled
  * yet (for a key sent on `pagehide`, until that send settles).
  */
@@ -96,6 +98,13 @@ export function useDebouncedSave<C, V>(
         else timer = setTimeout(() => void flush(), opts.delay)
     }
 
+    /** Drops what is pending and the batches not started yet, sending nothing. */
+    function discard() {
+        stopTimer()
+        pending.value = {}
+        for (const batch of waiting) batch.skipped = true
+    }
+
     /** Whether key has a change pending or in a batch that has not settled. */
     function busy(key: string): boolean {
         return key in pending.value || inFlight.has(key)
@@ -129,5 +138,5 @@ export function useDebouncedSave<C, V>(
         onBeforeUnmount(() => window.removeEventListener('pagehide', onPageHide))
     }
 
-    return { change, flush, busy }
+    return { change, flush, discard, busy }
 }

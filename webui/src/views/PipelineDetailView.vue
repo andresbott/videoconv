@@ -158,6 +158,13 @@ watch(
     }
 )
 
+// A deleted pipeline takes no defaults: what was still to be saved when the
+// 404 landed is dropped, so no later flush (the debounce, leaving the page,
+// unmounting, unloading it) sends a save bound to fail.
+watch(deleted, (gone) => {
+    if (gone) defaults.discard()
+})
+
 onBeforeRouteLeave(() => void defaults.flush())
 onBeforeRouteUpdate(() => void defaults.flush())
 

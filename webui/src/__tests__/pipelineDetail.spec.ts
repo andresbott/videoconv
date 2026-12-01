@@ -677,6 +677,53 @@ describe('Pipeline page', () => {
             expect(w.find('[data-test="prop-count"]').exists()).toBe(true)
         })
 
+        describe('drops a change pending when the pipeline turns out deleted', () => {
+            /** Types a value, then the poll that lands before its save answers 404. */
+            async function typeThenDeleted() {
+                const w = await mountDetail()
+                vi.mocked(api.getPipeline).mockRejectedValue(problem(404))
+                await wait(14800)
+                await w.find('[data-test="prop-in"]').setValue('/videos')
+                await wait(300)
+                expect(api.getPipeline).toHaveBeenCalledTimes(2)
+                expect(w.find('[data-test="refresh-error"]').text()).toBe(
+                    'This pipeline no longer exists.'
+                )
+                return w
+            }
+
+            it('when the debounce ends', async () => {
+                await typeThenDeleted()
+                await wait(600)
+                expect(api.setPipelineDefaults).not.toHaveBeenCalled()
+                expect(document.body.textContent).not.toContain('The default could not be saved')
+            })
+
+            it('when the user leaves the page', async () => {
+                const w = await typeThenDeleted()
+                await w.vm.$router.push({ name: 'home' })
+                await flushPromises()
+                expect(api.setPipelineDefaults).not.toHaveBeenCalled()
+                expect(document.body.textContent).not.toContain('The default could not be saved')
+            })
+
+            it('when the page unmounts', async () => {
+                const w = await typeThenDeleted()
+                w.unmount()
+                await flushPromises()
+                expect(api.setPipelineDefaults).not.toHaveBeenCalled()
+            })
+
+            it('when the page is unloaded', async () => {
+                vi.mocked(api.setPipelineDefaultsKeepalive).mockResolvedValue(undefined)
+                await typeThenDeleted()
+                window.dispatchEvent(new Event('pagehide'))
+                await flushPromises()
+                expect(api.setPipelineDefaultsKeepalive).not.toHaveBeenCalled()
+                expect(api.setPipelineDefaults).not.toHaveBeenCalled()
+            })
+        })
+
         it('says why a poll failed, and clears it on the next successful one', async () => {
             const w = await mountDetail()
             // The poll fails, and so does its one retry a second later.

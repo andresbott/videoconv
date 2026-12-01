@@ -35,6 +35,39 @@ describe('useDebouncedSave', () => {
     let unmount: (() => void) | undefined
     afterEach(() => unmount?.())
 
+    it('discards what is pending and the waiting batches, leaving the one in flight', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        try {
+            const a = deferred()
+            const send = vi.fn<Send>().mockReturnValueOnce(a.promise).mockResolvedValue(undefined)
+            const sendOnPageHide = vi.fn<Send>().mockResolvedValue(undefined)
+            const { w, save } = setup(send, sendOnPageHide)
+
+            save.change('w', 'A', true) // A: in flight, hangs
+            await flushPromises()
+            save.change('x', 'B')
+            void save.flush() // B: waits behind A
+            save.change('y', 'Y') // pending, on the debounce
+
+            save.discard()
+            expect(save.busy('y')).toBe(false)
+            vi.advanceTimersByTime(600)
+            a.resolve()
+            await flushPromises()
+            expect(save.busy('w')).toBe(false)
+            expect(save.busy('x')).toBe(false)
+            void save.flush()
+            window.dispatchEvent(new Event('pagehide'))
+            w.unmount()
+            await flushPromises()
+            expect(send).toHaveBeenCalledTimes(1)
+            expect(send).toHaveBeenCalledWith('p1', { w: 'A' })
+            expect(sendOnPageHide).not.toHaveBeenCalled()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it('sends a batch waiting behind one in flight on pagehide, merged with what is pending', async () => {
         const a = deferred()
         const send = vi.fn<Send>().mockReturnValueOnce(a.promise).mockResolvedValue(undefined)
