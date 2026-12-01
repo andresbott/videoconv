@@ -112,7 +112,7 @@ const defaults = useDebouncedSave<string, DefaultValue>(
             toast.add({
                 severity: 'error',
                 summary: 'The default could not be saved',
-                detail: `${apiErrorMessage(err)} The field shows the saved default again.`,
+                detail: `${apiErrorMessage(err)} The change was not saved.`,
                 life: 5000
             })
     }

@@ -629,7 +629,7 @@ describe('Pipeline page', () => {
                 await wait(600)
                 expect(field(w).value).toBe('/stored')
                 expect(document.body.textContent).toContain('The default could not be saved')
-                expect(document.body.textContent).toContain('shows the saved default again')
+                expect(document.body.textContent).toContain('The change was not saved.')
             })
         })
     })
