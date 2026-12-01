@@ -271,9 +271,10 @@ const logRun = ref<JobRun | null>(null)
 const cancelingId = ref<string | null>(null)
 
 // A poll of the runs failed while runs are shown: say so above the table and
-// keep the rows. Cleared by the next successful poll.
+// keep the rows. Cleared by the next successful poll. A 404 says nothing here:
+// the pipeline was deleted, and the pipeline's notice already explains it.
 const runsRefreshError = computed(() =>
-    runsQuery.isError.value && runsQuery.data.value
+    runsQuery.isError.value && runsQuery.data.value && apiErrorStatus(runsQuery.error.value) !== 404
         ? `Could not refresh the runs: ${apiErrorMessage(runsQuery.error.value)}`
         : ''
 )

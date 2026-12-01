@@ -530,13 +530,23 @@ describe('Pipeline page', () => {
         it('stops polling a deleted pipeline and blocks Run and the autosave', async () => {
             const w = await mountDetail()
             vi.mocked(api.getPipeline).mockRejectedValue(problem(404))
+            vi.mocked(api.listPipelineRuns).mockRejectedValue(problem(404))
             await wait(15000)
             expect(api.getPipeline).toHaveBeenCalledTimes(2)
+            const runsCalls = vi.mocked(api.listPipelineRuns).mock.calls.length
             expect(w.find('[data-test="refresh-error"]').text()).toBe(
                 'This pipeline no longer exists.'
             )
             await wait(60000)
             expect(api.getPipeline).toHaveBeenCalledTimes(2)
+            // The runs answer 404 too: not retried, no longer polled, and no
+            // runs error on top of the pipeline's notice.
+            expect(api.listPipelineRuns).toHaveBeenCalledTimes(runsCalls)
+            await w.find('[data-test="tab-runs"]').trigger('click')
+            await flushPromises()
+            expect(w.find('[data-test="runs-refresh-error"]').exists()).toBe(false)
+            await w.find('[data-test="tab-run"]').trigger('click')
+            await flushPromises()
             expect(w.find('[data-test="run-pipeline"]').attributes('disabled')).toBeDefined()
             expect(w.find('[data-test="schedule-pipeline"]').attributes('disabled')).toBeDefined()
             await w.find('[data-test="prop-in"]').setValue('/videos')
@@ -869,7 +879,7 @@ describe('Pipeline page → runs polling', () => {
     beforeEach(() => {
         vi.resetAllMocks()
         document.body.innerHTML = ''
-        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
         vi.mocked(api.listNodeTypes).mockResolvedValue(nodeTypes)
         vi.mocked(api.getPipeline).mockResolvedValue(pipeline())
         vi.mocked(api.listPipelineRuns).mockResolvedValue([done])
@@ -879,10 +889,14 @@ describe('Pipeline page → runs polling', () => {
     it('keeps the runs and says so when a poll fails, until the next one succeeds', async () => {
         const w = await mountDetail('/pipelines/p1?tab=runs')
         expect(w.find('[data-test="runs-refresh-error"]').exists()).toBe(false)
-        vi.mocked(api.listPipelineRuns).mockRejectedValueOnce(
-            problem(500, { detail: 'database is locked' })
-        )
+        // The poll fails, and so does its one retry a second later.
+        vi.mocked(api.listPipelineRuns)
+            .mockRejectedValueOnce(problem(500, { detail: 'database is locked' }))
+            .mockRejectedValueOnce(problem(500, { detail: 'database is locked' }))
         await vi.advanceTimersByTimeAsync(15000)
+        await flushPromises()
+        expect(w.find('[data-test="runs-refresh-error"]').exists()).toBe(false)
+        await vi.advanceTimersByTimeAsync(1000)
         await flushPromises()
         expect(w.find('[data-test="runs-refresh-error"]').text()).toBe(
             'Could not refresh the runs: database is locked'
