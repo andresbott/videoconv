@@ -269,8 +269,8 @@ async function run() {
 
 // A dry run with the form's values, shown in its dialog: the one just queued,
 // or on a 200 the preview already in flight (with a toast, as it ran with the
-// values it was started with). The dialog is mounted
-// from its opening until it has closed, so the run stops polling then.
+// values it was started with). The dialog is mounted from its opening until it
+// has closed, so the run stops polling then.
 const previewPipeline = usePreviewPipeline()
 const previewOf = ref<{ pipelineId: string; runId: string } | null>(null)
 const previewVisible = ref(false)
@@ -291,6 +291,12 @@ async function preview() {
             detail: 'Showing the preview still running; preview again when it ends to use the current values.',
             life: 5000
         })
+}
+
+// Unmounts the dialog once it has closed, unless Preview reopened it during
+// its leave animation: the same dialog then shows the new preview.
+function previewHidden() {
+    if (!previewVisible.value) previewOf.value = null
 }
 
 // --- Schedules ---
@@ -542,7 +548,7 @@ async function cancel(runId: string) {
                 :pipeline-id="previewOf.pipelineId"
                 :run-id="previewOf.runId"
                 :title="pipeline.name"
-                @hidden="previewOf = null"
+                @hidden="previewHidden"
             />
             <FolderPickerDialog
                 v-model:visible="pickerVisible"

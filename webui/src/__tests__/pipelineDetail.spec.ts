@@ -6,6 +6,7 @@ import Toast from 'primevue/toast'
 import { useQueryClient, type QueryClient } from '@tanstack/vue-query'
 import { queryKeys } from '@/composables/useApi'
 import PipelineDetailView from '@/views/PipelineDetailView.vue'
+import PipelinePreviewDialog from '@/components/pipelines/PipelinePreviewDialog.vue'
 import type { Graph, JobRun, Pipeline } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
 import { mountWithApp, problem } from './helpers'
@@ -346,6 +347,31 @@ describe('Pipeline page', () => {
             expect(document.body.textContent).toContain(
                 'Showing the preview still running; preview again when it ends to use the current values.'
             )
+        })
+
+        it('keeps a reopened dialog when the closed one reports it has hidden', async () => {
+            vi.mocked(api.previewPipeline).mockResolvedValue({ run: previewRun, reused: false })
+            const w = await mountDetail()
+            await w.find('[data-test="prop-in"]').setValue('/videos')
+            await w.find('[data-test="preview-pipeline"]').trigger('click')
+            await flushPromises()
+            const dialog = w.findComponent(PipelinePreviewDialog)
+            // closed, then Preview again before the leave animation ended
+            dialog.vm.$emit('update:visible', false)
+            await w.find('[data-test="prop-in"]').setValue('/videos')
+            await w.find('[data-test="preview-pipeline"]').trigger('click')
+            await flushPromises()
+            expect(api.previewPipeline).toHaveBeenCalledTimes(2)
+            dialog.vm.$emit('hidden')
+            await flushPromises()
+            expect(w.findComponent(PipelinePreviewDialog).exists()).toBe(true)
+            expect(document.body.querySelector('[data-test="preview"]')).not.toBeNull()
+
+            // a close that ends unmounts it
+            w.findComponent(PipelinePreviewDialog).vm.$emit('update:visible', false)
+            w.findComponent(PipelinePreviewDialog).vm.$emit('hidden')
+            await flushPromises()
+            expect(w.findComponent(PipelinePreviewDialog).exists()).toBe(false)
         })
 
         it('asks for a property that has no value and no default', async () => {
