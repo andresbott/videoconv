@@ -61,8 +61,8 @@ coverage: ## gate per-package coverage of internal/ and libs/ on the cover profi
 		} \
 		END { exit fail }' $(COVER_PROFILE) -
 
-ui-test: ## run the web UI type check and unit tests (needs node)
-	@cd webui && npm test
+ui-test: ## run the web UI type check, unit tests and format check (needs node)
+	@cd webui && npm test && npm run format:check
 
 .PHONY: verify
 verify: ## run all checks; runs every check and fails if any fail

@@ -12,7 +12,7 @@ See [architecture.md](architecture.md) for the tiers the layers follow.
 | `make coverage` | the coverage gate on `coverage.out`; runs no tests, so run `make test` first |
 | `make lint` | `golangci-lint run` (v2; CI pins v2.13.2) |
 | `make spec-lint` | spectral on `docs/openapi/api-v0.yaml` with `.spectral.yaml`, failing on warnings |
-| `make ui-test` | `vue-tsc --noEmit` + `vitest run` in `webui/` |
+| `make ui-test` | `vue-tsc --noEmit` + `vitest run` + `prettier --check src/` (`npm run format:check`; fix with `npm run format`) in `webui/` |
 | `make verify` | `test` + `license-check` + `lint` + `coverage` + `spec-lint` + `ui-test`; runs every check, then fails if any failed; benchmarks are not part of it, run `make benchmark` |
 
 **Before calling work done run `make verify`, plus `make test-alldbs` when a store or migration changed.**

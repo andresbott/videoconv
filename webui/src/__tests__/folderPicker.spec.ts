@@ -29,7 +29,9 @@ const tree: Record<string, DirectoryListing> = {
 function serveTree() {
     vi.mocked(api.listDirectories).mockImplementation(async (path, hidden) => {
         if (path === '/etc') {
-            throw problem(422, { errors: [{ pointer: '/path', detail: 'outside the allowed folders' }] })
+            throw problem(422, {
+                errors: [{ pointer: '/path', detail: 'outside the allowed folders' }]
+            })
         }
         if (path === '/data/x.mkv') {
             throw problem(422, { errors: [{ pointer: '/path', detail: 'not a folder' }] })

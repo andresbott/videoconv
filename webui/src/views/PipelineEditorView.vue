@@ -98,7 +98,9 @@ const deleted = computed(
 function sortedKeys(_key: string, v: unknown) {
     if (!v || typeof v !== 'object' || Array.isArray(v)) return v
     return Object.fromEntries(
-        Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        Object.entries(v as Record<string, unknown>).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0
+        )
     )
 }
 
