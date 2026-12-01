@@ -46,7 +46,7 @@ already catalogued with a direction in `TODO.md`. Layering and decisions: [archi
 | Web UI settings: theme, light / dark / auto mode | Implemented, per device | `webui/src/views/settings/`; kept in `localStorage`, no user settings API |
 | Web UI settings: Profiles | Implemented | `webui/src/views/settings/ProfilesView.vue`, `components/profiles/ProfileDialog.vue`, `lib/profiles.ts`: list, create, edit, delete conversion profiles |
 | Web UI pipeline editor | Implemented, experimental | `webui/src/views/PipelineEditorView.vue` on `@vue-flow/core` (`/pipelines/:id/edit`): palette, canvas with typed sockets, a read-only panel of the selected node, an edit dialog (double click or **Edit**) for its settings and unwired inputs, the server's problems; runs happen from the pipeline page |
-| Web UI settings: Jobs | Implemented | `webui/src/views/settings/JobsView.vue`, `components/jobs/`, after aether's Tasks page: run now with progress, schedules, runs with cancel and log |
+| Web UI settings: Jobs | Implemented | `webui/src/views/settings/JobsView.vue`, `components/jobs/`, after aether's Tasks page: a Jobs tab (run now with progress, schedules) and a Runs tab (the runs with cancel and log), the tab in `?tab=jobs|runs` |
 | Web UI settings: About | Implemented | `webui/src/views/settings/AboutView.vue`: server version and commit |
 | Build metadata (`version`, `GET /info`) | Implemented | `app/metainfo`, set by goreleaser `-ldflags` |
 | Release: zips, debs, container image, UI zip | Implemented | goreleaser — [releasing.md](releasing.md) |
