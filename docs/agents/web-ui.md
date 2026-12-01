@@ -37,21 +37,28 @@ embeds its build into the Go binary. See [api.md](api.md) for the contract it co
   kept in `localStorage` (`useTheme`, applied in `main.ts` after PrimeVue
   installs, whose install would reset a swapped primary palette).
 - **The job runs poll only while one is active**: `useJobRuns` refetches every second while a run is waiting or
-  running, and stops when none is (the pipeline queries below poll slowly instead); a run's log polls only while its dialog is open. Query keys are a factory in
-  `useApi.ts`: `['info']`, and every jobs key starts with `jobs` (`['jobs']`, `['jobs','runs']`,
-  `['jobs','runs',id,'log']`); a schedule change refetches `['jobs']` alone. Profiles live under `['profiles']`; every
-  profile change refetches it. Pipelines live under `['pipelines']` (one pipeline is `['pipelines', id]`, so a pipeline
-  change invalidating the list covers it; saving property defaults refetches only `['pipelines', id]`, as the list
-  shows none); the node catalogue is `['pipeline-node-types']` and never goes stale. The server's folders are
-  `['fs', 'directories', path, hidden]`, refetched on every open of the folder picker. A
+  running, and stops when none is (the pipeline queries below poll slowly instead); a run's log polls only while its
+  dialog is open. Query keys are a factory in `useApi.ts`: `['info']`, and every jobs key starts with `jobs`
+  (`['jobs']`, `['jobs','runs']`, `['jobs','runs',id,'log']`); a schedule change refetches `['jobs']` alone. Profiles
+  live under `['profiles']`; every profile change refetches it. Pipelines live under `['pipelines']` (one pipeline is
+  `['pipelines', id]`, so a pipeline change invalidating the list covers it; saving property defaults refetches only
+  `['pipelines', id]`, as the list shows none); the node catalogue is `['pipeline-node-types']` and never goes stale.
+  The server's folders are `['fs', 'directories', path, hidden]`, refetched on every open of the folder picker. A
   pipeline's runs are `['jobs', 'runs', 'pipeline', id]`, under the runs key, so running or canceling (which
   invalidate `['jobs', 'runs']`) refetches them; they poll every second while one is active. The pipeline list
   and one pipeline carry each pipeline's `lastRun`, so they poll every second too while a `lastRun` they hold is
   waiting or running. Otherwise these three poll every 15 seconds (`IDLE_POLL_MS`), because `refetchOnWindowFocus`
   is off (`main.ts`) and a run started elsewhere (another tab, the CLI, a schedule) would never show on an open page;
-  like every poll, not while the tab is hidden (`refetchIntervalInBackground: false`). Running a pipeline also invalidates the list `['pipelines']` and that pipeline
-  `['pipelines', id]` (both `exact`; the Run form survives the refetch, as it resets only when the property names
-  or types change and otherwise only takes server defaults into fields with no edit in progress); canceling any run invalidates all of `['pipelines']`.
+  like every poll, not while the tab is hidden (`refetchIntervalInBackground: false`). Running a pipeline also
+  invalidates the list `['pipelines']` and that pipeline `['pipelines', id]` (both `exact`; the Run form survives the
+  refetch, as it resets only when the property names or types change and otherwise only takes server defaults into
+  fields with no edit in progress); canceling any run invalidates all of `['pipelines']`.
+- **A failed refetch never replaces what is shown.** The pipeline list and the editor show the full load error only
+  while nothing is loaded; when a poll (or any refetch) fails after a successful load they keep the loaded data (the
+  rows, the canvas with its unsaved changes) and show a small `warn` message (`data-test="refresh-error"`) above it,
+  which the next successful refetch clears: "Could not refresh the pipelines: …" on the list, and
+  `pipelineRefreshError` in the editor ("This pipeline no longer exists." on a `404`, otherwise "Could not refresh
+  this pipeline: …").
 - **A caller that needs every call's outcome uses `mutateAsync`**: `mutate`'s per-call callbacks fire for the latest
   call of the observer only.
 - **Views never parse errors themselves**; they call `apiError.ts`. A `422` maps to per-field messages through the

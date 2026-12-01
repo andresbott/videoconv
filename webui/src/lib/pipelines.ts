@@ -5,6 +5,7 @@
 // The server is the authority on validity: canConnect only spares the user
 // wires the server would flag anyway.
 
+import { apiErrorMessage, apiErrorStatus } from '@/lib/apiError'
 import type { Graph, GraphProblem, NodePort, NodeSetting, NodeType } from '@/lib/api/types'
 
 export interface XY {
@@ -366,6 +367,16 @@ export function runErrorsByProperty(fields: Record<string, string>): Record<stri
             return name === undefined ? [] : [[name, msg]]
         })
     )
+}
+
+/**
+ * The notice of a pipeline page (or editor) whose refetch failed while it still
+ * shows the pipeline loaded before: a 404 means it was deleted elsewhere.
+ */
+export function pipelineRefreshError(err: unknown): string {
+    return apiErrorStatus(err) === 404
+        ? 'This pipeline no longer exists.'
+        : `Could not refresh this pipeline: ${apiErrorMessage(err)}`
 }
 
 /** The name of a copy of `name` that none of `taken` has: "X (copy)", "X (copy 2)", … */

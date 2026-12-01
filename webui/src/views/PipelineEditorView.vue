@@ -26,6 +26,7 @@ import {
     nodeTitle,
     NODE_TYPE_MIME,
     outputsOf,
+    pipelineRefreshError,
     problemsByElement,
     toFlow,
     type Candidate,
@@ -70,12 +71,19 @@ const saving = ref(false)
 const flow = shallowRef<VueFlowStore>()
 const canvas = ref<HTMLElement>()
 
+// Only when there is no pipeline to edit: a failed refetch (the idle poll)
+// keeps the canvas, with its unsaved changes, and shows refreshError above it.
 const loadError = computed(() => {
-    if (!query.isError.value) return ''
+    if (!query.isError.value || saved.value) return ''
     return apiErrorStatus(query.error.value) === 404
         ? 'This pipeline does not exist.'
         : apiErrorMessage(query.error.value)
 })
+
+// Cleared by the next successful refetch.
+const refreshError = computed(() =>
+    query.isError.value && saved.value ? pipelineRefreshError(query.error.value) : ''
+)
 
 // Object keys sorted, so equal content gives the same snapshot whatever the
 // key order: the server answers settings and inputs with sorted keys, while
@@ -432,11 +440,27 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
             </template>
         </header>
 
-        <Message v-if="loadError" severity="error" :closable="false" class="load-error">
+        <Message
+            v-if="loadError"
+            severity="error"
+            :closable="false"
+            class="load-error"
+            data-test="load-error"
+        >
             {{ loadError }}
         </Message>
 
-        <div v-else-if="saved" class="editor-body">
+        <Message
+            v-if="refreshError"
+            severity="warn"
+            :closable="false"
+            class="refresh-error"
+            data-test="refresh-error"
+        >
+            {{ refreshError }}
+        </Message>
+
+        <div v-if="saved" class="editor-body">
             <aside class="side left">
                 <NodePalette :types="types" @add="addNode" />
             </aside>
@@ -561,6 +585,10 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
 }
 .load-error {
     margin: 1rem;
+}
+.refresh-error {
+    flex-shrink: 0;
+    margin: 0.5rem 1rem;
 }
 
 .editor-body {

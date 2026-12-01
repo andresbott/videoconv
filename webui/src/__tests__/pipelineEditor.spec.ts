@@ -373,6 +373,62 @@ describe('Pipeline editor', () => {
         }
     })
 
+    it('keeps the canvas and the unsaved changes when a refetch fails, with a notice', async () => {
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        try {
+            const w = await mountEditor()
+            await type(w, '[data-test="pipeline-name"]', 'Renamed')
+            await w.find('[data-test="palette-item-property"]').trigger('click')
+            await flushPromises()
+            const canvas = w.find('[data-test="vue-flow"]').element
+            expect(w.find('[data-test="refresh-error"]').exists()).toBe(false)
+
+            vi.mocked(api.getPipeline).mockRejectedValue(
+                problem(500, { detail: 'database is locked' })
+            )
+            await vi.advanceTimersByTimeAsync(15000)
+            await flushPromises()
+            expect(api.getPipeline).toHaveBeenCalledTimes(2)
+            expect(w.find('[data-test="refresh-error"]').text()).toBe(
+                'Could not refresh this pipeline: database is locked'
+            )
+            // the same canvas, with the edits and the selection
+            expect(w.find('[data-test="vue-flow"]').element).toBe(canvas)
+            expect(w.findAll('[data-node]')).toHaveLength(10)
+            expect(w.find('[data-test="node-details"]').exists()).toBe(true)
+            expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+            expect((w.find('[data-test="pipeline-name"]').element as HTMLInputElement).value).toBe(
+                'Renamed'
+            )
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('says a pipeline that was deleted elsewhere no longer exists, keeping the canvas', async () => {
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        try {
+            const w = await mountEditor()
+            vi.mocked(api.getPipeline).mockRejectedValue(problem(404))
+            await vi.advanceTimersByTimeAsync(15000)
+            await flushPromises()
+            expect(w.find('[data-test="refresh-error"]').text()).toBe(
+                'This pipeline no longer exists.'
+            )
+            expect(w.findAll('[data-node]')).toHaveLength(9)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('shows the load error when the first load fails', async () => {
+        vi.mocked(api.getPipeline).mockRejectedValue(problem(404))
+        const w = await mountEditor()
+        expect(w.find('[data-test="load-error"]').text()).toBe('This pipeline does not exist.')
+        expect(w.find('[data-test="vue-flow"]').exists()).toBe(false)
+        expect(w.find('[data-test="refresh-error"]').exists()).toBe(false)
+    })
+
     it('loads a default changed elsewhere, which keeps updatedAt, and saves it', async () => {
         // A running pipeline is polled every second: the refetch brings the new default.
         vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })

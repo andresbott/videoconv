@@ -33,7 +33,17 @@ const duplicate = useDuplicatePipeline()
 const runPipeline = useRunPipeline()
 
 const pipelines = computed(() => query.data.value ?? [])
-const loadError = computed(() => (query.isError.value ? apiErrorMessage(query.error.value) : ''))
+// Only when there is no list to show: a failed refetch (the idle poll) keeps
+// the rows already loaded and shows refreshError above them until the next
+// successful one.
+const loadError = computed(() =>
+    query.isError.value && !query.data.value ? apiErrorMessage(query.error.value) : ''
+)
+const refreshError = computed(() =>
+    query.isError.value && query.data.value
+        ? `Could not refresh the pipelines: ${apiErrorMessage(query.error.value)}`
+        : ''
+)
 
 const summary = computed(() => {
     const n = pipelines.value.length
@@ -162,7 +172,18 @@ function askDelete(p: PipelineListItem) {
             />
         </header>
 
-        <Message v-if="loadError" severity="error" :closable="false">{{ loadError }}</Message>
+        <Message
+            v-if="refreshError"
+            severity="warn"
+            :closable="false"
+            class="refresh-error"
+            data-test="refresh-error"
+        >
+            {{ refreshError }}
+        </Message>
+        <Message v-if="loadError" severity="error" :closable="false" data-test="load-error">
+            {{ loadError }}
+        </Message>
         <div v-else class="table-card">
             <table class="pipelines-table">
                 <thead>
@@ -302,6 +323,9 @@ function askDelete(p: PipelineListItem) {
 .page-sub {
     margin: 0.35rem 0 0;
     color: var(--app-text-muted);
+}
+.refresh-error {
+    margin-bottom: 1rem;
 }
 .table-card {
     background: var(--app-panel);

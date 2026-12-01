@@ -402,6 +402,32 @@ describe('Home → Pipelines → run status', () => {
         expect(api.listPipelines).toHaveBeenCalledTimes(calls + 1)
     })
 
+    it('keeps the rows when a refetch fails after a successful load, with a notice', async () => {
+        vi.mocked(api.listPipelines)
+            .mockResolvedValueOnce([good, bad])
+            .mockRejectedValue(problem(500, { detail: 'database is locked' }))
+        const w = await mountWithApp(Host)
+        expect(w.find('[data-test="refresh-error"]').exists()).toBe(false)
+
+        await vi.advanceTimersByTimeAsync(15000)
+        await flushPromises()
+        expect(api.listPipelines).toHaveBeenCalledTimes(2)
+        expect(w.find('[data-test="pipeline-a1"]').exists()).toBe(true)
+        expect(w.find('[data-test="pipeline-b2"]').exists()).toBe(true)
+        expect(w.find('[data-test="load-error"]').exists()).toBe(false)
+        expect(w.find('[data-test="refresh-error"]').text()).toBe(
+            'Could not refresh the pipelines: database is locked'
+        )
+    })
+
+    it('shows the load error when the first load fails', async () => {
+        vi.mocked(api.listPipelines).mockRejectedValue(problem(500, { detail: 'boom' }))
+        const w = await mountWithApp(Host)
+        expect(w.find('[data-test="load-error"]').text()).toBe('boom')
+        expect(w.find('.pipelines-table').exists()).toBe(false)
+        expect(w.find('[data-test="refresh-error"]').exists()).toBe(false)
+    })
+
     it('shows a queued run and refetches the list after a run', async () => {
         vi.mocked(api.listPipelines)
             .mockResolvedValueOnce([good])
