@@ -35,6 +35,8 @@ const (
 	DefaultHistorySize = 100
 	// MaxSchedulesPerJob caps the schedules of one job.
 	MaxSchedulesPerJob = 5
+	// MaxSchedulesPerPipeline caps the schedules of one pipeline.
+	MaxSchedulesPerPipeline = 5
 )
 
 var (
@@ -44,11 +46,12 @@ var (
 	// history.
 	ErrRunNotFound = errors.New("job run not found")
 	// ErrScheduleNotFound is returned for a schedule that does not exist, or
-	// belongs to another job.
+	// belongs to another job or pipeline.
 	ErrScheduleNotFound = errors.New("job schedule not found")
 	// ErrQueueFull is returned when no more runs may wait.
 	ErrQueueFull = errors.New("job queue is full")
-	// ErrTooManySchedules is returned by a create past MaxSchedulesPerJob.
+	// ErrTooManySchedules is returned by a create past MaxSchedulesPerJob, or
+	// past MaxSchedulesPerPipeline for a pipeline.
 	ErrTooManySchedules = fmt.Errorf("a job has at most %d schedules", MaxSchedulesPerJob)
 )
 

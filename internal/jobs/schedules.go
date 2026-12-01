@@ -20,6 +20,9 @@ const MaxCronLen = 100
 type Schedule struct {
 	ID  string
 	Job string
+	// Pipeline is the id of the pipeline a schedule of PipelineJob runs;
+	// empty for the other jobs.
+	Pipeline string
 	// Cron is the stored 6-field form (seconds first).
 	Cron    string
 	Enabled bool
@@ -68,30 +71,8 @@ func (s *Service) CreateSchedule(ctx context.Context, job string, in ScheduleInp
 	if err := s.checkJob(job); err != nil {
 		return Schedule{}, err
 	}
-	cron, err := validateCron(in.Cron)
-	if err != nil {
-		return Schedule{}, err
-	}
-	s.schedMu.Lock()
-	defer s.schedMu.Unlock()
-	owned, err := s.schedules(ctx)
-	if err != nil {
-		return Schedule{}, err
-	}
-	n := 0
-	for _, sc := range owned {
-		if sc.Job == job {
-			n++
-		}
-	}
-	if n >= MaxSchedulesPerJob {
-		return Schedule{}, ErrTooManySchedules
-	}
-	info, err := s.sched.Create(ctx, schedule.Schedule{TaskName: job, Cron: cron, Enabled: in.Enabled})
-	if err != nil {
-		return Schedule{}, fmt.Errorf("create schedule: %w", err)
-	}
-	return toSchedule(info), nil
+	return s.createSchedule(ctx, schedule.Schedule{TaskName: job, Cron: in.Cron, Enabled: in.Enabled},
+		MaxSchedulesPerJob, func(sc Schedule) bool { return sc.Job == job })
 }
 
 // UpdateSchedule changes the cron expression or the enabled flag of one of
@@ -100,6 +81,50 @@ func (s *Service) UpdateSchedule(ctx context.Context, job, id string, p Schedule
 	if err := s.checkJob(job); err != nil {
 		return Schedule{}, err
 	}
+	return s.updateSchedule(ctx, id, p, jobOwns(job))
+}
+
+// DeleteSchedule deletes one of the job's schedules. Runs it queued already
+// are not affected.
+func (s *Service) DeleteSchedule(ctx context.Context, job, id string) error {
+	if err := s.checkJob(job); err != nil {
+		return err
+	}
+	return s.deleteSchedule(ctx, id, jobOwns(job))
+}
+
+// createSchedule stores sch, its cron validated, unless max schedules that
+// counts already exist.
+func (s *Service) createSchedule(ctx context.Context, sch schedule.Schedule, maxN int, counts func(Schedule) bool) (Schedule, error) {
+	cron, err := validateCron(sch.Cron)
+	if err != nil {
+		return Schedule{}, err
+	}
+	sch.Cron = cron
+	s.schedMu.Lock()
+	defer s.schedMu.Unlock()
+	all, err := s.schedules(ctx)
+	if err != nil {
+		return Schedule{}, err
+	}
+	n := 0
+	for _, sc := range all {
+		if counts(sc) {
+			n++
+		}
+	}
+	if n >= maxN {
+		return Schedule{}, ErrTooManySchedules
+	}
+	info, err := s.sched.Create(ctx, sch)
+	if err != nil {
+		return Schedule{}, fmt.Errorf("create schedule: %w", err)
+	}
+	return toSchedule(info), nil
+}
+
+// updateSchedule applies p to the schedule id names when owns accepts it.
+func (s *Service) updateSchedule(ctx context.Context, id string, p SchedulePatch, owns func(schedule.ScheduleInfo) bool) (Schedule, error) {
 	var cron string
 	if p.Cron != nil {
 		c, err := validateCron(*p.Cron)
@@ -111,11 +136,12 @@ func (s *Service) UpdateSchedule(ctx context.Context, job, id string, p Schedule
 
 	s.schedMu.Lock()
 	defer s.schedMu.Unlock()
-	info, err := s.jobSchedule(ctx, job, id)
+	info, err := s.ownedSchedule(ctx, id, owns)
 	if err != nil {
 		return Schedule{}, err
 	}
-	// tempo's Update replaces the whole schedule: start from the stored one
+	// tempo's Update replaces the whole schedule (params included): start
+	// from the stored one
 	upd := info.Schedule
 	if p.Cron != nil {
 		upd.Cron = cron
@@ -133,15 +159,11 @@ func (s *Service) UpdateSchedule(ctx context.Context, job, id string, p Schedule
 	return toSchedule(out), nil
 }
 
-// DeleteSchedule deletes one of the job's schedules. Runs it queued already
-// are not affected.
-func (s *Service) DeleteSchedule(ctx context.Context, job, id string) error {
-	if err := s.checkJob(job); err != nil {
-		return err
-	}
+// deleteSchedule deletes the schedule id names when owns accepts it.
+func (s *Service) deleteSchedule(ctx context.Context, id string, owns func(schedule.ScheduleInfo) bool) error {
 	s.schedMu.Lock()
 	defer s.schedMu.Unlock()
-	info, err := s.jobSchedule(ctx, job, id)
+	info, err := s.ownedSchedule(ctx, id, owns)
 	if err != nil {
 		return err
 	}
@@ -153,6 +175,11 @@ func (s *Service) DeleteSchedule(ctx context.Context, job, id string) error {
 		return fmt.Errorf("delete schedule: %w", err)
 	}
 	return nil
+}
+
+// jobOwns accepts the schedules of job.
+func jobOwns(job string) func(schedule.ScheduleInfo) bool {
+	return func(info schedule.ScheduleInfo) bool { return info.TaskName == job }
 }
 
 func (s *Service) checkJob(job string) error {
@@ -181,9 +208,9 @@ func (s *Service) schedules(ctx context.Context) ([]Schedule, error) {
 	return out, nil
 }
 
-// jobSchedule returns the schedule id names when it is a schedule of job;
-// anything else is ErrScheduleNotFound.
-func (s *Service) jobSchedule(ctx context.Context, job, id string) (schedule.ScheduleInfo, error) {
+// ownedSchedule returns the schedule id names when owns accepts it; anything
+// else is ErrScheduleNotFound.
+func (s *Service) ownedSchedule(ctx context.Context, id string, owns func(schedule.ScheduleInfo) bool) (schedule.ScheduleInfo, error) {
 	uid, err := uuid.Parse(id)
 	if err != nil {
 		return schedule.ScheduleInfo{}, ErrScheduleNotFound
@@ -195,7 +222,7 @@ func (s *Service) jobSchedule(ctx context.Context, job, id string) (schedule.Sch
 	if err != nil {
 		return schedule.ScheduleInfo{}, fmt.Errorf("read schedule: %w", err)
 	}
-	if info.TaskName != job {
+	if !owns(info) {
 		return schedule.ScheduleInfo{}, ErrScheduleNotFound
 	}
 	return info, nil
@@ -234,6 +261,9 @@ func toSchedule(info schedule.ScheduleInfo) Schedule {
 		Enabled:   info.Enabled,
 		CreatedAt: utc(info.CreatedAt).Truncate(time.Microsecond),
 		UpdatedAt: utc(info.UpdatedAt).Truncate(time.Microsecond),
+	}
+	if info.TaskName == PipelineJob {
+		sc.Pipeline = pipelineIDOf(info.Params)
 	}
 	if info.NextFireAt != nil {
 		sc.NextRunAt = info.NextFireAt.UTC()

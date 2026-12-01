@@ -79,8 +79,13 @@ func pipelineOf(t tempo.TaskInfo) string {
 	if t.Name != PipelineJob {
 		return ""
 	}
+	return pipelineIDOf(t.Params)
+}
+
+// pipelineIDOf returns the pipeline id of PipelineJob params, or "".
+func pipelineIDOf(params []byte) string {
 	var p pipelineParams
-	if err := json.Unmarshal(t.Params, &p); err != nil {
+	if err := json.Unmarshal(params, &p); err != nil {
 		return ""
 	}
 	return p.Pipeline

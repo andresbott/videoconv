@@ -79,7 +79,8 @@ and nothing else, so `updated_at` stays.
 
 `internal/jobs` owns two tables it never writes itself: tempo's `dbqueue` keeps the runs in `tempo_tasks` and
 `dbschedule` the schedules in `tempo_schedules`, each migrated by its own `New` (fixed names). The module reaches
-them only through tempo's runner and scheduler; runs take no params. Runs are mirrored, not queried: the queue lives
+them only through tempo's runner and scheduler. Only the hidden `pipeline` job uses params: a run's hold
+`{pipeline, properties}`, a schedule's (`tempo_schedules.params`) `{pipeline}`, which a fire hands to its run. Runs are mirrored, not queried: the queue lives
 in memory and is recovered from `tempo_tasks` at startup, where a run that was running when the process died is
 marked `failed`. Run logs are not in the database but in `Jobs.LogDir`, one JSON Lines file per run, deleted with the
 run when the history is trimmed.

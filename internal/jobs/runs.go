@@ -89,12 +89,18 @@ func (s *Service) enqueue(job string, params []byte, same func(tempo.TaskInfo) b
 }
 
 // fireEnqueuer is what the scheduler enqueues through: each fire goes through
-// enqueue's per-job check, so a fire while the job's run is still going is
-// skipped (logged by the scheduler) instead of piling up.
+// enqueue's check, so a fire while the job's run is still going (for
+// PipelineJob, a run of the same pipeline) is skipped (logged by the
+// scheduler) instead of piling up. The schedule's params go to the run.
 type fireEnqueuer struct{ s *Service }
 
-func (f fireEnqueuer) AddRaw(job string, _ []byte) (uuid.UUID, bool, error) {
-	info, reused, err := f.s.enqueue(job, nil, func(tempo.TaskInfo) bool { return true })
+func (f fireEnqueuer) AddRaw(job string, params []byte) (uuid.UUID, bool, error) {
+	same := func(tempo.TaskInfo) bool { return true }
+	if job == PipelineJob {
+		id := pipelineIDOf(params)
+		same = func(t tempo.TaskInfo) bool { return pipelineOf(t) == id }
+	}
+	info, reused, err := f.s.enqueue(job, params, same)
 	return info.ID, reused, err
 }
 

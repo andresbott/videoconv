@@ -56,7 +56,7 @@ process"; follow them rather than inventing another scheme.
 
 | Layer | Where | Protects |
 |---|---|---|
-| Modules | `internal/jobs/…_test.go` | business rules and persistence on every db: the example job's steps, failing and cancelled runs, coalesced triggers and schedule fires, the queue limit, schedule validation, runs surviving a restart, shutdown stopping a running run |
+| Modules | `internal/jobs/…_test.go` | business rules and persistence on every db: the example job's steps, failing and cancelled runs, coalesced triggers and schedule fires, pipeline schedules (fires that run their pipeline, per-pipeline coalescing, ownership, the cap, bulk delete), the queue limit, schedule validation, runs surviving a restart, shutdown stopping a running run |
 | Router | `app/router/*_test.go` | the real jobs module on one SQLite file, no mocks: request ids, the problem log, client ip, `404` vs `405`, UI catch-all, identity headers ignored |
 | Contract | `app/router/openapi_test.go` | spec ⇄ routes coverage and response schemas ([api.md](api.md)) |
 | Client | `app/router/client_test.go`, `libs/client` | `libs/client` against the real router; client error decoding |
