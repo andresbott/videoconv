@@ -22,7 +22,7 @@ const defaultSetting = "default"
 // the property's type is a *ValidationError on "properties/<name>", and then
 // nothing is stored.
 func (s *Service) SetDefaults(ctx context.Context, id string, values map[string]any) error {
-	reg, err := newRegistry(newRecorder())
+	reg, err := newRegistry(newExecEnv(false))
 	if err != nil {
 		return err
 	}

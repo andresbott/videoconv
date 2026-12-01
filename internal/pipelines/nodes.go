@@ -14,11 +14,15 @@ import (
 // streamFile is the stream type of video items.
 const streamFile = "file"
 
-// video is the item flowing through a pipeline.
+// video is the item flowing through a pipeline: the file it comes from
+// (Source), the name and tags its output gets, and its media as predicted so
+// far.
 type video struct {
-	Name string
-	Tags []string
-	Ext  string
+	Name   string
+	Tags   []string
+	Ext    string
+	Source string
+	Media  Media
 }
 
 // NodeType is a node type over video items.
@@ -50,6 +54,40 @@ func (r *recorder) outputs() []string {
 	return slices.Clone(r.out)
 }
 
+// fileLog collects the files a preview finds or plans.
+type fileLog struct {
+	mu    sync.Mutex
+	files []PreviewFile
+}
+
+func (l *fileLog) add(f PreviewFile) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.files = append(l.files, f)
+}
+
+func (l *fileLog) list() []PreviewFile {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.files)
+}
+
+// execEnv is what the nodes of one run or preview share. In a run the sinks
+// record what they write in written; in a preview (preview true) nothing is
+// written: sources log their items in inputs and sinks log the files they
+// would write in planned, keeping the run's repeated-path check in seen.
+type execEnv struct {
+	preview bool
+	written *recorder
+	seen    *recorder
+	inputs  *fileLog
+	planned *fileLog
+}
+
+func newExecEnv(preview bool) *execEnv {
+	return &execEnv{preview: preview, written: newRecorder(), seen: newRecorder(), inputs: &fileLog{}, planned: &fileLog{}}
+}
+
 var fileIn = fg.Port{Name: "in", Label: "In", Type: streamFile, Stream: true}
 var fileOut = fg.Port{Name: "out", Label: "Out", Type: streamFile, Stream: true}
 
@@ -75,7 +113,7 @@ func str(m map[string]any, k string) string {
 	return s
 }
 
-func loadFolder() NodeType {
+func loadFolder(env *execEnv) NodeType {
 	return NodeType{
 		ID: "mock.load_folder", Label: "Load videos from folder", Category: "Sources", Role: fg.RoleSource,
 		Inputs:  []fg.Port{{Name: "folder", Label: "Folder", Type: string(fg.Path)}},
@@ -85,10 +123,15 @@ func loadFolder() NodeType {
 		},
 		Emit: func(_ context.Context, nc fg.NodeContext) ([]video, error) {
 			files := textList(nc.Settings["files"])
+			folder := str(nc.Values, "folder")
 			items := make([]video, 0, len(files))
 			for _, f := range files {
 				ext := path.Ext(f)
-				items = append(items, video{Name: strings.TrimSuffix(f, ext), Ext: ext})
+				v := video{Name: strings.TrimSuffix(f, ext), Ext: ext, Source: path.Join(folder, f), Media: mockMedia(f)}
+				if env.preview {
+					env.inputs.add(PreviewFile{Path: v.Source, Media: v.Media})
+				}
+				items = append(items, v)
 			}
 			return items, nil
 		},
@@ -109,6 +152,7 @@ func reencode() NodeType {
 				tag = str(nc.Settings, "quality")
 			}
 			v.Tags = append(slices.Clone(v.Tags), tag)
+			v.Media = v.Media.reencoded(str(nc.Settings, "quality"))
 			return v, nil
 		},
 	}
@@ -122,13 +166,15 @@ func container() NodeType {
 			{Name: "container", Label: "Container", Kind: fg.KindSelect, Options: []string{"mp4", "mkv"}, Default: "mp4"},
 		},
 		Process: func(_ context.Context, nc fg.NodeContext, v video) (video, error) {
-			v.Ext = "." + str(nc.Settings, "container")
+			c := str(nc.Settings, "container")
+			v.Ext = "." + c
+			v.Media = v.Media.remuxed(c)
 			return v, nil
 		},
 	}
 }
 
-func saveFolder(rec *recorder) NodeType {
+func saveFolder(env *execEnv) NodeType {
 	return NodeType{
 		ID: "mock.save_folder", Label: "Save to folder", Category: "Outputs", Role: fg.RoleSink,
 		Inputs: []fg.Port{fileIn, {Name: "folder", Label: "Folder", Type: string(fg.Path)}},
@@ -143,15 +189,23 @@ func saveFolder(rec *recorder) NodeType {
 			name := strings.NewReplacer(
 				"{name}", v.Name, "{tags}", tags, "{ext}", strings.TrimPrefix(v.Ext, "."),
 			).Replace(str(nc.Settings, "pattern"))
-			return rec.record(path.Join(str(nc.Values, "folder"), name))
+			p := path.Join(str(nc.Values, "folder"), name)
+			if !env.preview {
+				return env.written.record(p)
+			}
+			if err := env.seen.record(p); err != nil {
+				return err
+			}
+			env.planned.add(PreviewFile{Path: p, Source: v.Source, Media: v.Media})
+			return nil
 		},
 	}
 }
 
-func catalogue(rec *recorder) []NodeType {
+func catalogue(env *execEnv) []NodeType {
 	return []NodeType{
 		fg.PropertyNodeType[video](PropertyType, "Property", fg.Text),
-		loadFolder(), reencode(), container(), saveFolder(rec),
+		loadFolder(env), reencode(), container(), saveFolder(env),
 	}
 }
 
@@ -160,4 +214,4 @@ func catalogue(rec *recorder) []NodeType {
 const PropertyType = "property"
 
 // Catalogue returns the node types: the property type, then the mock types.
-func Catalogue() []NodeType { return catalogue(newRecorder()) }
+func Catalogue() []NodeType { return catalogue(newExecEnv(false)) }

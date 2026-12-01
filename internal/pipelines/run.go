@@ -40,13 +40,13 @@ func toGraph(doc Document) fg.Graph {
 	return g
 }
 
-func newRegistry(rec *recorder) (*fg.Registry[video], error) {
-	return fg.NewRegistry(catalogue(rec)...)
+func newRegistry(env *execEnv) (*fg.Registry[video], error) {
+	return fg.NewRegistry(catalogue(env)...)
 }
 
 // problems validates doc against the catalogue; pointers get the /graph prefix.
 func problems(doc Document) []Problem {
-	reg, err := newRegistry(newRecorder())
+	reg, err := newRegistry(newExecEnv(false))
 	if err != nil {
 		return []Problem{{Pointer: "/graph", Msg: err.Error()}}
 	}
@@ -61,17 +61,46 @@ func problems(doc Document) []Problem {
 // return a *flowgraph.InvalidGraphError. Each run records its outputs in its
 // own recorder, so parallel runs share no state.
 func RunDocument(ctx context.Context, doc Document, props map[string]any) (RunResult, error) {
-	rec := newRecorder()
-	reg, err := newRegistry(rec)
+	env := newExecEnv(false)
+	errs, err := runEnv(ctx, env, doc, props)
+	return RunResult{Outputs: env.written.outputs(), Errors: errs}, err
+}
+
+// PreviewFile is a file a preview found (an input) or would write (an
+// output). Source is the input an output comes from; inputs have none.
+type PreviewFile struct {
+	Path, Source string
+	Media        Media
+}
+
+// PreviewResult is what a preview found: the input files, the files the run
+// would write, with their predicted media, and the failed items.
+type PreviewResult struct {
+	Inputs, Outputs []PreviewFile
+	Errors          []ItemError
+}
+
+// PreviewDocument runs doc with the given property values in preview mode:
+// no node writes anything, the sources log their inputs and the sinks the
+// outputs they would write. Errors are those of RunDocument.
+func PreviewDocument(ctx context.Context, doc Document, props map[string]any) (PreviewResult, error) {
+	env := newExecEnv(true)
+	errs, err := runEnv(ctx, env, doc, props)
+	return PreviewResult{Inputs: env.inputs.list(), Outputs: env.planned.list(), Errors: errs}, err
+}
+
+// runEnv runs doc on the catalogue of env and returns the failed items.
+func runEnv(ctx context.Context, env *execEnv, doc Document, props map[string]any) ([]ItemError, error) {
+	reg, err := newRegistry(env)
 	if err != nil {
-		return RunResult{}, err
+		return nil, err
 	}
 	rep, err := reg.Run(ctx, toGraph(doc), props, nil)
-	res := RunResult{Outputs: rec.outputs()}
+	var errs []ItemError
 	for _, e := range rep.Errors {
-		res.Errors = append(res.Errors, ItemError{Source: e.Source, Item: e.Item, NodeID: e.NodeID, Msg: e.Err.Error()})
+		errs = append(errs, ItemError{Source: e.Source, Item: e.Item, NodeID: e.NodeID, Msg: e.Err.Error()})
 	}
-	return res, err
+	return errs, err
 }
 
 // CheckProperties fails with a *ValidationError, one field
@@ -81,7 +110,7 @@ func RunDocument(ctx context.Context, doc Document, props map[string]any) (RunRe
 // for a default. A null in props is no value and hides the default, as in the
 // run itself. Names in props that no property has are ignored.
 func (p Pipeline) CheckProperties(props map[string]any) error {
-	reg, err := newRegistry(newRecorder())
+	reg, err := newRegistry(newExecEnv(false))
 	if err != nil {
 		return err
 	}

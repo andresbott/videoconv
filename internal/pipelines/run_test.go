@@ -247,3 +247,127 @@ func TestCheckProperties(t *testing.T) {
 		})
 	}
 }
+
+func TestMockMedia(t *testing.T) {
+	mkv := mockMedia("movie.mkv")
+	if mkv.Container != "mkv" || len(mkv.Tracks) != 4 {
+		t.Fatalf("mkv = %+v", mkv)
+	}
+	want := []Track{
+		{Index: 0, Kind: TrackVideo, Codec: "h264", BitRate: 8_000_000, Width: 1920, Height: 1080, FrameRate: 23.976},
+		{Index: 1, Kind: TrackAudio, Codec: "aac", Language: "eng", BitRate: 192_000, Channels: 2, SampleRate: 48_000},
+		{Index: 2, Kind: TrackAudio, Codec: "ac3", Language: "spa", BitRate: 448_000, Channels: 6, SampleRate: 48_000},
+		{Index: 3, Kind: TrackSubtitle, Codec: "subrip", Language: "eng"},
+	}
+	if !reflect.DeepEqual(mkv.Tracks, want) {
+		t.Errorf("tracks = %+v", mkv.Tracks)
+	}
+	if mkv.BitRate != 8_640_000 || mkv.SizeBytes != int64(8_640_000*mkv.DurationSec/8) {
+		t.Errorf("bit rate %d, size %d", mkv.BitRate, mkv.SizeBytes)
+	}
+	if mkv.DurationSec < 600 || mkv.DurationSec >= 7200 {
+		t.Errorf("duration = %v", mkv.DurationSec)
+	}
+	if !reflect.DeepEqual(mockMedia("movie.mkv"), mkv) {
+		t.Error("the media of a file must not change between calls")
+	}
+	mp4 := mockMedia("show.mp4")
+	if mp4.Container != "mp4" || len(mp4.Tracks) != 3 || mp4.Tracks[2].Kind != TrackAudio {
+		t.Errorf("mp4 = %+v", mp4)
+	}
+}
+
+func TestMediaPrediction(t *testing.T) {
+	in := mockMedia("movie.mkv")
+	tests := []struct {
+		name      string
+		got       Media
+		container string
+		video     string
+		videoRate int64
+		subtitle  string
+	}{
+		{"reencode high", in.reencoded("high"), "mkv", "hevc", 4_800_000, "subrip"},
+		{"reencode low", in.reencoded("low"), "mkv", "hevc", 2_800_000, "subrip"},
+		{"to mp4", in.remuxed("mp4"), "mp4", "h264", 8_000_000, "mov_text"},
+		{"to mp4 and back", in.remuxed("mp4").remuxed("mkv"), "mkv", "h264", 8_000_000, "subrip"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := tc.got
+			if m.Container != tc.container || m.Tracks[0].Codec != tc.video || m.Tracks[0].BitRate != tc.videoRate ||
+				m.Tracks[3].Codec != tc.subtitle {
+				t.Errorf("media = %+v", m)
+			}
+			if m.BitRate != tc.videoRate+640_000 || m.SizeBytes != int64(float64(m.BitRate)*m.DurationSec/8) {
+				t.Errorf("bit rate %d, size %d", m.BitRate, m.SizeBytes)
+			}
+			if m.Tracks[1] != in.Tracks[1] || m.Tracks[2] != in.Tracks[2] {
+				t.Errorf("audio changed: %+v", m.Tracks)
+			}
+		})
+	}
+	if in.Tracks[0].Codec != "h264" || in.Tracks[3].Codec != "subrip" || in.Container != "mkv" {
+		t.Errorf("the input media was changed: %+v", in)
+	}
+}
+
+func TestPreviewDocument(t *testing.T) {
+	doc := simpleChain([]DocNode{
+		node("re", "mock.reencode", map[string]any{"quality": "low"}, nil),
+		node("c", "mock.container", map[string]any{"container": "mp4"}, nil),
+	}, nil)
+	res, err := PreviewDocument(context.Background(), doc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := mockMedia("movie.mkv")
+	if len(res.Inputs) != 1 || !reflect.DeepEqual(res.Inputs[0], PreviewFile{Path: "/in/movie.mkv", Media: src}) {
+		t.Errorf("inputs = %+v", res.Inputs)
+	}
+	out := PreviewFile{Path: "/out/movie.low.mp4", Source: "/in/movie.mkv", Media: src.reencoded("low").remuxed("mp4")}
+	if len(res.Outputs) != 1 || !reflect.DeepEqual(res.Outputs[0], out) {
+		t.Errorf("outputs = %+v, want %+v", res.Outputs, out)
+	}
+	if len(res.Errors) != 0 {
+		t.Errorf("errors = %v", res.Errors)
+	}
+}
+
+func TestPreviewWritesNothing(t *testing.T) {
+	// userExample uses every node type of the catalogue.
+	doc := userExample()
+	used := map[string]bool{}
+	for _, n := range doc.Nodes {
+		used[n.Type] = true
+	}
+	for _, nt := range Catalogue() {
+		if !used[nt.ID] {
+			t.Fatalf("the example does not use %s", nt.ID)
+		}
+	}
+	env := newExecEnv(true)
+	errs, err := runEnv(context.Background(), env, doc, map[string]any{"in": "/videos"})
+	if err != nil || len(errs) != 0 {
+		t.Fatalf("err = %v, item errors %v", err, errs)
+	}
+	if w := env.written.outputs(); len(w) != 0 {
+		t.Errorf("a preview recorded writes: %v", w)
+	}
+	if len(env.inputs.list()) != 2 || len(env.planned.list()) != 8 {
+		t.Errorf("inputs %d, planned %d", len(env.inputs.list()), len(env.planned.list()))
+	}
+}
+
+func TestPreviewKeepsDuplicateCheck(t *testing.T) {
+	doc := simpleChain(nil, nil)
+	doc.Nodes[0].Settings = map[string]any{"files": []any{"movie.mkv", "movie.mkv"}}
+	res, err := PreviewDocument(context.Background(), doc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Inputs) != 2 || len(res.Outputs) != 1 || len(res.Errors) != 1 ||
+		!strings.Contains(res.Errors[0].Msg, "already written") {
+		t.Errorf("result = %+v", res)
+	}
+}
