@@ -24,10 +24,12 @@ export interface DebouncedSaveOptions<C, V> {
  * Collects changes by key and sends them in one batch `delay` ms after the
  * last one; a later change of a key replaces the earlier one. `flush` sends
  * what is pending at once. Batches are sent one after the other, in order, so
- * an older value never lands after a newer one. What is pending is flushed
- * when the calling component unmounts, and through `sendOnPageHide` when the
- * page is unloaded. `busy(key)` tells (reactively) whether
- * a key has a change pending or in a batch not settled yet.
+ * an older value never lands after a newer one, with one exception: what is
+ * pending when the page is unloaded goes through `sendOnPageHide` at once,
+ * outside that order, so it can race a batch still being sent and, should that
+ * one land last, the older value wins. What is pending is also flushed when the
+ * calling component unmounts. `busy(key)` tells (reactively) whether a key has
+ * a change pending or in a batch not settled yet.
  */
 export function useDebouncedSave<C, V>(
     send: (target: C, changes: Record<string, V>) => Promise<unknown>,
@@ -94,7 +96,8 @@ export function useDebouncedSave<C, V>(
     onBeforeUnmount(() => void flush())
 
     // At once and outside the queue: the page may be gone before an earlier
-    // batch settles.
+    // batch settles. The price: if that batch carries the same key and reaches
+    // the server last, its older value is what stays.
     const sendOnPageHide = opts.sendOnPageHide
     if (sendOnPageHide) {
         const onPageHide = () => void take(sendOnPageHide)

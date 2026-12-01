@@ -177,7 +177,9 @@ describe('Pipeline page', () => {
     })
 
     it('keeps the form’s values across tab switches', async () => {
-        storeDefaults()
+        // The save never settles, so the server still holds the old default and
+        // no refetch brings the typed value: only the kept form state can show it.
+        vi.mocked(api.setPipelineDefaults).mockReturnValue(new Promise(() => {}))
         const w = await mountDetail()
         await w.find('[data-test="prop-in"]').setValue('/videos')
         await w.find('[data-test="tab-runs"]').trigger('click')
