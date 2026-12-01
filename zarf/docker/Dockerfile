@@ -8,8 +8,8 @@ FROM alpine:3.22
 RUN apk add --no-cache ca-certificates tzdata \
     && addgroup -S -g 1000 videoconv \
     && adduser -S -D -H -u 1000 -G videoconv -h /var/lib/videoconv videoconv \
-    && mkdir -p /var/lib/videoconv \
-    && chown videoconv:videoconv /var/lib/videoconv
+    && mkdir -p /var/lib/videoconv /data \
+    && chown videoconv:videoconv /var/lib/videoconv /data
 
 ARG TARGETPLATFORM
 COPY $TARGETPLATFORM/videoconv /usr/bin/videoconv
