@@ -285,9 +285,18 @@ function withDefaults(p: Pipeline, properties: PipelineDefaultsInput['properties
     return { ...p, graph: { ...p.graph, nodes } }
 }
 
+// Writes saved defaults into the cached pipeline at once, so a failed refetch
+// after the save does not bring back the old ones.
+function cacheDefaults(
+    qc: QueryClient,
+    id: string,
+    properties: PipelineDefaultsInput['properties']
+) {
+    qc.setQueryData<Pipeline>(queryKeys.pipeline(id), (p) => (p ? withDefaults(p, properties) : p))
+}
+
 // Stores property defaults; refetches only that pipeline (the list shows no
-// defaults). A success also writes them into the cached pipeline at once, so a
-// failed refetch does not bring back the old defaults.
+// defaults). A success also writes them into the cached pipeline (cacheDefaults).
 export function useSetPipelineDefaults() {
     const qc = useQueryClient()
     return useMutation({
@@ -298,10 +307,7 @@ export function useSetPipelineDefaults() {
             id: string
             properties: PipelineDefaultsInput['properties']
         }) => setPipelineDefaults(id, properties),
-        onSuccess: (_data, { id, properties }) =>
-            qc.setQueryData<Pipeline>(queryKeys.pipeline(id), (p) =>
-                p ? withDefaults(p, properties) : p
-            ),
+        onSuccess: (_data, { id, properties }) => cacheDefaults(qc, id, properties),
         // Also after a failure, so the form shows what is stored again.
         onSettled: (_data, _err, { id }) =>
             qc.invalidateQueries({ queryKey: queryKeys.pipeline(id), exact: true })
@@ -309,13 +315,15 @@ export function useSetPipelineDefaults() {
 }
 
 // The same save for a page being unloaded (see setPipelineDefaultsKeepalive);
-// if the page lives on (back/forward cache), the pipeline is refetched after it.
+// if the page lives on (back/forward cache), it behaves like the save above: a
+// success is written into the cached pipeline, and the pipeline is refetched
+// after it either way.
 export function useSetPipelineDefaultsKeepalive() {
     const qc = useQueryClient()
     return (id: string, properties: PipelineDefaultsInput['properties']) =>
-        setPipelineDefaultsKeepalive(id, properties).finally(() =>
-            qc.invalidateQueries({ queryKey: queryKeys.pipeline(id), exact: true })
-        )
+        setPipelineDefaultsKeepalive(id, properties)
+            .then(() => cacheDefaults(qc, id, properties))
+            .finally(() => qc.invalidateQueries({ queryKey: queryKeys.pipeline(id), exact: true }))
 }
 
 // Copies a pipeline under `name`: its description and graph, read fresh.

@@ -3,6 +3,8 @@ import { flushPromises } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import { RouterView } from 'vue-router'
 import Toast from 'primevue/toast'
+import { useQueryClient, type QueryClient } from '@tanstack/vue-query'
+import { queryKeys } from '@/composables/useApi'
 import PipelineDetailView from '@/views/PipelineDetailView.vue'
 import type { Graph, JobRun, Pipeline } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
@@ -550,6 +552,22 @@ describe('Pipeline page', () => {
                 await wait(600)
                 expect(api.setPipelineDefaults).not.toHaveBeenCalled()
                 expect(fetchMock).toHaveBeenCalledTimes(1)
+            })
+
+            it('writes a default sent on unload into the cached pipeline, which a failed refetch keeps', async () => {
+                const w = await mountDetail()
+                const input = w.find('[data-test="prop-in"]')
+                await input.setValue('/videos')
+                vi.mocked(api.getPipeline).mockRejectedValue(problem(500))
+                window.dispatchEvent(new Event('pagehide'))
+                await flushPromises()
+                expect(fetchMock).toHaveBeenCalledTimes(1)
+                expect(api.getPipeline).toHaveBeenCalledTimes(2)
+                const qc: QueryClient = w.vm.$.appContext.app.runWithContext(() => useQueryClient())
+                const cached = qc.getQueryData<Pipeline>(queryKeys.pipeline('p1'))
+                const node = cached?.graph.nodes.find((n) => n.settings.name === 'in')
+                expect(node?.settings.default).toBe('/videos')
+                expect((input.element as HTMLInputElement).value).toBe('/videos')
             })
 
             it('sends nothing when nothing is pending, as leaving the page saved it already', async () => {
