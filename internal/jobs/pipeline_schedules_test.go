@@ -272,3 +272,22 @@ func TestPipelineScheduleFireOfAMissingPipelineFails(t *testing.T) {
 		waitRun(t, svc, next, hasStatus("failed"))
 	})
 }
+
+func TestScheduledPipelines(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		svc := newService(t, db, Cfg{Pipelines: &fakePipelines{}})
+		if got, err := svc.ScheduledPipelines(ctx); err != nil || got == nil || len(got) != 0 {
+			t.Fatalf("no schedules: %#v, %v", got, err)
+		}
+		addPipelineSchedule(t, svc, "p2")
+		addPipelineSchedule(t, svc, "p1")
+		addPipelineSchedule(t, svc, "p2")
+		if _, err := svc.CreateSchedule(ctx, Example, ScheduleInput{Cron: "0 3 * * *"}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := svc.ScheduledPipelines(ctx); err != nil || !slices.Equal(got, []string{"p1", "p2"}) {
+			t.Errorf("scheduled pipelines = %v, %v; want p1, p2 once each", got, err)
+		}
+	})
+}

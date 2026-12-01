@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/go-bumbu/tempo/schedule"
@@ -29,6 +30,24 @@ func (s *Service) PipelineSchedules(ctx context.Context, pipelineID string) ([]S
 			out = append(out, sc)
 		}
 	}
+	return out, nil
+}
+
+// ScheduledPipelines returns the ids of the pipelines that have schedules,
+// each once, sorted; never nil. The app uses it to find the schedules of
+// pipelines deleted meanwhile.
+func (s *Service) ScheduledPipelines(ctx context.Context) ([]string, error) {
+	all, err := s.schedules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, sc := range all {
+		if sc.Job == PipelineJob && !slices.Contains(out, sc.Pipeline) {
+			out = append(out, sc.Pipeline)
+		}
+	}
+	slices.Sort(out)
 	return out, nil
 }
 

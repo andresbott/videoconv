@@ -127,6 +127,7 @@ func runServer(configFile string) (err error) {
 		return errors.Join(fmt.Errorf("start jobs: %w", err), mods.jobs.ShutDown(stopCtx))
 	}
 	l.Info("jobs started", slog.String("component", "jobs"), slog.String("logDir", cfg.Jobs.LogDir))
+	sweepPipelineSchedules(context.Background(), mods.jobs, mods.pipelines, l)
 	shutdown := func(ctx context.Context) error {
 		// the scheduler stops first (no new fires), then the runner drains
 		return mods.jobs.ShutDown(ctx)

@@ -60,7 +60,7 @@ process"; follow them rather than inventing another scheme.
 | Router | `app/router/*_test.go` | the real jobs module on one SQLite file, no mocks: request ids, the problem log, client ip, `404` vs `405`, UI catch-all, identity headers ignored |
 | Contract | `app/router/openapi_test.go` | spec ⇄ routes coverage and response schemas ([api.md](api.md)) |
 | Client | `app/router/client_test.go`, `libs/client` | `libs/client` against the real router; client error decoding |
-| Process | `app/cmd/*_test.go` | config precedence and validation, bind errors, forced close of stuck handlers, one failing server stopping all, `runServer` wiring |
+| Process | `app/cmd/*_test.go` | config precedence and validation, bind errors, forced close of stuck handlers, one failing server stopping all, `runServer` wiring, the startup sweep of orphaned pipeline schedules |
 | Libs | `libs/**/…_test.go` | each lib alone, no app fixtures |
 | UI | `webui/src/__tests__/` | the shell, the nav, the home page, the settings, the router, `apiError.ts` and the jobs helpers (Vitest + jsdom) |
 

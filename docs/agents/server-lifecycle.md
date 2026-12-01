@@ -38,7 +38,8 @@ See [architecture.md](architecture.md) for the tiers, [database.md](database.md)
 
     resolve config file → getAppCfg → logger → startup + buffered config logs
       → openDB (deferred Close) → newModules (jobs) → newMainHandler (UI, metrics, router.New)
-      → servers: main (+ observability if enabled) → jobs.Start → serveWithGracefulShutdown
+      → servers: main (+ observability if enabled) → jobs.Start → sweepPipelineSchedules
+      → serveWithGracefulShutdown
 
 - Every step returns an error; nothing panics. Constructors validate required dependencies (`router.New` refuses a
   nil `Jobs`; `jobs.New` a nil db or an empty `LogDir`).
@@ -46,6 +47,13 @@ See [architecture.md](architecture.md) for the tiers, [database.md](database.md)
   there, through its interface.
 - **Background workers start last** (`jobs.Start`: the runner's workers, then the scheduler), once nothing else can
   fail before serving. A failing `Start` shuts the jobs down again and ends the command.
+- **Orphaned pipeline schedules are swept at startup** (`sweepPipelineSchedules`, `app/cmd/sweep.go`): right after
+  `jobs.Start` (tempo deletes schedules only on a started scheduler), every pipeline with schedules
+  (`jobs.Service.ScheduledPipelines`) that `pipelines.Service.Get` reports as `ErrNotFound` loses them
+  (`DeletePipelineSchedules`). Deleting a pipeline deletes its schedules already; the sweep catches what a failed
+  cleanup (logged, still a `204`) or a schedule created while its pipeline was deleted leaves behind, which the API
+  cannot reach and whose fires would fail. It never fails startup: each failure is logged at error level and the
+  schedules concerned are kept. The two modules stay apart: `app/cmd` asks each through a small interface.
 - The `Jobs` section (`Parallelism` 2, `QueueSize` 100, `HistorySize` 100, `LogDir` `data/job-logs`, made absolute
   by `normalizeJobsCfg`) configures `internal/jobs`. One log directory and one database per server process: tempo's
   queue, schedules and log sweep are not shared between processes.
