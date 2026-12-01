@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndresBott/videoconv/libs/client"
 )
@@ -228,6 +229,7 @@ func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client) {
 		t.Errorf("graph version 2: got %v, want ErrValidation", err)
 	}
 	testPipelineSchedulesClient(ctx, t, c, p.ID, never.ID)
+	testPipelinePreviewsClient(ctx, t, c, p.ID, never.ID, run.ID)
 	if err := c.DeletePipeline(ctx, p.ID); err != nil {
 		t.Errorf("delete pipeline: %v", err)
 	}
@@ -269,5 +271,47 @@ func testPipelineSchedulesClient(ctx context.Context, t *testing.T, c *client.Cl
 	}
 	if err := c.DeletePipelineSchedule(ctx, id, sched.ID); !errors.Is(err, client.ErrNotFound) {
 		t.Errorf("delete twice: got %v, want ErrNotFound", err)
+	}
+}
+
+// testPipelinePreviewsClient previews the valid pipeline id through the
+// client and reads the result once the run ended; other is an invalid
+// pipeline and lastRun the latest real run of id, which a preview leaves alone.
+func testPipelinePreviewsClient(ctx context.Context, t *testing.T, c *client.Client, id, other, lastRun string) {
+	t.Helper()
+	run, reused, err := c.PreviewPipeline(ctx, id, map[string]any{"in": "/videos"})
+	if err != nil || reused || run.Job != "pipeline-preview" || run.PipelineID != id {
+		t.Fatalf("preview pipeline: got %+v reused %v, %v", run, reused, err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got, err := c.JobRun(ctx, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status == "complete" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("preview did not complete: %+v", got)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	pv, err := c.PipelinePreview(ctx, id, run.ID)
+	if err != nil || pv.RunID != run.ID || pv.Status != "complete" || len(pv.Inputs) == 0 ||
+		len(pv.Outputs) != len(pv.Inputs) || pv.Outputs[0].Source == "" || len(pv.Inputs[0].Media.Tracks) == 0 {
+		t.Errorf("preview: got %+v, %v", pv, err)
+	}
+	if _, err := c.PipelinePreview(ctx, other, run.ID); !errors.Is(err, client.ErrNotFound) {
+		t.Errorf("preview under another pipeline: got %v, want ErrNotFound", err)
+	}
+	if _, _, err := c.PreviewPipeline(ctx, other, nil); !errors.Is(err, client.ErrValidation) {
+		t.Errorf("preview of an invalid pipeline: got %v, want ErrValidation", err)
+	}
+	if _, _, err := c.PreviewPipeline(ctx, "missing", nil); !errors.Is(err, client.ErrNotFound) {
+		t.Errorf("preview of a missing pipeline: got %v, want ErrNotFound", err)
+	}
+	if got, err := c.Pipeline(ctx, id); err != nil || got.LastRun == nil || got.LastRun.ID != lastRun {
+		t.Errorf("a preview became the last run: got %+v, %v", got.LastRun, err)
 	}
 }

@@ -53,6 +53,14 @@ func pipelinesServer(t *testing.T, body *string) http.Handler {
 			writeJSON(w, http.StatusOK, `{"id":"r0","job":"pipeline","pipelineId":"busy","status":"running","queuedAt":"2026-01-02T03:04:05Z"}`)
 		case "GET /api/v0/pipelines/pl1/runs":
 			writeJSON(w, http.StatusOK, `{"items":[{"id":"r1","job":"pipeline","pipelineId":"pl1","status":"complete","queuedAt":"2026-01-02T03:04:05Z"}]}`)
+		case "POST /api/v0/pipelines/pl1/previews":
+			writeJSON(w, http.StatusAccepted, `{"id":"v1","job":"pipeline-preview","pipelineId":"pl1","status":"waiting","queuedAt":"2026-01-02T03:04:05Z"}`)
+		case "POST /api/v0/pipelines/busy/previews":
+			writeJSON(w, http.StatusOK, `{"id":"v0","job":"pipeline-preview","pipelineId":"busy","status":"running","queuedAt":"2026-01-02T03:04:05Z"}`)
+		case "GET /api/v0/pipelines/pl1/previews/v1":
+			writeJSON(w, http.StatusOK, previewJSON)
+		case "GET /api/v0/pipelines/pl1/previews/a%2Fb":
+			writeProblem(w, http.StatusNotFound, "not_found", "preview a/b of pipeline pl1 not found")
 		case "GET /api/v0/pipelines/gone/runs":
 			writeProblem(w, http.StatusNotFound, "not_found", "pipeline gone not found")
 		case "PATCH /api/v0/pipelines/pl1/defaults":
@@ -167,7 +175,60 @@ func TestPipelines(t *testing.T) {
 	}
 }
 
-const scheduleJSON = `{"id":"s1","cron":"0 0 3 * * *","enabled":true,"nextRunAt":"2026-01-03T03:00:00Z",` +
+const previewJSON = `{"runId":"v1","pipelineId":"pl1","status":"failed","error":"1 item(s) failed",` +
+	`"createdAt":"2026-01-02T03:04:05Z",` +
+	`"inputs":[{"path":"/v/a.mkv","media":{"container":"mkv","durationSeconds":60.5,"sizeBytes":1000,"bitRate":8000000,` +
+	`"tracks":[{"index":0,"kind":"video","codec":"h264","bitRate":8000000,"width":1920,"height":1080,"frameRate":23.976},` +
+	`{"index":1,"kind":"audio","codec":"aac","language":"eng","channels":2,"sampleRate":48000}]}}],` +
+	`"outputs":[{"path":"/out/a.mp4","source":"/v/a.mkv","media":{"container":"mp4","durationSeconds":60.5,` +
+	`"sizeBytes":500,"bitRate":4000000,"tracks":[]}}],` +
+	`"inputsTotal":1,"outputsTotal":2,"truncated":true,` +
+	`"errors":[{"source":"load","item":-1,"node":"save","message":"boom"}]}`
+
+func TestPipelinePreviews(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(pipelinesServer(t, &body))
+	t.Cleanup(srv.Close)
+	c, err := New(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	run, reused, err := c.PreviewPipeline(ctx, "pl1", nil)
+	if err != nil || reused || run.ID != "v1" || run.Job != "pipeline-preview" || body != `{"properties":{}}` {
+		t.Errorf("preview: got %+v reused %v, %v; body %s", run, reused, err, body)
+	}
+	if run, reused, err := c.PreviewPipeline(ctx, "busy", map[string]any{"in": "/v"}); err != nil || !reused ||
+		run.ID != "v0" || body != `{"properties":{"in":"/v"}}` {
+		t.Errorf("preview busy: got %+v reused %v, %v; body %s", run, reused, err, body)
+	}
+
+	pv, err := c.PipelinePreview(ctx, "pl1", "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pv.RunID != "v1" || pv.PipelineID != "pl1" || pv.Status != "failed" || pv.Error == "" ||
+		pv.InputsTotal != 1 || pv.OutputsTotal != 2 || !pv.Truncated || pv.CreatedAt.IsZero() {
+		t.Errorf("preview: got %+v", pv)
+	}
+	if len(pv.Inputs) != 1 || pv.Inputs[0].Source != "" || pv.Inputs[0].Media.DurationSeconds != 60.5 ||
+		len(pv.Inputs[0].Media.Tracks) != 2 || pv.Inputs[0].Media.Tracks[0].Width != 1920 ||
+		pv.Inputs[0].Media.Tracks[1].Language != "eng" || pv.Inputs[0].Media.Tracks[1].Channels != 2 {
+		t.Errorf("inputs: got %+v", pv.Inputs)
+	}
+	if len(pv.Outputs) != 1 || pv.Outputs[0].Source != "/v/a.mkv" || pv.Outputs[0].Media.Container != "mp4" {
+		t.Errorf("outputs: got %+v", pv.Outputs)
+	}
+	if len(pv.Errors) != 1 || pv.Errors[0].Item != -1 || pv.Errors[0].Node != "save" || pv.Errors[0].Message != "boom" {
+		t.Errorf("errors: got %+v", pv.Errors)
+	}
+	if _, err := c.PipelinePreview(ctx, "pl1", "a/b"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("escaped id: got %v, want ErrNotFound", err)
+	}
+}
+
+const scheduleJSON =`{"id":"s1","cron":"0 0 3 * * *","enabled":true,"nextRunAt":"2026-01-03T03:00:00Z",` +
 	`"createdAt":"2026-01-02T03:04:05Z","updatedAt":"2026-01-02T03:04:05Z"}`
 
 func TestPipelineSchedules(t *testing.T) {

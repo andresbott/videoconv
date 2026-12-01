@@ -122,6 +122,8 @@ func attachApiV0(m apiMount, cfg Cfg, problems *problemjson.Writer, logger *slog
 	m.handle(http.MethodDelete, "/pipelines/{pipelineId}", http.HandlerFunc(pl.Delete))
 	m.handle(http.MethodPost, "/pipelines/{pipelineId}/runs", http.HandlerFunc(pl.Run))
 	m.handle(http.MethodGet, "/pipelines/{pipelineId}/runs", http.HandlerFunc(pl.ListRuns))
+	m.handle(http.MethodPost, "/pipelines/{pipelineId}/previews", http.HandlerFunc(pl.Preview))
+	m.handle(http.MethodGet, "/pipelines/{pipelineId}/previews/{runId}", http.HandlerFunc(pl.GetPreview))
 	m.handle(http.MethodPatch, "/pipelines/{pipelineId}/defaults", http.HandlerFunc(pl.SetDefaults))
 	m.handle(http.MethodGet, "/pipelines/{pipelineId}/schedules", http.HandlerFunc(pl.ListSchedules))
 	m.handle(http.MethodPost, "/pipelines/{pipelineId}/schedules", http.HandlerFunc(pl.CreateSchedule))

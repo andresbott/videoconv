@@ -53,6 +53,70 @@ type PipelineLastRun struct {
 	EndedAt *time.Time `json:"endedAt,omitempty"`
 }
 
+// PipelinePreview is what a preview run found: the input files and the files
+// the pipeline would write, with their media. Each list holds at most 1000
+// entries; InputsTotal and OutputsTotal count what was found, and Truncated
+// tells that a list was cut.
+type PipelinePreview struct {
+	RunID      string `json:"runId"`
+	PipelineID string `json:"pipelineId"`
+	// Status is complete, failed or canceled.
+	Status string `json:"status"`
+	// Error is why a failed preview failed; empty otherwise.
+	Error        string             `json:"error,omitempty"`
+	CreatedAt    time.Time          `json:"createdAt"`
+	Inputs       []PreviewFile      `json:"inputs"`
+	Outputs      []PreviewFile      `json:"outputs"`
+	InputsTotal  int                `json:"inputsTotal"`
+	OutputsTotal int                `json:"outputsTotal"`
+	Truncated    bool               `json:"truncated"`
+	Errors       []PreviewItemError `json:"errors"`
+}
+
+// PreviewFile is an input file a preview found, or a file it would write.
+type PreviewFile struct {
+	Path string `json:"path"`
+	// Source is the input an output comes from; empty on inputs.
+	Source string    `json:"source,omitempty"`
+	Media  MediaInfo `json:"media"`
+}
+
+// MediaInfo describes a video file; predicted for an output.
+type MediaInfo struct {
+	Container       string  `json:"container"`
+	DurationSeconds float64 `json:"durationSeconds"`
+	SizeBytes       int64   `json:"sizeBytes"`
+	// BitRate is in bits per second, every track together.
+	BitRate int64        `json:"bitRate"`
+	Tracks  []MediaTrack `json:"tracks"`
+}
+
+// MediaTrack is one stream of a file; the fields that do not apply to its
+// Kind (video, audio or subtitle) are zero.
+type MediaTrack struct {
+	Index    int    `json:"index"`
+	Kind     string `json:"kind"`
+	Codec    string `json:"codec"`
+	Language string `json:"language,omitempty"`
+	Title    string `json:"title,omitempty"`
+	// BitRate is in bits per second.
+	BitRate    int64   `json:"bitRate,omitempty"`
+	Width      int     `json:"width,omitempty"`
+	Height     int     `json:"height,omitempty"`
+	FrameRate  float64 `json:"frameRate,omitempty"`
+	Channels   int     `json:"channels,omitempty"`
+	SampleRate int     `json:"sampleRate,omitempty"`
+}
+
+// PreviewItemError is a node failure on one item of a preview; Item is -1
+// when the source itself failed.
+type PreviewItemError struct {
+	Source  string `json:"source"`
+	Item    int    `json:"item"`
+	Node    string `json:"node"`
+	Message string `json:"message"`
+}
+
 // Graph is the pipeline document; Version must be 1.
 type Graph struct {
 	Version int         `json:"version"`
@@ -222,6 +286,32 @@ func (c *Client) RunPipeline(ctx context.Context, id string, props map[string]an
 	}{props}
 	status, err := c.call(ctx, http.MethodPost, pipelinePath(id)+"/runs", body, &run, http.StatusAccepted, http.StatusOK)
 	return run, status == http.StatusOK, err
+}
+
+// PreviewPipeline queues a preview (a dry run that writes nothing) of the
+// pipeline with property values by name, checked like RunPipeline's and with
+// its errors. When a preview of the pipeline is waiting or running already, it
+// returns that run with reused true; a real run of the pipeline does not
+// count. Follow the run with JobRun, then read the result with
+// PipelinePreview once it ended.
+func (c *Client) PreviewPipeline(ctx context.Context, id string, props map[string]any) (run JobRun, reused bool, err error) {
+	if props == nil {
+		props = map[string]any{}
+	}
+	body := struct {
+		Properties map[string]any `json:"properties"`
+	}{props}
+	status, err := c.call(ctx, http.MethodPost, pipelinePath(id)+"/previews", body, &run, http.StatusAccepted, http.StatusOK)
+	return run, status == http.StatusOK, err
+}
+
+// PipelinePreview returns what the preview run runID of the pipeline found.
+// It is ErrNotFound while the run has not ended, for an unknown run or one of
+// another pipeline, and for a run that ended before previewing anything.
+func (c *Client) PipelinePreview(ctx context.Context, id, runID string) (PipelinePreview, error) {
+	var out PipelinePreview
+	err := c.do(ctx, http.MethodGet, pipelinePath(id)+"/previews/"+url.PathEscape(runID), nil, http.StatusOK, &out)
+	return out, err
 }
 
 // SetPipelineDefaults stores values as the defaults of the named properties of

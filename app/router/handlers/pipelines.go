@@ -24,6 +24,7 @@ type PipelinesService interface {
 	Update(ctx context.Context, id string, in pipelines.Input) (pipelines.Pipeline, error)
 	Delete(ctx context.Context, id string) error
 	SetDefaults(ctx context.Context, id string, values map[string]any) error
+	GetPreview(ctx context.Context, pipelineID, runID string) (pipelines.Preview, error)
 	Catalogue() []pipelines.NodeType
 }
 
@@ -31,6 +32,7 @@ type PipelinesService interface {
 // internal/jobs module to run pipelines and list their runs.
 type PipelineRunsService interface {
 	RunPipeline(ctx context.Context, pipelineID string, props map[string]any) (jobs.Run, bool, error)
+	RunPreview(ctx context.Context, pipelineID string, props map[string]any) (jobs.Run, bool, error)
 	PipelineRuns(ctx context.Context, pipelineID string) ([]jobs.Run, error)
 	LatestPipelineRuns(ctx context.Context) (map[string]jobs.Run, error)
 	PipelineSchedules(ctx context.Context, pipelineID string) ([]jobs.Schedule, error)
@@ -401,26 +403,34 @@ func (h *PipelinesHandler) SetDefaults(w http.ResponseWriter, r *http.Request) {
 // problems or a property would have no value or a wrong-typed one
 // (pipelines.Pipeline.CheckProperties).
 func (h *PipelinesHandler) Run(w http.ResponseWriter, r *http.Request) {
+	h.queue(w, r, "running", h.Runs.RunPipeline)
+}
+
+// Preview handles POST /pipelines/{pipelineId}/previews: as Run, but the run
+// is a preview (a run of the hidden job pipeline-preview), one per pipeline
+// independent of its real runs.
+func (h *PipelinesHandler) Preview(w http.ResponseWriter, r *http.Request) {
+	h.queue(w, r, "previewing", h.Runs.RunPreview)
+}
+
+// queue answers a request to run the pipeline in some way: it decodes the
+// PipelineRunInput body, checks the pipeline is runnable with its property
+// values (checkRunnable) and queues it with enqueue: 202 with the new run and
+// its Location, or 200 with the run enqueue reused. action names what the
+// run does in the 422 of an invalid pipeline.
+func (h *PipelinesHandler) queue(w http.ResponseWriter, r *http.Request, action string,
+	enqueue func(ctx context.Context, pipelineID string, props map[string]any) (jobs.Run, bool, error),
+) {
 	var req pipelineRunRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		h.Problems.Write(w, r, http.StatusBadRequest, SlugBadRequest, err.Error())
 		return
 	}
-	p, err := h.Pipelines.Get(r.Context(), mux.Vars(r)["pipelineId"])
-	if err != nil {
-		h.writeError(w, r, err)
+	p, ok := h.checkRunnable(w, r, action, req.Properties)
+	if !ok {
 		return
 	}
-	if !p.Valid {
-		h.Problems.WriteValidation(w, r, "pipeline has problems; fix them in the editor before running it",
-			problemjson.FieldError{Pointer: "/graph", Detail: "the pipeline is not valid"})
-		return
-	}
-	if err := p.CheckProperties(req.Properties); err != nil {
-		h.writeError(w, r, err)
-		return
-	}
-	run, reused, err := h.Runs.RunPipeline(r.Context(), p.ID, req.Properties)
+	run, reused, err := enqueue(r.Context(), p.ID, req.Properties)
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -432,6 +442,47 @@ func (h *PipelinesHandler) Run(w http.ResponseWriter, r *http.Request) {
 	prefix, _, _ := strings.Cut(r.URL.Path, "/pipelines/")
 	w.Header().Set("Location", prefix+"/job-runs/"+run.ID)
 	writeJSON(w, http.StatusAccepted, toRunResponse(run))
+}
+
+// checkRunnable returns the pipeline of the request when it is valid and
+// every property has a usable value among props and the defaults; otherwise
+// it writes the 404 or 422 and returns false.
+func (h *PipelinesHandler) checkRunnable(w http.ResponseWriter, r *http.Request, action string,
+	props map[string]any,
+) (pipelines.Pipeline, bool) {
+	p, err := h.Pipelines.Get(r.Context(), mux.Vars(r)["pipelineId"])
+	if err != nil {
+		h.writeError(w, r, err)
+		return pipelines.Pipeline{}, false
+	}
+	if !p.Valid {
+		h.Problems.WriteValidation(w, r, "pipeline has problems; fix them in the editor before "+action+" it",
+			problemjson.FieldError{Pointer: "/graph", Detail: "the pipeline is not valid"})
+		return pipelines.Pipeline{}, false
+	}
+	if err := p.CheckProperties(props); err != nil {
+		h.writeError(w, r, err)
+		return pipelines.Pipeline{}, false
+	}
+	return p, true
+}
+
+// GetPreview handles GET /pipelines/{pipelineId}/previews/{runId}: the stored
+// preview, a 404 while there is none (the run has not ended, never reached
+// the preview, belongs to another pipeline or is unknown).
+func (h *PipelinesHandler) GetPreview(w http.ResponseWriter, r *http.Request) {
+	vars := mux.Vars(r)
+	pv, err := h.Pipelines.GetPreview(r.Context(), vars["pipelineId"], vars["runId"])
+	if errors.Is(err, pipelines.ErrNotFound) {
+		h.Problems.Write(w, r, http.StatusNotFound, problemjson.SlugNotFound,
+			"preview "+vars["runId"]+" of pipeline "+vars["pipelineId"]+" not found")
+		return
+	}
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toPreviewResponse(pv))
 }
 
 // ListRuns handles GET /pipelines/{pipelineId}/runs.

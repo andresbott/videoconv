@@ -85,6 +85,13 @@ func holdUntilStopped(ctx context.Context, _ int) error {
 
 func newDeps(t *testing.T) testDeps {
 	t.Helper()
+	return newDepsWith(t, nil)
+}
+
+// newDepsWith is newDeps whose jobs run pipelines through wrap(the pipelines
+// module) when wrap is set.
+func newDepsWith(t *testing.T, wrap func(jobs.PipelineExecutor) jobs.PipelineExecutor) testDeps {
+	t.Helper()
 	// closed by the helper when the test ends; GORM's logger is discarded, as a
 	// miss is a normal outcome here, not log noise
 	db := gormdbtest.Sqlite(t, sqlite.Driver{})
@@ -92,7 +99,11 @@ func newDeps(t *testing.T) testDeps {
 	if err != nil {
 		t.Fatalf("pipelines.New: %v", err)
 	}
-	jobsSvc, err := jobs.New(db, jobs.Cfg{LogDir: t.TempDir(), ExampleStep: holdUntilStopped, Pipelines: pipelinesSvc})
+	var exec jobs.PipelineExecutor = pipelinesSvc
+	if wrap != nil {
+		exec = wrap(pipelinesSvc)
+	}
+	jobsSvc, err := jobs.New(db, jobs.Cfg{LogDir: t.TempDir(), ExampleStep: holdUntilStopped, Pipelines: exec})
 	if err != nil {
 		t.Fatalf("jobs.New: %v", err)
 	}
@@ -251,6 +262,8 @@ func TestOpenAPIResponseContract(t *testing.T) {
 			pscheds := pls + pl.ID + "/schedules"
 			const pschedSpec = "/pipelines/{pipelineId}/schedules"
 			const pschedIDSpec = "/pipelines/{pipelineId}/schedules/{scheduleId}"
+			const previewsSpec = "/pipelines/{pipelineId}/previews"
+			const previewSpec = "/pipelines/{pipelineId}/previews/{runId}"
 			const dirs = "/fs/directories?path="
 			videos := filepath.Join(deps.filesRoot, "videos")
 			const profs = "/profiles/"
@@ -394,6 +407,25 @@ func TestOpenAPIResponseContract(t *testing.T) {
 					specPath: "/pipelines/{pipelineId}/runs", wantStatus: http.StatusOK},
 				{name: "list runs of missing pipeline", method: http.MethodGet, path: pls + "missing/runs",
 					specPath: "/pipelines/{pipelineId}/runs", wantStatus: http.StatusNotFound},
+				// pipeline previews; a stored preview is checked in TestPreviewPipeline
+				{name: "preview pipeline", method: http.MethodPost, path: pls + pl.ID + "/previews",
+					specPath: previewsSpec, body: `{"properties":{"in":"/videos"}}`, wantStatus: http.StatusAccepted},
+				{name: "preview pipeline without a property value", method: http.MethodPost, path: pls + pl.ID + "/previews",
+					specPath: previewsSpec, body: `{"properties":{"in":null}}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "preview pipeline with a wrong-typed property value", method: http.MethodPost,
+					path: pls + pl.ID + "/previews", specPath: previewsSpec, body: `{"properties":{"in":3}}`,
+					wantStatus: http.StatusUnprocessableEntity},
+				{name: "preview invalid pipeline", method: http.MethodPost, path: pls + draft.ID + "/previews",
+					specPath: previewsSpec, body: `{}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "preview pipeline malformed json", method: http.MethodPost, path: pls + pl.ID + "/previews",
+					specPath: previewsSpec, body: `{"properties":`, wantStatus: http.StatusBadRequest},
+				{name: "preview missing pipeline", method: http.MethodPost, path: pls + "missing/previews",
+					specPath: previewsSpec, body: `{}`, wantStatus: http.StatusNotFound},
+				{name: "get unknown preview", method: http.MethodGet,
+					path: pls + pl.ID + "/previews/00000000-0000-0000-0000-000000000001", specPath: previewSpec,
+					wantStatus: http.StatusNotFound},
+				{name: "get preview of a missing pipeline", method: http.MethodGet, path: pls + "missing/previews/x",
+					specPath: previewSpec, wantStatus: http.StatusNotFound},
 				// pipeline schedules
 				{name: "list pipeline schedules", method: http.MethodGet, path: pscheds, specPath: pschedSpec,
 					wantStatus: http.StatusOK},
@@ -708,6 +740,10 @@ func (f failingJobs) RunPipeline(context.Context, string, map[string]any) (jobs.
 	return jobs.Run{}, false, f.fail()
 }
 
+func (f failingJobs) RunPreview(context.Context, string, map[string]any) (jobs.Run, bool, error) {
+	return jobs.Run{}, false, f.fail()
+}
+
 func (f failingJobs) PipelineRuns(context.Context, string) ([]jobs.Run, error) { return nil, f.fail() }
 
 func (f failingJobs) LatestPipelineRuns(context.Context) (map[string]jobs.Run, error) {
@@ -786,6 +822,8 @@ var pipelinesCases = []contractCase{
 	{method: http.MethodDelete, path: "/pipelines/x", specPath: "/pipelines/{pipelineId}"},
 	{method: http.MethodPost, path: "/pipelines/x/runs", specPath: "/pipelines/{pipelineId}/runs", body: `{}`},
 	{method: http.MethodGet, path: "/pipelines/x/runs", specPath: "/pipelines/{pipelineId}/runs"},
+	{method: http.MethodPost, path: "/pipelines/x/previews", specPath: "/pipelines/{pipelineId}/previews", body: `{}`},
+	{method: http.MethodGet, path: "/pipelines/x/previews/r", specPath: "/pipelines/{pipelineId}/previews/{runId}"},
 	{method: http.MethodPatch, path: "/pipelines/x/defaults", specPath: "/pipelines/{pipelineId}/defaults",
 		body: `{"properties":{}}`},
 	{method: http.MethodGet, path: "/pipelines/x/schedules", specPath: "/pipelines/{pipelineId}/schedules"},
@@ -897,6 +935,10 @@ func (failingPipelines) Delete(context.Context, string) error { return errors.Ne
 
 func (failingPipelines) SetDefaults(context.Context, string, map[string]any) error {
 	return errors.New("db down")
+}
+
+func (failingPipelines) GetPreview(context.Context, string, string) (pipelines.Preview, error) {
+	return pipelines.Preview{}, errors.New("db down")
 }
 
 func (failingPipelines) Catalogue() []pipelines.NodeType { return nil }
@@ -1107,4 +1149,210 @@ func TestSetPipelineDefaults(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"/properties/in"`) {
 		t.Errorf("wrong type: got %d %s, want a 422 pointing at /properties/in", rec.Code, rec.Body.String())
 	}
+}
+
+// heldPreviews holds every preview until release is closed or its run is
+// stopped, then hands it to the pipelines module, so a stopped preview is
+// stored as canceled.
+type heldPreviews struct {
+	jobs.PipelineExecutor
+	release chan struct{}
+}
+
+func (h heldPreviews) Preview(ctx context.Context, runID, pipelineID string, props map[string]any, log *slog.Logger) error {
+	select {
+	case <-ctx.Done():
+	case <-h.release:
+	}
+	return h.PipelineExecutor.Preview(ctx, runID, pipelineID, props, log)
+}
+
+// waitRunStatus polls the run until it has the status.
+func waitRunStatus(t *testing.T, js *jobs.Service, id, status string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got, err := js.Run(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status == status {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("run did not end %s: %+v", status, got)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestPreviewPipeline previews a pipeline through the API: the Location names
+// the run, a second preview while the first is going is coalesced, a real run
+// goes alongside, the preview is readable once its run ended and only under
+// its pipeline, and it is no run of the pipeline.
+func TestPreviewPipeline(t *testing.T) {
+	doc := loadSpec(t)
+	release := make(chan struct{})
+	deps := newDepsWith(t, func(e jobs.PipelineExecutor) jobs.PipelineExecutor {
+		return heldPreviews{PipelineExecutor: e, release: release}
+	})
+	r := newTestRouter(t, deps, false)
+	const previewsSpec = "/pipelines/{pipelineId}/previews"
+	const previewSpec = "/pipelines/{pipelineId}/previews/{runId}"
+	rec := serve(r, http.MethodPost, "/pipelines", userExamplePipeline)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	other, err := deps.pipelines.Create(context.Background(), pipelines.Input{Name: "Other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/previews", `{"properties":{"in":"/videos"}}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("preview: %d %s", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodPost, previewsSpec, rec)
+	var run struct {
+		ID       string `json:"id"`
+		Job      string `json:"job"`
+		Pipeline string `json:"pipelineId"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &run); err != nil {
+		t.Fatal(err)
+	}
+	if run.Job != jobs.PreviewJob || run.Pipeline != p.ID {
+		t.Errorf("run = %+v", run)
+	}
+	if want := apiV0MountPrefix + "/job-runs/" + run.ID; rec.Header().Get("Location") != want {
+		t.Errorf("Location: got %q, want %q", rec.Header().Get("Location"), want)
+	}
+
+	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/previews", `{"properties":{"in":"/elsewhere"}}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), run.ID) {
+		t.Fatalf("second preview: got %d %s, want 200 with %s", rec.Code, rec.Body.String(), run.ID)
+	}
+	validateResponse(t, doc, http.MethodPost, previewsSpec, rec)
+
+	// a real run of the pipeline is not held up by its preview
+	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/runs", `{"properties":{"in":"/videos"}}`)
+	if rec.Code != http.StatusAccepted || strings.Contains(rec.Body.String(), run.ID) {
+		t.Fatalf("run: got %d %s, want 202 with a run of its own", rec.Code, rec.Body.String())
+	}
+
+	rec = serve(r, http.MethodGet, "/pipelines/"+p.ID+"/previews/"+run.ID, "")
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("before the end: got %d %s, want 404", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodGet, previewSpec, rec)
+	if !strings.Contains(rec.Body.String(), "preview "+run.ID+" of pipeline "+p.ID+" not found") {
+		t.Errorf("404 detail: %s", rec.Body.String())
+	}
+
+	close(release)
+	waitRunStatus(t, deps.jobs, run.ID, "complete")
+	rec = serve(r, http.MethodGet, "/pipelines/"+p.ID+"/previews/"+run.ID, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get: %d %s", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodGet, previewSpec, rec)
+	var got struct {
+		RunID      string `json:"runId"`
+		PipelineID string `json:"pipelineId"`
+		Status     string `json:"status"`
+		Inputs     []struct {
+			Path  string `json:"path"`
+			Media struct {
+				Tracks []struct {
+					Kind  string `json:"kind"`
+					Codec string `json:"codec"`
+				} `json:"tracks"`
+			} `json:"media"`
+		} `json:"inputs"`
+		Outputs []struct {
+			Path   string `json:"path"`
+			Source string `json:"source"`
+			Media  struct {
+				Container string `json:"container"`
+			} `json:"media"`
+		} `json:"outputs"`
+		InputsTotal  int  `json:"inputsTotal"`
+		OutputsTotal int  `json:"outputsTotal"`
+		Truncated    bool `json:"truncated"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.RunID != run.ID || got.PipelineID != p.ID || got.Status != "complete" || got.Truncated {
+		t.Errorf("preview = %s", rec.Body.String())
+	}
+	if len(got.Inputs) == 0 || got.InputsTotal != len(got.Inputs) || len(got.Inputs[0].Media.Tracks) == 0 {
+		t.Errorf("inputs = %+v, total %d", got.Inputs, got.InputsTotal)
+	}
+	// each input re-encoded in two qualities, each into two containers
+	if len(got.Outputs) != 4*len(got.Inputs) || got.OutputsTotal != len(got.Outputs) {
+		t.Errorf("outputs = %+v, total %d", got.Outputs, got.OutputsTotal)
+	}
+	found := false
+	for _, o := range got.Outputs {
+		if o.Path == "/out/movie.high.mp4" {
+			found = o.Source != "" && o.Media.Container == "mp4"
+		}
+	}
+	if !found {
+		t.Errorf("no /out/movie.high.mp4 with its source in %+v", got.Outputs)
+	}
+
+	// only under its own pipeline, and never one of the pipeline's runs
+	rec = serve(r, http.MethodGet, "/pipelines/"+other.ID+"/previews/"+run.ID, "")
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("under another pipeline: got %d, want 404", rec.Code)
+	}
+	rec = serve(r, http.MethodGet, "/pipelines/"+p.ID+"/runs", "")
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), run.ID) {
+		t.Errorf("runs: got %d %s, want no preview", rec.Code, rec.Body.String())
+	}
+	rec = serve(r, http.MethodGet, "/job-runs/"+run.ID, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"job":"pipeline-preview"`) {
+		t.Errorf("job run: got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestCanceledPreview checks a preview stopped while running is stored and
+// answered as canceled.
+func TestCanceledPreview(t *testing.T) {
+	doc := loadSpec(t)
+	deps := newDepsWith(t, func(e jobs.PipelineExecutor) jobs.PipelineExecutor {
+		return heldPreviews{PipelineExecutor: e, release: make(chan struct{})}
+	})
+	r := newTestRouter(t, deps, false)
+	ctx := context.Background()
+	p, err := deps.pipelines.Create(ctx, pipelines.Input{Name: "Held"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := serve(r, http.MethodPut, "/pipelines/"+p.ID, userExamplePipeline)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update: %d %s", rec.Code, rec.Body.String())
+	}
+	run, _, err := deps.jobs.RunPreview(ctx, p.ID, map[string]any{"in": "/videos"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitRunStatus(t, deps.jobs, run.ID, "running")
+	if rec := serve(r, http.MethodPost, "/job-runs/"+run.ID+"/cancel", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("cancel: %d %s", rec.Code, rec.Body.String())
+	}
+	waitRunStatus(t, deps.jobs, run.ID, "canceled")
+	rec = serve(r, http.MethodGet, "/pipelines/"+p.ID+"/previews/"+run.ID, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"canceled"`) {
+		t.Fatalf("get: got %d %s, want 200 canceled", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodGet, "/pipelines/{pipelineId}/previews/{runId}", rec)
 }
