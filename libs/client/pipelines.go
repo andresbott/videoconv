@@ -306,8 +306,9 @@ func (c *Client) PreviewPipeline(ctx context.Context, id string, props map[strin
 }
 
 // PipelinePreview returns what the preview run runID of the pipeline found.
-// It is ErrNotFound while the run has not ended, for an unknown run or one of
-// another pipeline, and for a run that ended before previewing anything.
+// It is ErrNotFound until the preview has been stored (at its end, possibly
+// before its run shows as ended), for an unknown run or one of another
+// pipeline, and for a run that ended before previewing anything.
 func (c *Client) PipelinePreview(ctx context.Context, id, runID string) (PipelinePreview, error) {
 	var out PipelinePreview
 	err := c.do(ctx, http.MethodGet, pipelinePath(id)+"/previews/"+url.PathEscape(runID), nil, http.StatusOK, &out)

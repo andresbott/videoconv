@@ -20,8 +20,8 @@ type Run struct {
 	// canceled or cancel_error (a cancel that timed out; it still ends with
 	// the status its own return gives).
 	Status string
-	// Pipeline is the id of the pipeline a run of PipelineJob runs; empty for
-	// the other jobs.
+	// Pipeline is the id of the pipeline a run of PipelineJob runs or a run of
+	// PreviewJob previews; empty for the other jobs.
 	Pipeline string
 	QueuedAt time.Time
 	// StartedAt and EndedAt are zero until the run starts and ends.

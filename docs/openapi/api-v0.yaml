@@ -659,10 +659,12 @@ paths:
         What the preview run `runId` found: the input files and the files the
         pipeline would write, with their media. A failed or canceled preview
         answers `200` too, with what it found until it stopped. A pipeline
-        keeps its last 5 previews. `404` while the run has not ended, for an
-        unknown run, a run of another pipeline, a run that ended before the
-        preview started (e.g. canceled while waiting) and a preview dropped
-        for newer ones.
+        keeps its last 5 previews. `404` until the preview has been stored (at
+        the end of the preview, so a `200` may come while its run still shows
+        `running`; once the run has ended, a `404` is final), for an unknown
+        run, a run of another pipeline, a run that ended before the preview
+        started (e.g. canceled while waiting) and a preview dropped for newer
+        ones.
       responses:
         '200':
           description: The preview.

@@ -468,8 +468,9 @@ func (h *PipelinesHandler) checkRunnable(w http.ResponseWriter, r *http.Request,
 }
 
 // GetPreview handles GET /pipelines/{pipelineId}/previews/{runId}: the stored
-// preview, a 404 while there is none (the run has not ended, never reached
-// the preview, belongs to another pipeline or is unknown).
+// preview, a 404 while there is none (not stored yet, which happens at the end
+// of the preview, or the run never reached the preview, belongs to another
+// pipeline or is unknown).
 func (h *PipelinesHandler) GetPreview(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	pv, err := h.Pipelines.GetPreview(r.Context(), vars["pipelineId"], vars["runId"])

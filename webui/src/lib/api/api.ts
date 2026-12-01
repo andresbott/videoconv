@@ -147,8 +147,9 @@ export async function previewPipeline(
     return { run: res.data, reused: res.status === 200 }
 }
 
-// What the preview run found; a 404 until the run ended, and for a run that
-// ended before previewing anything.
+// What the preview run found; a 404 until the preview has been stored (at its
+// end, possibly before its run shows as ended), and for a run that ended before
+// previewing anything.
 export async function getPipelinePreview(
     id: string,
     runId: string,
