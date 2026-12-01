@@ -75,7 +75,8 @@ func (h *FoldersHandler) writeError(w http.ResponseWriter, r *http.Request, path
 		h.Problems.WriteValidation(w, r, "the folder cannot be listed",
 			problemjson.FieldError{Pointer: "/path", Detail: fieldDetail(err)})
 	default:
-		h.Logger.Error("folders handler", slog.String("path", r.URL.Path), slog.String("error", err.Error()))
+		h.Logger.Error("folders handler", slog.String("path", r.URL.Path), slog.String("query_path", path),
+			slog.String("error", err.Error()))
 		h.Problems.Write(w, r, http.StatusInternalServerError, problemjson.SlugInternal, "unexpected error")
 	}
 }

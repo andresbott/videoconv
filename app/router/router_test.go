@@ -235,3 +235,32 @@ func TestNewRequiresFolders(t *testing.T) {
 		t.Fatalf("got %v, want an error naming Folders", err)
 	}
 }
+
+// TestFoldersInternalErrorLogsTheQueryPath checks the 500 of a listing logs
+// the folder asked for next to the request path, so a broken disk can be
+// traced to its folder.
+func TestFoldersInternalErrorLogsTheQueryPath(t *testing.T) {
+	var logs bytes.Buffer
+	h, err := New(Cfg{Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Jobs: failingJobs{},
+		Profiles: failingProfiles{}, Pipelines: failingPipelines{}, Folders: failingFolders{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := serve(h, http.MethodGet, "/fs/directories?path=/data/films", "")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status: got %d, want 500", rec.Code)
+	}
+	for _, l := range logLines(t, &logs) {
+		if l["msg"] != "folders handler" {
+			continue
+		}
+		if l["query_path"] != "/data/films" {
+			t.Errorf("query_path: got %v, want /data/films", l["query_path"])
+		}
+		if l["path"] != apiV0MountPrefix+"/fs/directories" {
+			t.Errorf("path: got %v, want the request path", l["path"])
+		}
+		return
+	}
+	t.Fatalf("no folders handler line in %s", logs.String())
+}
