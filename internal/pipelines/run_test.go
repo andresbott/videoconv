@@ -215,6 +215,18 @@ func TestCheckProperties(t *testing.T) {
 			want:  []FieldError{{Field: "properties/title", Msg: required}}},
 		{name: "a value covers every node of a shared name", doc: sharedName,
 			props: map[string]any{"count": 2, "a/b~c": "/x", "title": "t"}},
+		{name: "a wrong-typed value, sorted with the missing ones", doc: propsDoc(),
+			props: map[string]any{"count": "two", "flag": "yes"},
+			want: []FieldError{
+				{Field: "properties/a~1b~0c", Msg: required},
+				{Field: "properties/count", Msg: "must be a number value"},
+				{Field: "properties/flag", Msg: "must be a bool value"},
+			}},
+		{name: "a wrong-typed value on any node of a shared name", doc: sharedName,
+			props: map[string]any{"count": 2, "a/b~c": "/x", "title": 3},
+			want:  []FieldError{{Field: "properties/title", Msg: "must be a text value"}}},
+		{name: "unknown property names are ignored", doc: propsDoc(),
+			props: map[string]any{"count": 2, "a/b~c": "/x", "nope": []any{1}}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

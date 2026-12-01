@@ -380,7 +380,8 @@ func (h *PipelinesHandler) SetDefaults(w http.ResponseWriter, r *http.Request) {
 
 // Run handles POST /pipelines/{pipelineId}/runs: 202 with a new run, 200 with
 // the pipeline's run already waiting or running, 422 when the pipeline has
-// problems or a property would have no value (pipelines.Pipeline.CheckProperties).
+// problems or a property would have no value or a wrong-typed one
+// (pipelines.Pipeline.CheckProperties).
 func (h *PipelinesHandler) Run(w http.ResponseWriter, r *http.Request) {
 	var req pipelineRunRequest
 	if err := decodeJSON(w, r, &req); err != nil {

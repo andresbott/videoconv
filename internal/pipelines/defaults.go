@@ -91,8 +91,8 @@ func propertyNodes(reg *fg.Registry[video], doc Document) map[string][]int {
 	return byName
 }
 
-// checkDefault returns why val cannot be the default of the property nodes
-// at indexes nodes, or "" when it can.
+// checkDefault returns why val cannot be the default, or a run's value, of the
+// property nodes at indexes nodes, or "" when it can.
 func checkDefault(reg *fg.Registry[video], doc Document, nodes []int, val any) string {
 	if len(nodes) == 0 {
 		return "no property has this name"

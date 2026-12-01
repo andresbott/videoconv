@@ -533,9 +533,10 @@ paths:
         of the hidden job `pipeline`: its status, log and cancel are those of
         `/job-runs`. A property without a value uses the property's default;
         `{"properties": {}}` runs with the stored defaults. A property with
-        neither a value (a `null` is none) nor a default is a `422` with one
-        error per such property, pointer `/properties/<name>`, and nothing is
-        queued. While a run of the pipeline is waiting or running, no second
+        neither a value (a `null` is none) nor a default, or with a value of
+        the wrong type for it, is a `422` with one error per such property,
+        pointer `/properties/<name>`, and nothing is queued; values for names
+        no property has are ignored. While a run of the pipeline is waiting or running, no second
         one is queued: the answer is `200` with that run. A pipeline with
         problems is a `422`.
       requestBody:

@@ -76,9 +76,10 @@ func RunDocument(ctx context.Context, doc Document, props map[string]any) (RunRe
 
 // CheckProperties fails with a *ValidationError, one field
 // "properties/<name>" per property sorted by name, when a property would have
-// no value in a run with props: props has no value for it and one of its
-// nodes no default. A null in props is no value and hides the default, as in
-// the run itself.
+// no value in a run with props (props has no value for it and one of its
+// nodes no default) or props has a value of the wrong type for it, checked as
+// for a default. A null in props is no value and hides the default, as in the
+// run itself. Names in props that no property has are ignored.
 func (p Pipeline) CheckProperties(props map[string]any) error {
 	reg, err := newRegistry(newRecorder())
 	if err != nil {
@@ -87,6 +88,12 @@ func (p Pipeline) CheckProperties(props map[string]any) error {
 	byName := propertyNodes(reg, p.Graph)
 	var errs fieldErrors
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
+		if val := props[name]; val != nil {
+			if msg := checkDefault(reg, p.Graph, byName[name], val); msg != "" {
+				errs.add(propertyField(name), msg)
+			}
+			continue
+		}
 		if missingValue(p.Graph, byName[name], props, name) {
 			errs.add(propertyField(name), "a value is required: the request has none and the property no default")
 		}
