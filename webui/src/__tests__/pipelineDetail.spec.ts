@@ -822,3 +822,33 @@ describe('Pipeline page → run status badge', () => {
         expect(title(w).find('[data-test="last-run-status"]').text()).toBe('canceled')
     })
 })
+
+describe('Pipeline page → runs polling', () => {
+    beforeEach(() => {
+        vi.resetAllMocks()
+        document.body.innerHTML = ''
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        vi.mocked(api.listNodeTypes).mockResolvedValue(nodeTypes)
+        vi.mocked(api.getPipeline).mockResolvedValue(pipeline())
+        vi.mocked(api.listPipelineRuns).mockResolvedValue([done])
+    })
+    afterEach(() => vi.useRealTimers())
+
+    it('keeps the runs and says so when a poll fails, until the next one succeeds', async () => {
+        const w = await mountDetail('/pipelines/p1?tab=runs')
+        expect(w.find('[data-test="runs-refresh-error"]').exists()).toBe(false)
+        vi.mocked(api.listPipelineRuns).mockRejectedValueOnce(
+            problem(500, { detail: 'database is locked' })
+        )
+        await vi.advanceTimersByTimeAsync(15000)
+        await flushPromises()
+        expect(w.find('[data-test="runs-refresh-error"]').text()).toBe(
+            'Could not refresh the runs: database is locked'
+        )
+        expect(w.find('[data-test="run-r1"]').exists()).toBe(true)
+        await vi.advanceTimersByTimeAsync(15000)
+        await flushPromises()
+        expect(w.find('[data-test="runs-refresh-error"]').exists()).toBe(false)
+        expect(w.find('[data-test="run-r1"]').exists()).toBe(true)
+    })
+})

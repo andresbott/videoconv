@@ -252,6 +252,14 @@ const logVisible = ref(false)
 const logRun = ref<JobRun | null>(null)
 const cancelingId = ref<string | null>(null)
 
+// A poll of the runs failed while runs are shown: say so above the table and
+// keep the rows. Cleared by the next successful poll.
+const runsRefreshError = computed(() =>
+    runsQuery.isError.value && runsQuery.data.value
+        ? `Could not refresh the runs: ${apiErrorMessage(runsQuery.error.value)}`
+        : ''
+)
+
 // The open run as the latest poll sees it, so the dialog's status follows it.
 const openRun = computed(() => runs.value.find((r) => r.id === logRun.value?.id) ?? logRun.value)
 
@@ -415,6 +423,15 @@ async function cancel(runId: string) {
                         </form>
                     </TabPanel>
                     <TabPanel value="runs">
+                        <Message
+                            v-if="runsRefreshError"
+                            severity="warn"
+                            :closable="false"
+                            class="runs-refresh-error"
+                            data-test="runs-refresh-error"
+                        >
+                            {{ runsRefreshError }}
+                        </Message>
                         <JobRunsTable
                             :runs="runs"
                             :jobs="[]"
@@ -509,6 +526,9 @@ async function cancel(runId: string) {
 }
 .error {
     color: var(--app-danger);
+}
+.runs-refresh-error {
+    margin-bottom: 1rem;
 }
 .muted {
     color: var(--app-text-muted);

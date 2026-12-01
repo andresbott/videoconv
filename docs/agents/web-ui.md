@@ -58,7 +58,9 @@ embeds its build into the Go binary. See [api.md](api.md) for the contract it co
   the loaded data (the rows, the Run form, the canvas with its unsaved changes) and show a small `warn` message
   (`data-test="refresh-error"`, above the table, the tabs or the canvas), not closable, which the next successful
   refetch clears: "Could not refresh the pipelines: …" on the list, and `pipelineRefreshError` on a pipeline ("This
-  pipeline no longer exists." on a `404`, otherwise "Could not refresh this pipeline: …"). A `404` on one pipeline
+  pipeline no longer exists." on a `404`, otherwise "Could not refresh this pipeline: …"). A pipeline's Runs tab does
+  the same for its runs: the rows stay and "Could not refresh the runs: …" (`data-test="runs-refresh-error"`) shows
+  above the table. A `404` on one pipeline
   is final: `usePipeline` never retries it (other failures are retried once) and stops polling, and the page
   (`deleted`) disables Run and the defaults autosave, the editor its Save; the loaded data and the notice stay, and a
   mutation's invalidation still refetches it, so the page recovers if the pipeline exists again.
