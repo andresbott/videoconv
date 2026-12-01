@@ -23,9 +23,11 @@ spec documents no `401` or `403`.
 | `GET` / `POST /api/v0/profiles` | the conversion profiles, ordered by name; create one: `201` + `Location`, `422` with one field error per broken rule (a duplicate name is a `422` on `/name`) |
 | `GET` / `PUT` / `DELETE /api/v0/profiles/{profileId}` | one profile; `PUT` replaces every setting (the numbers of other quality modes are cleared); delete, `204` |
 | `GET` / `POST /api/v0/pipelines` | the pipelines (without graph), ordered by name then id, each with its `lastRun` (`{id, status, endedAt}`, the run of the hidden job `pipeline` queued last; absent when it never ran or its runs left the history, `jobs.Service.LatestPipelineRuns`); create one (experimental): `201` + `Location`, a missing `graph` is an empty one, `422` only for the name, the description length and the document shape |
-| `GET` / `PUT` / `DELETE /api/v0/pipelines/{pipelineId}` | one pipeline with its graph, `valid` and `problems` (computed on read) and its `lastRun` (as in the list; also on the `PUT` answer); `PUT` replaces name, description and graph; delete, `204` |
+| `GET` / `PUT` / `DELETE /api/v0/pipelines/{pipelineId}` | one pipeline with its graph, `valid` and `problems` (computed on read) and its `lastRun` (as in the list; also on the `PUT` answer); `PUT` replaces name, description and graph; delete, `204`, also deletes the pipeline's schedules (a failure there is logged at error level and still a `204`; the startup sweep removes what is left) |
 | `POST /api/v0/pipelines/{pipelineId}/runs` | run a pipeline with `{"properties": {name: value}}` (a missing one uses its default), as a run of the hidden job `pipeline`: `202` + `Location` under `/job-runs`, or `200` with the pipeline's run already waiting or running; `422` when the pipeline has problems, or on `/properties/<name>` for each property with neither a value (`null` is none) nor a default or with a value of the wrong type (`must be a <type> value`, the check of the defaults), nothing queued then; values for names no property has are ignored; `429` when the queue is full |
 | `PATCH /api/v0/pipelines/{pipelineId}/defaults` | store `{"properties": {name: value}}` as the defaults of the named property nodes (every node with that name; `null` removes the default): `204`; `422` on `/properties/<name>` for an unknown name or a value not of the property's type, nothing stored then. Allowed on a pipeline with problems; `updatedAt` is not changed. The Run form saves edits through it |
+| `GET` / `POST /api/v0/pipelines/{pipelineId}/schedules` | the pipeline's cron schedules, oldest first (`PipelineScheduleList` of `JobSchedule`); add one (`JobScheduleInput`): `201` + `Location`; `422` for a bad cron or a 6th schedule (`MaxSchedulesPerPipeline`, 5). A fire runs the pipeline with its stored defaults as a run of the hidden job `pipeline`, skipped while a run of the same pipeline is waiting or running; a pipeline with problems or a property without a usable default makes the fired run fail, with the reason in its log. The schedules never show in `GET /jobs` |
+| `PATCH` / `DELETE /api/v0/pipelines/{pipelineId}/schedules/{scheduleId}` | change the cron or pause / resume (`JobSchedulePatch`, absent fields untouched); delete, `204`. A schedule of another pipeline (or of a job) is a `404` |
 | `GET /api/v0/pipelines/{pipelineId}/runs` | the pipeline's runs (`JobRun` with `pipelineId`), newest first; their log and cancel are the `/job-runs` ones |
 | `GET /api/v0/pipeline-node-types` | the catalogue of node types (ports and settings); only the mock nodes ship. One `property` type: its `type` setting (`text`, `number`, `bool`, `path`) types its `value` output and its `default` (setting kind `value`) |
 | `GET /api/v0/fs/directories?path=&hidden=` | the subfolders of a server folder (`{path, parent, entries: [{name, path}]}`, sorted by name, no files, dot-folders only with `hidden=true`); an empty `path` lists the configured roots (`Files.Roots`); `404` for a missing folder, `422` on `/path` for a relative path, one holding a NUL byte, one outside the roots (also when a symlink on the way leads outside a root, whether its target exists or not, so nothing outside the roots can be probed), a path naming no folder (a file, a path through a file, a symlink loop, a name too long; its `/path` detail is `not a folder`, which the folder picker relies on to go to the parent) or an unreadable folder; `hidden=false` only filters dot-folders out of the listing, it is not access control: a dot-folder inside a root asked for by its `path` is listed; `400` for a repeated `path` or a `hidden` other than `true`/`false`. The web UI's folder picker uses it; the logic is `libs/fsbrowse` |
@@ -68,6 +70,8 @@ an unknown one.
 | `jobs.ErrJobNotFound`, `ErrRunNotFound`, `ErrScheduleNotFound`, `profiles.ErrNotFound` | 404 | `not_found` |
 | `jobs.ErrQueueFull` | 429 | `queue_full` |
 | `jobs.ErrTooManySchedules` (`MaxSchedulesPerJob`, 5) | 422 | `validation_error`, no field |
+| `jobs.ErrTooManySchedules` on a pipeline (`MaxSchedulesPerPipeline`, 5; `PipelinesHandler.writeError`, detail `a pipeline has at most 5 schedules`) | 422 | `validation_error`, no field |
+| `jobs.ErrScheduleNotFound` on a pipeline, a schedule of another pipeline included | 404 | `not_found` |
 | a `tail` that is not one integer from 1 to 1000 | 400 | `bad_request` |
 | a repeated `path`, or a `hidden` other than `true` / `false` (`FoldersHandler.List`) | 400 | `bad_request` |
 | `fsbrowse.ErrNotFound` | 404 | `not_found` |
@@ -84,7 +88,8 @@ an unknown one.
 The jobs handler maps every `internal/jobs` error in one place, `JobsHandler.writeError`
 (`app/router/handlers/jobs.go`); the profiles handler likewise in `ProfilesHandler.writeError`
 (`app/router/handlers/profiles.go`) and the pipelines handler in `PipelinesHandler.writeError`
-(`app/router/handlers/pipelines.go`), and the folders handler in `FoldersHandler.writeError`
+(`app/router/handlers/pipelines.go`, which also maps the `internal/jobs` errors of a pipeline's runs and
+schedules), and the folders handler in `FoldersHandler.writeError`
 (`app/router/handlers/folders.go`). A graph that breaks rules other than the document shape is saved, not a `422`:
 the broken rules come back as `problems` (`{pointer, detail}`) and `valid` is false.
 

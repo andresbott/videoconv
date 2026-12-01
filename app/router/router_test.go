@@ -264,3 +264,133 @@ func TestFoldersInternalErrorLogsTheQueryPath(t *testing.T) {
 	}
 	t.Fatalf("no folders handler line in %s", logs.String())
 }
+
+// createPipelineID creates a pipeline through the API and returns its id.
+func createPipelineID(t *testing.T, h http.Handler, name string) string {
+	t.Helper()
+	rec := serve(h, http.MethodPost, "/pipelines", `{"name":"`+name+`"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create %s: %d %s", name, rec.Code, rec.Body.String())
+	}
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	return p.ID
+}
+
+// TestPipelineSchedulesAPI drives the schedules of two pipelines through the
+// real modules: Location, the per-pipeline cap and its detail, ownership,
+// GET /jobs hiding them, and the delete of a pipeline taking its schedules.
+func TestPipelineSchedulesAPI(t *testing.T) {
+	doc := loadSpec(t)
+	deps := newDeps(t)
+	h := newTestRouter(t, deps, false)
+	ctx := t.Context()
+	a, b := createPipelineID(t, h, "A"), createPipelineID(t, h, "B")
+
+	rec := serve(h, http.MethodPost, "/pipelines/"+a+"/schedules", `{"cron":"0 3 * * *"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	var sched struct {
+		ID      string `json:"id"`
+		Enabled bool   `json:"enabled"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &sched); err != nil {
+		t.Fatal(err)
+	}
+	if want := apiV0MountPrefix + "/pipelines/" + a + "/schedules/" + sched.ID; rec.Header().Get("Location") != want {
+		t.Errorf("Location: got %q, want %q", rec.Header().Get("Location"), want)
+	}
+	if !sched.Enabled {
+		t.Error("a schedule without enabled must be enabled")
+	}
+	rec = serve(h, http.MethodPost, "/pipelines/"+a+"/schedules", `{"cron":"every day"}`)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"/cron"`) {
+		t.Errorf("bad cron: got %d %s, want a 422 pointing at /cron", rec.Code, rec.Body.String())
+	}
+	for range 4 {
+		if rec := serve(h, http.MethodPost, "/pipelines/"+a+"/schedules", `{"cron":"0 4 * * *"}`); rec.Code != http.StatusCreated {
+			t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	rec = serve(h, http.MethodPost, "/pipelines/"+a+"/schedules", `{"cron":"0 4 * * *"}`)
+	if rec.Code != http.StatusUnprocessableEntity ||
+		!strings.Contains(rec.Body.String(), `"detail":"a pipeline has at most 5 schedules"`) ||
+		strings.Contains(rec.Body.String(), `"errors"`) {
+		t.Errorf("6th schedule: got %d %s, want a 422 without field errors", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodPost, "/pipelines/{pipelineId}/schedules", rec)
+	if rec := serve(h, http.MethodPost, "/pipelines/"+b+"/schedules", `{"cron":"0 5 * * *"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create on B: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// a schedule of A is not one of B
+	if rec := serve(h, http.MethodPatch, "/pipelines/"+b+"/schedules/"+sched.ID, `{"enabled":false}`); rec.Code != http.StatusNotFound {
+		t.Errorf("patch under B: got %d, want 404", rec.Code)
+	}
+	if rec := serve(h, http.MethodDelete, "/pipelines/"+b+"/schedules/"+sched.ID, ""); rec.Code != http.StatusNotFound {
+		t.Errorf("delete under B: got %d, want 404", rec.Code)
+	}
+	rec = serve(h, http.MethodGet, "/pipelines/"+a+"/schedules", "")
+	var list struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || len(list.Items) != 5 || list.Items[0].ID != sched.ID {
+		t.Errorf("list of A: got %d %s, want 5, oldest first", rec.Code, rec.Body.String())
+	}
+
+	// the hidden job and its schedules stay out of GET /jobs
+	rec = serve(h, http.MethodGet, "/jobs", "")
+	if strings.Contains(rec.Body.String(), `"name":"pipeline"`) || strings.Contains(rec.Body.String(), sched.ID) ||
+		!strings.Contains(rec.Body.String(), `"schedules":[]`) {
+		t.Errorf("jobs: %s", rec.Body.String())
+	}
+
+	if rec := serve(h, http.MethodDelete, "/pipelines/"+a, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete A: %d %s", rec.Code, rec.Body.String())
+	}
+	if got, err := deps.jobs.PipelineSchedules(ctx, a); err != nil || len(got) != 0 {
+		t.Errorf("schedules of deleted A: %+v, %v; want none", got, err)
+	}
+	if got, err := deps.jobs.PipelineSchedules(ctx, b); err != nil || len(got) != 1 {
+		t.Errorf("schedules of B: %+v, %v; want its one", got, err)
+	}
+	if rec := serve(h, http.MethodGet, "/pipelines/"+a+"/schedules", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("schedules of deleted A: got %d, want 404", rec.Code)
+	}
+}
+
+// TestDeletePipelineScheduleCleanupFailure checks a pipeline is deleted with
+// a 204 even when its schedules cannot be: the failure is logged, and the
+// startup sweep removes the schedules left over.
+func TestDeletePipelineScheduleCleanupFailure(t *testing.T) {
+	deps := newDeps(t)
+	var logs bytes.Buffer
+	h, err := New(Cfg{Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Jobs: failingJobs{},
+		Profiles: deps.profiles, Pipelines: deps.pipelines, Folders: deps.folders})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := createPipelineID(t, h, "A")
+	if rec := serve(h, http.MethodDelete, "/pipelines/"+id, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: got %d %s, want 204", rec.Code, rec.Body.String())
+	}
+	if _, err := deps.pipelines.Get(t.Context(), id); err == nil {
+		t.Error("the pipeline was not deleted")
+	}
+	for _, l := range logLines(t, &logs) {
+		if l["msg"] == "delete pipeline schedules" && l["level"] == "ERROR" && l["pipeline"] == id && l["error"] == "db down" {
+			return
+		}
+	}
+	t.Fatalf("no error line for the schedules in %s", logs.String())
+}

@@ -244,6 +244,13 @@ func TestOpenAPIResponseContract(t *testing.T) {
 				t.Fatal(err)
 			}
 			const pls = "/pipelines/"
+			psched, err := deps.jobs.AddPipelineSchedule(ctx, pl.ID, jobs.ScheduleInput{Cron: "0 3 * * *", Enabled: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pscheds := pls + pl.ID + "/schedules"
+			const pschedSpec = "/pipelines/{pipelineId}/schedules"
+			const pschedIDSpec = "/pipelines/{pipelineId}/schedules/{scheduleId}"
 			const dirs = "/fs/directories?path="
 			videos := filepath.Join(deps.filesRoot, "videos")
 			const profs = "/profiles/"
@@ -387,6 +394,41 @@ func TestOpenAPIResponseContract(t *testing.T) {
 					specPath: "/pipelines/{pipelineId}/runs", wantStatus: http.StatusOK},
 				{name: "list runs of missing pipeline", method: http.MethodGet, path: pls + "missing/runs",
 					specPath: "/pipelines/{pipelineId}/runs", wantStatus: http.StatusNotFound},
+				// pipeline schedules
+				{name: "list pipeline schedules", method: http.MethodGet, path: pscheds, specPath: pschedSpec,
+					wantStatus: http.StatusOK},
+				{name: "list schedules of a missing pipeline", method: http.MethodGet, path: pls + "missing/schedules",
+					specPath: pschedSpec, wantStatus: http.StatusNotFound},
+				{name: "create pipeline schedule", method: http.MethodPost, path: pscheds, specPath: pschedSpec,
+					body: `{"cron":"0 4 * * *"}`, wantStatus: http.StatusCreated},
+				{name: "create disabled pipeline schedule", method: http.MethodPost, path: pscheds, specPath: pschedSpec,
+					body: `{"cron":"0 0 5 * * *","enabled":false}`, wantStatus: http.StatusCreated},
+				{name: "create pipeline schedule malformed json", method: http.MethodPost, path: pscheds,
+					specPath: pschedSpec, body: `{"cron":`, wantStatus: http.StatusBadRequest},
+				{name: "create pipeline schedule invalid cron", method: http.MethodPost, path: pscheds,
+					specPath: pschedSpec, body: `{"cron":"every day"}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "create schedule of a missing pipeline", method: http.MethodPost, path: pls + "missing/schedules",
+					specPath: pschedSpec, body: `{"cron":"0 4 * * *"}`, wantStatus: http.StatusNotFound},
+				{name: "pause pipeline schedule", method: http.MethodPatch, path: pscheds + "/" + psched.ID,
+					specPath: pschedIDSpec, body: `{"enabled":false}`, wantStatus: http.StatusOK},
+				{name: "update pipeline schedule invalid cron", method: http.MethodPatch, path: pscheds + "/" + psched.ID,
+					specPath: pschedIDSpec, body: `{"cron":"*/5 * * * * *"}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "update pipeline schedule malformed json", method: http.MethodPatch, path: pscheds + "/" + psched.ID,
+					specPath: pschedIDSpec, body: `{"cron":`, wantStatus: http.StatusBadRequest},
+				{name: "update missing pipeline schedule", method: http.MethodPatch, path: pscheds + "/missing",
+					specPath: pschedIDSpec, body: `{"enabled":true}`, wantStatus: http.StatusNotFound},
+				{name: "update schedule of another pipeline", method: http.MethodPatch,
+					path: pls + draft.ID + "/schedules/" + psched.ID, specPath: pschedIDSpec, body: `{"enabled":true}`,
+					wantStatus: http.StatusNotFound},
+				{name: "update schedule of a missing pipeline", method: http.MethodPatch,
+					path: pls + "missing/schedules/" + psched.ID, specPath: pschedIDSpec, body: `{"enabled":true}`,
+					wantStatus: http.StatusNotFound},
+				{name: "delete schedule of another pipeline", method: http.MethodDelete,
+					path: pls + draft.ID + "/schedules/" + psched.ID, specPath: pschedIDSpec, wantStatus: http.StatusNotFound},
+				{name: "delete pipeline schedule", method: http.MethodDelete, path: pscheds + "/" + psched.ID,
+					specPath: pschedIDSpec, wantStatus: http.StatusNoContent},
+				{name: "delete missing pipeline schedule", method: http.MethodDelete, path: pscheds + "/" + psched.ID,
+					specPath: pschedIDSpec, wantStatus: http.StatusNotFound},
 				// after the run above, the pipeline carries its lastRun
 				{name: "list pipelines with a last run", method: http.MethodGet, path: "/pipelines", specPath: "/pipelines",
 					wantStatus: http.StatusOK},
@@ -672,6 +714,22 @@ func (f failingJobs) LatestPipelineRuns(context.Context) (map[string]jobs.Run, e
 	return nil, f.fail()
 }
 
+func (f failingJobs) PipelineSchedules(context.Context, string) ([]jobs.Schedule, error) {
+	return nil, f.fail()
+}
+
+func (f failingJobs) AddPipelineSchedule(context.Context, string, jobs.ScheduleInput) (jobs.Schedule, error) {
+	return jobs.Schedule{}, f.fail()
+}
+
+func (f failingJobs) UpdatePipelineSchedule(context.Context, string, string, jobs.SchedulePatch) (jobs.Schedule, error) {
+	return jobs.Schedule{}, f.fail()
+}
+
+func (f failingJobs) DeletePipelineSchedule(context.Context, string, string) error { return f.fail() }
+
+func (f failingJobs) DeletePipelineSchedules(context.Context, string) error { return f.fail() }
+
 // failingProfiles is a profiles module whose every call fails like a broken db.
 type failingProfiles struct{}
 
@@ -730,6 +788,12 @@ var pipelinesCases = []contractCase{
 	{method: http.MethodGet, path: "/pipelines/x/runs", specPath: "/pipelines/{pipelineId}/runs"},
 	{method: http.MethodPatch, path: "/pipelines/x/defaults", specPath: "/pipelines/{pipelineId}/defaults",
 		body: `{"properties":{}}`},
+	{method: http.MethodGet, path: "/pipelines/x/schedules", specPath: "/pipelines/{pipelineId}/schedules"},
+	{method: http.MethodPost, path: "/pipelines/x/schedules", specPath: "/pipelines/{pipelineId}/schedules",
+		body: `{"cron":"0 3 * * *"}`},
+	{method: http.MethodPatch, path: "/pipelines/x/schedules/s", specPath: "/pipelines/{pipelineId}/schedules/{scheduleId}",
+		body: `{"enabled":true}`},
+	{method: http.MethodDelete, path: "/pipelines/x/schedules/s", specPath: "/pipelines/{pipelineId}/schedules/{scheduleId}"},
 }
 
 // foldersCases are one request to every folders operation, for the 500 contract.

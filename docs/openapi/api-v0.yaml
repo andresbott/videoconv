@@ -512,7 +512,9 @@ paths:
       operationId: deletePipeline
       tags: [pipelines]
       summary: Delete a pipeline
-      description: Deletes the pipeline.
+      description: >
+        Deletes the pipeline and its schedules. Runs already queued are not
+        affected.
       responses:
         '204':
           description: The pipeline was deleted.
@@ -619,6 +621,111 @@ paths:
           $ref: '#/components/responses/NotFound'
         '422':
           $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /pipelines/{pipelineId}/schedules:
+    parameters:
+      - $ref: '#/components/parameters/PipelineId'
+    get:
+      operationId: listPipelineSchedules
+      tags: [pipelines]
+      summary: List a pipeline's schedules
+      description: The cron schedules that run the pipeline, oldest first.
+      responses:
+        '200':
+          description: The schedules.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineScheduleList'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+    post:
+      operationId: createPipelineSchedule
+      tags: [pipelines]
+      summary: Schedule a pipeline
+      description: >
+        Adds a cron schedule that runs the pipeline. A pipeline has at most 5
+        schedules. A fire runs the pipeline with its stored property defaults,
+        as a run of the hidden job `pipeline`; a fire while a run of the
+        pipeline is still waiting or running is skipped. When the pipeline has
+        problems, or a property has no default or one of the wrong type, the
+        fired run fails, with the reason in its log.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobScheduleInput'
+      responses:
+        '201':
+          description: The created schedule.
+          headers:
+            Location:
+              description: URL of the created schedule.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobSchedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /pipelines/{pipelineId}/schedules/{scheduleId}:
+    parameters:
+      - $ref: '#/components/parameters/PipelineId'
+      - $ref: '#/components/parameters/ScheduleId'
+    patch:
+      operationId: updatePipelineSchedule
+      tags: [pipelines]
+      summary: Change a pipeline schedule
+      description: >
+        Changes the cron expression or pauses and resumes one of the
+        pipeline's schedules; absent fields are left as they are. A schedule
+        of another pipeline is a `404`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobSchedulePatch'
+      responses:
+        '200':
+          description: The changed schedule.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobSchedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/Internal'
+    delete:
+      operationId: deletePipelineSchedule
+      tags: [pipelines]
+      summary: Delete a pipeline schedule
+      description: >
+        Deletes one of the pipeline's schedules; runs it already queued are
+        not affected. A schedule of another pipeline is a `404`.
+      responses:
+        '204':
+          description: The schedule was deleted.
+        '404':
+          $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/Internal'
 
@@ -1161,6 +1268,16 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PipelineSummary'
+
+    PipelineScheduleList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/JobSchedule'
 
     Graph:
       type: object

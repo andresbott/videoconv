@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +33,11 @@ type PipelineRunsService interface {
 	RunPipeline(ctx context.Context, pipelineID string, props map[string]any) (jobs.Run, bool, error)
 	PipelineRuns(ctx context.Context, pipelineID string) ([]jobs.Run, error)
 	LatestPipelineRuns(ctx context.Context) (map[string]jobs.Run, error)
+	PipelineSchedules(ctx context.Context, pipelineID string) ([]jobs.Schedule, error)
+	AddPipelineSchedule(ctx context.Context, pipelineID string, in jobs.ScheduleInput) (jobs.Schedule, error)
+	UpdatePipelineSchedule(ctx context.Context, pipelineID, id string, p jobs.SchedulePatch) (jobs.Schedule, error)
+	DeletePipelineSchedule(ctx context.Context, pipelineID, id string) error
+	DeletePipelineSchedules(ctx context.Context, pipelineID string) error
 }
 
 // PipelinesHandler translates the /pipelines and /pipeline-node-types HTTP API
@@ -127,6 +133,11 @@ type pipelineSummaryResponse struct {
 	Valid       bool             `json:"valid"`
 	UpdatedAt   time.Time        `json:"updatedAt"`
 	LastRun     *lastRunResponse `json:"lastRun,omitempty"`
+}
+
+// pipelineScheduleListResponse is schema PipelineScheduleList.
+type pipelineScheduleListResponse struct {
+	Items []scheduleResponse `json:"items"`
 }
 
 type pipelineListResponse struct {
@@ -349,11 +360,18 @@ func (h *PipelinesHandler) Update(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// Delete handles DELETE /pipelines/{pipelineId}.
+// Delete handles DELETE /pipelines/{pipelineId}: the pipeline, then its
+// schedules. The pipeline is gone once the first step succeeds, so a failing
+// second step is logged and still a 204; the startup sweep of app/cmd removes
+// the schedules left over.
 func (h *PipelinesHandler) Delete(w http.ResponseWriter, r *http.Request) {
-	if err := h.Pipelines.Delete(r.Context(), mux.Vars(r)["pipelineId"]); err != nil {
+	id := mux.Vars(r)["pipelineId"]
+	if err := h.Pipelines.Delete(r.Context(), id); err != nil {
 		h.writeError(w, r, err)
 		return
+	}
+	if err := h.Runs.DeletePipelineSchedules(r.Context(), id); err != nil {
+		h.Logger.Error("delete pipeline schedules", slog.String("pipeline", id), slog.String("error", err.Error()))
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -435,6 +453,85 @@ func (h *PipelinesHandler) ListRuns(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// ListSchedules handles GET /pipelines/{pipelineId}/schedules.
+func (h *PipelinesHandler) ListSchedules(w http.ResponseWriter, r *http.Request) {
+	p, err := h.Pipelines.Get(r.Context(), mux.Vars(r)["pipelineId"])
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	list, err := h.Runs.PipelineSchedules(r.Context(), p.ID)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	resp := pipelineScheduleListResponse{Items: make([]scheduleResponse, 0, len(list))}
+	for _, s := range list {
+		resp.Items = append(resp.Items, toScheduleResponse(s))
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// CreateSchedule handles POST /pipelines/{pipelineId}/schedules.
+func (h *PipelinesHandler) CreateSchedule(w http.ResponseWriter, r *http.Request) {
+	var req scheduleRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.Problems.Write(w, r, http.StatusBadRequest, SlugBadRequest, err.Error())
+		return
+	}
+	p, err := h.Pipelines.Get(r.Context(), mux.Vars(r)["pipelineId"])
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	in := jobs.ScheduleInput{Cron: req.Cron, Enabled: true}
+	if req.Enabled != nil {
+		in.Enabled = *req.Enabled
+	}
+	s, err := h.Runs.AddPipelineSchedule(r.Context(), p.ID, in)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Location", r.URL.Path+"/"+s.ID)
+	writeJSON(w, http.StatusCreated, toScheduleResponse(s))
+}
+
+// UpdateSchedule handles PATCH /pipelines/{pipelineId}/schedules/{scheduleId}.
+func (h *PipelinesHandler) UpdateSchedule(w http.ResponseWriter, r *http.Request) {
+	var req schedulePatchRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.Problems.Write(w, r, http.StatusBadRequest, SlugBadRequest, err.Error())
+		return
+	}
+	p, err := h.Pipelines.Get(r.Context(), mux.Vars(r)["pipelineId"])
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	s, err := h.Runs.UpdatePipelineSchedule(r.Context(), p.ID, mux.Vars(r)["scheduleId"],
+		jobs.SchedulePatch{Cron: req.Cron, Enabled: req.Enabled})
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toScheduleResponse(s))
+}
+
+// DeleteSchedule handles DELETE /pipelines/{pipelineId}/schedules/{scheduleId}.
+func (h *PipelinesHandler) DeleteSchedule(w http.ResponseWriter, r *http.Request) {
+	p, err := h.Pipelines.Get(r.Context(), mux.Vars(r)["pipelineId"])
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	if err := h.Runs.DeletePipelineSchedule(r.Context(), p.ID, mux.Vars(r)["scheduleId"]); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // NodeTypes handles GET /pipeline-node-types.
 func (h *PipelinesHandler) NodeTypes(w http.ResponseWriter, _ *http.Request) {
 	cat := h.Pipelines.Catalogue()
@@ -445,13 +542,24 @@ func (h *PipelinesHandler) NodeTypes(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// writeError maps every internal/pipelines error onto its problem.
+// writeError maps every internal/pipelines error, and the internal/jobs
+// errors of a pipeline's runs and schedules, onto its problem.
 func (h *PipelinesHandler) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var verr *pipelines.ValidationError
+	var jverr *jobs.ValidationError
 	switch {
 	case errors.Is(err, pipelines.ErrNotFound):
 		h.Problems.Write(w, r, http.StatusNotFound, problemjson.SlugNotFound,
 			"pipeline "+mux.Vars(r)["pipelineId"]+" not found")
+	case errors.Is(err, jobs.ErrScheduleNotFound):
+		h.Problems.Write(w, r, http.StatusNotFound, problemjson.SlugNotFound,
+			"pipeline schedule "+mux.Vars(r)["scheduleId"]+" not found")
+	case errors.Is(err, jobs.ErrTooManySchedules):
+		h.Problems.Write(w, r, http.StatusUnprocessableEntity, problemjson.SlugValidationError,
+			"a pipeline has at most "+strconv.Itoa(jobs.MaxSchedulesPerPipeline)+" schedules")
+	case errors.As(err, &jverr):
+		h.Problems.WriteValidation(w, r, jverr.Error(),
+			problemjson.FieldError{Pointer: "/" + jverr.Field, Detail: jverr.Msg})
 	case errors.Is(err, jobs.ErrQueueFull):
 		h.Problems.Write(w, r, http.StatusTooManyRequests, SlugQueueFull, "the job queue is full, try again later")
 	case errors.As(err, &verr):
