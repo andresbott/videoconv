@@ -296,7 +296,8 @@ func (h *JobsHandler) writeError(w http.ResponseWriter, r *http.Request, err err
 	case errors.Is(err, jobs.ErrQueueFull):
 		h.Problems.Write(w, r, http.StatusTooManyRequests, SlugQueueFull, "the job queue is full, try again later")
 	case errors.Is(err, jobs.ErrTooManySchedules):
-		h.Problems.Write(w, r, http.StatusUnprocessableEntity, problemjson.SlugValidationError, err.Error())
+		h.Problems.Write(w, r, http.StatusUnprocessableEntity, problemjson.SlugValidationError,
+			"a job has at most "+strconv.Itoa(jobs.MaxSchedulesPerJob)+" schedules")
 	case errors.As(err, &verr):
 		h.Problems.WriteValidation(w, r, verr.Error(),
 			problemjson.FieldError{Pointer: "/" + verr.Field, Detail: verr.Msg})

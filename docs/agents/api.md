@@ -69,7 +69,7 @@ an unknown one.
 | body not one valid JSON object, unknown field, over 1 MiB (`decodeJSON`) | 400 | `bad_request` |
 | `jobs.ErrJobNotFound`, `ErrRunNotFound`, `ErrScheduleNotFound`, `profiles.ErrNotFound` | 404 | `not_found` |
 | `jobs.ErrQueueFull` | 429 | `queue_full` |
-| `jobs.ErrTooManySchedules` (`MaxSchedulesPerJob`, 5) | 422 | `validation_error`, no field |
+| `jobs.ErrTooManySchedules` (`MaxSchedulesPerJob`, 5; `JobsHandler.writeError`, detail `a job has at most 5 schedules`) | 422 | `validation_error`, no field |
 | `jobs.ErrTooManySchedules` on a pipeline (`MaxSchedulesPerPipeline`, 5; `PipelinesHandler.writeError`, detail `a pipeline has at most 5 schedules`) | 422 | `validation_error`, no field |
 | `jobs.ErrScheduleNotFound` on a pipeline, a schedule of another pipeline included | 404 | `not_found` |
 | a `tail` that is not one integer from 1 to 1000 | 400 | `bad_request` |

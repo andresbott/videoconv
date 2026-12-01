@@ -51,8 +51,9 @@ var (
 	// ErrQueueFull is returned when no more runs may wait.
 	ErrQueueFull = errors.New("job queue is full")
 	// ErrTooManySchedules is returned by a create past MaxSchedulesPerJob, or
-	// past MaxSchedulesPerPipeline for a pipeline.
-	ErrTooManySchedules = fmt.Errorf("a job has at most %d schedules", MaxSchedulesPerJob)
+	// past MaxSchedulesPerPipeline for a pipeline. Its text names neither
+	// cap; callers that show it write their own message.
+	ErrTooManySchedules = errors.New("too many schedules")
 )
 
 // ValidationError reports an input that breaks a rule; Field is the input

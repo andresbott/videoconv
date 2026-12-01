@@ -266,6 +266,25 @@ func TestFoldersInternalErrorLogsTheQueryPath(t *testing.T) {
 }
 
 // createPipelineID creates a pipeline through the API and returns its id.
+// TestJobSchedulesCapAPI checks a 6th schedule of a job is a 422 with the
+// job's own detail and no field errors.
+func TestJobSchedulesCapAPI(t *testing.T) {
+	doc := loadSpec(t)
+	h := newTestRouter(t, newDeps(t), false)
+	for range 5 {
+		if rec := serve(h, http.MethodPost, "/jobs/example/schedules", `{"cron":"0 4 * * *"}`); rec.Code != http.StatusCreated {
+			t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	rec := serve(h, http.MethodPost, "/jobs/example/schedules", `{"cron":"0 4 * * *"}`)
+	if rec.Code != http.StatusUnprocessableEntity ||
+		!strings.Contains(rec.Body.String(), `"detail":"a job has at most 5 schedules"`) ||
+		strings.Contains(rec.Body.String(), `"errors"`) {
+		t.Errorf("6th schedule: got %d %s, want a 422 without field errors", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodPost, "/jobs/{jobName}/schedules", rec)
+}
+
 func createPipelineID(t *testing.T, h http.Handler, name string) string {
 	t.Helper()
 	rec := serve(h, http.MethodPost, "/pipelines", `{"name":"`+name+`"}`)
