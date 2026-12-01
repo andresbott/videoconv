@@ -24,12 +24,16 @@ export interface DebouncedSaveOptions<C, V> {
  * Collects changes by key and sends them in one batch `delay` ms after the
  * last one; a later change of a key replaces the earlier one. `flush` sends
  * what is pending at once. Batches are sent one after the other, in order, so
- * an older value never lands after a newer one, with one exception: what is
- * pending when the page is unloaded goes through `sendOnPageHide` at once,
- * outside that order, so it can race a batch still being sent and, should that
- * one land last, the older value wins. What is pending is also flushed when the
- * calling component unmounts. `busy(key)` tells (reactively) whether a key has
- * a change pending or in a batch not settled yet.
+ * an older value never lands after a newer one, with one exception: when the
+ * page is unloaded (`pagehide`), the batches still waiting their turn and what
+ * is pending are merged in order (newer values win) and go through
+ * `sendOnPageHide` at once, one call per target; the waiting batches are then
+ * skipped by the queue, so a page restored from the back/forward cache does not
+ * send their older values after it. That send can race the batch already being
+ * sent and, should that one land last, its older value wins. What is pending is
+ * also flushed when the calling component unmounts. `busy(key)` tells
+ * (reactively) whether a key has a change pending or in a batch not settled
+ * yet (for a key sent on `pagehide`, until that send settles).
  */
 export function useDebouncedSave<C, V>(
     send: (target: C, changes: Record<string, V>) => Promise<unknown>,
@@ -54,29 +58,33 @@ export function useDebouncedSave<C, V>(
         }
     }
 
-    /**
-     * Takes what is pending as a batch for `deliver`, which starts sending it;
-     * its keys stay busy until the returned promise settles.
-     */
-    function take(
-        deliver: (target: C, batch: Record<string, V>) => Promise<unknown>
-    ): Promise<void> | undefined {
-        stopTimer()
-        const batch = pending.value
-        const keys = Object.keys(batch)
-        if (!keys.length) return undefined
-        const target = opts.target()
-        pending.value = {}
+    /** Holds keys busy until p settles; a failure goes to onError. */
+    function track(keys: string[], p: Promise<unknown>): Promise<void> {
         hold(keys, 1)
-        return deliver(target, batch)
-            .then(() => undefined, opts.onError)
-            .finally(() => hold(keys, -1))
+        return p.then(() => undefined, opts.onError).finally(() => hold(keys, -1))
     }
+
+    // Batches flushed but not yet started, in order; one takes itself out when
+    // its turn comes, and sends nothing if pagehide sent it already.
+    const waiting: { target: C; changes: Record<string, V>; skipped: boolean }[] = []
 
     /** Sends what is pending now; resolves once every batch sent so far settled. */
     function flush(): Promise<void> {
-        const sent = take((target, batch) => queue.then(() => send(target, batch)))
-        if (sent) queue = sent
+        stopTimer()
+        const changes = pending.value
+        const keys = Object.keys(changes)
+        if (keys.length) {
+            const batch = { target: opts.target(), changes, skipped: false }
+            pending.value = {}
+            waiting.push(batch)
+            queue = track(
+                keys,
+                queue.then(() => {
+                    waiting.splice(waiting.indexOf(batch), 1)
+                    return batch.skipped ? undefined : send(batch.target, batch.changes)
+                })
+            )
+        }
         return queue
     }
 
@@ -95,12 +103,28 @@ export function useDebouncedSave<C, V>(
 
     onBeforeUnmount(() => void flush())
 
-    // At once and outside the queue: the page may be gone before an earlier
-    // batch settles. The price: if that batch carries the same key and reaches
-    // the server last, its older value is what stays.
+    // At once and outside the queue: the page may be gone before the batch
+    // being sent settles. The price: if that batch carries the same key and
+    // reaches the server last, its older value is what stays.
     const sendOnPageHide = opts.sendOnPageHide
     if (sendOnPageHide) {
-        const onPageHide = () => void take(sendOnPageHide)
+        const onPageHide = () => {
+            stopTimer()
+            const byTarget = new Map<C, Record<string, V>>()
+            const add = (target: C, changes: Record<string, V>) =>
+                byTarget.set(target, { ...byTarget.get(target), ...changes })
+            for (const batch of waiting) {
+                if (batch.skipped) continue
+                batch.skipped = true
+                add(batch.target, batch.changes)
+            }
+            if (Object.keys(pending.value).length) {
+                add(opts.target(), pending.value)
+                pending.value = {}
+            }
+            for (const [target, changes] of byTarget)
+                void track(Object.keys(changes), sendOnPageHide(target, changes))
+        }
         window.addEventListener('pagehide', onPageHide)
         onBeforeUnmount(() => window.removeEventListener('pagehide', onPageHide))
     }
