@@ -12,8 +12,14 @@ import Message from 'primevue/message'
 import { useToast } from 'primevue/usetoast'
 import JobRunsTable from '@/components/jobs/JobRunsTable.vue'
 import JobRunLogDialog from '@/components/jobs/JobRunLogDialog.vue'
-import JobScheduleDialog from '@/components/jobs/JobScheduleDialog.vue'
-import { useCancelJobRun, useJobRuns, useJobs, useRunJob } from '@/composables/useApi'
+import ScheduleDialog from '@/components/schedules/ScheduleDialog.vue'
+import {
+    useCancelJobRun,
+    useJobRuns,
+    useJobSchedules,
+    useJobs,
+    useRunJob
+} from '@/composables/useApi'
 import { useQueryTab } from '@/composables/useQueryTab'
 import { apiErrorMessage } from '@/lib/apiError'
 import type { JobRun } from '@/lib/api/types'
@@ -97,11 +103,12 @@ async function cancel(runId: string) {
     }
 }
 
-// The schedule dialog tracks the job's name and looks the job up in the query,
-// so it shows the refetched schedules after every change.
+// The schedule dialog tracks the job's name; useJobSchedules looks its
+// schedules up in the jobs query, so it shows them refetched after every change.
 const scheduleVisible = ref(false)
-const scheduleJobName = ref<string | null>(null)
-const scheduleJob = computed(() => jobs.value.find((j) => j.name === scheduleJobName.value) ?? null)
+const scheduleJobName = ref('')
+const scheduleJob = computed(() => jobs.value.find((j) => j.name === scheduleJobName.value))
+const jobSchedules = useJobSchedules(scheduleJobName)
 
 function openSchedules(row: JobRow) {
     scheduleJobName.value = row.name
@@ -233,7 +240,12 @@ function lastRunText(row: JobRow): string {
             </TabPanels>
         </Tabs>
 
-        <JobScheduleDialog v-model:visible="scheduleVisible" :job="scheduleJob" />
+        <ScheduleDialog
+            v-model:visible="scheduleVisible"
+            :title="scheduleJob ? `Schedules: ${scheduleJob.title}` : 'Schedules'"
+            :schedules="jobSchedules.schedules.value"
+            :mutations="jobSchedules.mutations"
+        />
         <JobRunLogDialog v-model:visible="logVisible" :run="logRun" :title="logTitle" />
     </section>
 </template>

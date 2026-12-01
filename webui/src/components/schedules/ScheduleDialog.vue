@@ -5,32 +5,37 @@ import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import Checkbox from 'primevue/checkbox'
 import Message from 'primevue/message'
-import type { Job, JobSchedule } from '@/lib/api/types'
-import {
-    useCreateJobSchedule,
-    useDeleteJobSchedule,
-    useUpdateJobSchedule
-} from '@/composables/useApi'
+import type { JobSchedule } from '@/lib/api/types'
+import type { ScheduleMutations } from '@/composables/useApi'
 import { apiErrorMessage, apiErrorStatus, fieldErrors } from '@/lib/apiError'
 import { formatDate } from '@/lib/format'
 import { SCHEDULE_PRESETS, scheduleLabel } from '@/lib/jobs'
 
-// The schedules of one job, after aether's ScheduleDialog: a manager, not a
-// one-shot form. It lists the schedules of the job (edit, remove) over
-// a form that adds one, or edits the one picked; it stays open after a save.
-// `job` is looked up from the jobs query by the parent, so a save's refetch
-// shows here at once.
-const props = defineProps<{
-    job: Job | null
-}>()
+// The schedules of one owner (a job or a pipeline), after aether's
+// ScheduleDialog: a manager, not a one-shot form. It lists the schedules
+// (edit, remove) over a form that adds one, or edits the one picked; it stays
+// open after a save. The parent reads `schedules` from a query that each of
+// `mutations` refetches, so a save shows here at once.
+const props = withDefaults(
+    defineProps<{
+        title: string
+        schedules: JobSchedule[]
+        mutations: ScheduleMutations
+        // The schedules are still loading.
+        loading?: boolean
+        // The schedules could not be loaded.
+        loadError?: string
+        // A short text over the list.
+        note?: string
+        // Why the scheduled runs would fail, each shown as a warning.
+        warnings?: string[]
+    }>(),
+    { loading: false, loadError: '', note: '', warnings: () => [] }
+)
 
 const visible = defineModel<boolean>('visible', { required: true })
-
-const createSchedule = useCreateJobSchedule()
-const updateSchedule = useUpdateJobSchedule()
-const deleteSchedule = useDeleteJobSchedule()
-
-const schedules = computed<JobSchedule[]>(() => props.job?.schedules ?? [])
+// The dialog has closed (after its leave animation).
+const emit = defineEmits<{ hidden: [] }>()
 
 // null: the form adds a schedule; otherwise the id of the one being edited.
 const editingId = ref<string | null>(null)
@@ -77,9 +82,7 @@ function showError(err: unknown) {
 }
 
 async function save() {
-    const job = props.job
     const expr = cron.value.trim()
-    if (!job) return
     if (!expr) {
         cronError.value = 'A cron expression is required'
         return
@@ -89,16 +92,9 @@ async function save() {
     saving.value = true
     try {
         if (editingId.value) {
-            await updateSchedule.mutateAsync({
-                job: job.name,
-                id: editingId.value,
-                patch: { cron: expr, enabled: enabled.value }
-            })
+            await props.mutations.update(editingId.value, { cron: expr, enabled: enabled.value })
         } else {
-            await createSchedule.mutateAsync({
-                job: job.name,
-                input: { cron: expr, enabled: enabled.value }
-            })
+            await props.mutations.create({ cron: expr, enabled: enabled.value })
         }
         resetForm()
     } catch (err) {
@@ -109,12 +105,10 @@ async function save() {
 }
 
 async function remove(s: JobSchedule) {
-    const job = props.job
-    if (!job) return
     formError.value = ''
     removingId.value = s.id
     try {
-        await deleteSchedule.mutateAsync({ job: job.name, id: s.id })
+        await props.mutations.remove(s.id)
         if (editingId.value === s.id) resetForm()
     } catch (err) {
         formError.value = apiErrorMessage(err)
@@ -129,13 +123,33 @@ const busy = computed(() => saving.value || removingId.value !== null)
 <template>
     <Dialog
         v-model:visible="visible"
-        :header="job ? `Schedules: ${job.title}` : 'Schedules'"
+        :header="title"
         modal
         :style="{ width: '36rem' }"
         :breakpoints="{ '640px': '100vw' }"
+        @after-hide="emit('hidden')"
     >
         <div class="schedule-manager">
-            <div v-if="schedules.length" class="schedule-list">
+            <p v-if="note" class="muted note" data-test="schedule-note">{{ note }}</p>
+            <Message
+                v-for="w in warnings"
+                :key="w"
+                severity="warn"
+                :closable="false"
+                data-test="schedule-warning"
+            >
+                {{ w }}
+            </Message>
+            <Message
+                v-if="loadError"
+                severity="error"
+                :closable="false"
+                data-test="schedule-load-error"
+            >
+                {{ loadError }}
+            </Message>
+            <p v-else-if="loading" class="muted no-schedules">Loading schedules…</p>
+            <div v-else-if="schedules.length" class="schedule-list">
                 <div
                     v-for="s in schedules"
                     :key="s.id"
@@ -281,7 +295,8 @@ const busy = computed(() => saving.value || removingId.value !== null)
     align-items: center;
     gap: 0.25rem;
 }
-.no-schedules {
+.no-schedules,
+.note {
     margin: 0;
 }
 .schedule-form {

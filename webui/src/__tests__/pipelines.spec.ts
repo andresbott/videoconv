@@ -3,10 +3,13 @@ import { flushPromises } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import Toast from 'primevue/toast'
 import ConfirmDialog from 'primevue/confirmdialog'
+import Dialog from 'primevue/dialog'
 import PipelinesView from '@/views/PipelinesView.vue'
-import type { JobRun, Pipeline, PipelineListItem } from '@/lib/api/types'
+import PipelineScheduleDialog from '@/components/pipelines/PipelineScheduleDialog.vue'
+import type { Graph, JobRun, JobSchedule, Pipeline, PipelineListItem } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
 import { mountWithApp, problem } from './helpers'
+import { nodeTypes, userExample } from './pipelineFixtures'
 
 vi.mock('@/lib/api/api')
 
@@ -215,11 +218,12 @@ describe('Home → Pipelines', () => {
         queuedAt: '2026-11-30T10:00:00Z'
     }
 
-    it('puts Run first among the actions, before edit', async () => {
+    it('puts Run first among the actions, then Schedule, before edit', async () => {
         const w = await mountWithApp(Host)
         const actions = w.find('[data-test="pipeline-a1"] td.actions').findAll('button')
         expect(actions.map((b) => b.attributes('data-test'))).toEqual([
             'run-pipeline-a1',
+            'schedule-pipeline-a1',
             'edit-pipeline-a1',
             'duplicate-pipeline-a1',
             'delete-pipeline-a1'
@@ -331,6 +335,101 @@ describe('Home → Pipelines', () => {
         expect(api.deletePipeline).toHaveBeenCalledWith('a1')
         // the row click must not have navigated
         expect(w.vm.$router.currentRoute.value.name).not.toBe('pipeline-editor')
+    })
+})
+
+describe('Home → Pipelines → schedules', () => {
+    const daily: JobSchedule = {
+        id: 's1',
+        cron: '0 0 0 * * *',
+        enabled: true,
+        createdAt: '2026-11-30T10:00:00Z',
+        updatedAt: '2026-11-30T10:00:00Z'
+    }
+
+    function full(item: PipelineListItem, graph: Graph = userExample()): Pipeline {
+        return {
+            ...item,
+            graph,
+            problems: item.valid ? [] : [{ pointer: '/graph', detail: 'no sink' }],
+            createdAt: item.updatedAt
+        }
+    }
+
+    beforeEach(() => {
+        vi.resetAllMocks()
+        document.body.innerHTML = ''
+        vi.mocked(api.listPipelines).mockResolvedValue([good, bad])
+        vi.mocked(api.listNodeTypes).mockResolvedValue(nodeTypes)
+        vi.mocked(api.getPipeline).mockImplementation(async (id) =>
+            full(id === bad.id ? bad : good)
+        )
+        vi.mocked(api.listPipelineSchedules).mockResolvedValue([daily])
+    })
+
+    it('opens the pipeline’s schedules without opening the pipeline', async () => {
+        const w = await mountWithApp(Host)
+        expect(api.listPipelineSchedules).not.toHaveBeenCalled()
+        const button = w.find('[data-test="schedule-pipeline-a1"]')
+        expect(button.attributes('aria-label')).toBe('Schedule pipeline')
+        await button.trigger('click')
+        await flushPromises()
+        expect(w.vm.$router.currentRoute.value.name).not.toBe('pipeline')
+        expect(api.listPipelineSchedules).toHaveBeenCalledWith('a1')
+        expect(document.body.textContent).toContain('Schedules: Reencode all')
+        expect(document.body.querySelector('[data-test="schedule-s1"]')).not.toBeNull()
+        expect(document.body.querySelector('[data-test="schedule-note"]')?.textContent).toContain(
+            'saved values'
+        )
+    })
+
+    it('unmounts the dialog once it has closed', async () => {
+        const w = await mountWithApp(Host)
+        await w.find('[data-test="schedule-pipeline-a1"]').trigger('click')
+        await flushPromises()
+        expect(w.findComponent(PipelineScheduleDialog).exists()).toBe(true)
+        const close = Array.from(document.body.querySelectorAll<HTMLElement>('button')).find(
+            (b) => b.textContent?.trim() === 'Close'
+        )
+        close!.click()
+        await flushPromises()
+        // jsdom runs no leave animation, so PrimeVue's after-hide is sent by hand
+        const dialog = w.findComponent(PipelineScheduleDialog).findComponent(Dialog)
+        expect(dialog.props('visible')).toBe(false)
+        dialog.vm.$emit('after-hide')
+        await flushPromises()
+        expect(w.findComponent(PipelineScheduleDialog).exists()).toBe(false)
+    })
+
+    it('adds a schedule to the pipeline and refetches its schedules', async () => {
+        vi.mocked(api.createPipelineSchedule).mockResolvedValue(daily)
+        const w = await mountWithApp(Host)
+        await w.find('[data-test="schedule-pipeline-a1"]').trigger('click')
+        await flushPromises()
+        click('[data-test="preset-Daily"]')
+        click('[data-test="schedule-save"]')
+        await flushPromises()
+        expect(api.createPipelineSchedule).toHaveBeenCalledWith('a1', {
+            cron: '0 0 0 * * *',
+            enabled: true
+        })
+        expect(api.listPipelineSchedules).toHaveBeenCalledTimes(2)
+        expect(api.listPipelines).toHaveBeenCalledTimes(1)
+    })
+
+    it('schedules an invalid pipeline too, warning that its runs will fail', async () => {
+        const w = await mountWithApp(Host)
+        const button = w.find('[data-test="schedule-pipeline-b2"]')
+        expect(button.attributes('disabled')).toBeUndefined()
+        await button.trigger('click')
+        await flushPromises()
+        const warnings = Array.from(
+            document.body.querySelectorAll('[data-test="schedule-warning"]')
+        ).map((m) => m.textContent?.trim())
+        expect(warnings).toEqual([
+            'This pipeline has problems; scheduled runs will fail until you fix them.',
+            'in has no saved value; scheduled runs will fail until it has one.'
+        ])
     })
 })
 

@@ -7,6 +7,7 @@ import Toast from 'primevue/toast'
 import { useConfirm } from 'primevue/useconfirm'
 import { useToast } from 'primevue/usetoast'
 import NewPipelineDialog from '@/components/pipelines/NewPipelineDialog.vue'
+import PipelineScheduleDialog from '@/components/pipelines/PipelineScheduleDialog.vue'
 import PipelineStatusTags from '@/components/pipelines/PipelineStatusTags.vue'
 import {
     useDeletePipeline,
@@ -21,8 +22,8 @@ import { copyName, propertiesOfRunErrors } from '@/lib/pipelines'
 
 // The home page: every pipeline in one table. A row (or its name, which the
 // keyboard can reach) opens the pipeline's page; the actions run it at once
-// with its stored defaults, open the editor, copy the pipeline or delete it
-// (after asking). New asks for a name first.
+// with its stored defaults, manage its schedules, open the editor, copy the
+// pipeline or delete it (after asking). New asks for a name first.
 const router = useRouter()
 const confirm = useConfirm()
 const toast = useToast()
@@ -60,6 +61,17 @@ function open(p: PipelineListItem) {
 
 function edit(p: PipelineListItem) {
     router.push({ name: 'pipeline-editor', params: { id: p.id } })
+}
+
+// The pipeline whose schedules the dialog shows. Kept until the dialog has
+// closed, so it does not empty while closing; then cleared, which unmounts the
+// dialog and its queries (the pipeline it reads would otherwise keep polling).
+const scheduleId = ref('')
+const scheduleVisible = ref(false)
+
+function schedule(p: PipelineListItem) {
+    scheduleId.value = p.id
+    scheduleVisible.value = true
 }
 
 // The toast group whose messages can link to a pipeline's Run tab.
@@ -242,6 +254,17 @@ function askDelete(p: PipelineListItem) {
                                 @click.stop="run(p)"
                             />
                             <Button
+                                icon="pi pi-calendar"
+                                text
+                                rounded
+                                size="small"
+                                severity="secondary"
+                                aria-label="Schedule pipeline"
+                                title="Schedule runs"
+                                :data-test="`schedule-pipeline-${p.id}`"
+                                @click.stop="schedule(p)"
+                            />
+                            <Button
                                 icon="pi pi-pencil"
                                 text
                                 rounded
@@ -282,6 +305,12 @@ function askDelete(p: PipelineListItem) {
             </table>
         </div>
         <NewPipelineDialog v-model:visible="dialogVisible" />
+        <PipelineScheduleDialog
+            v-if="scheduleId"
+            v-model:visible="scheduleVisible"
+            :pipeline-id="scheduleId"
+            @hidden="scheduleId = ''"
+        />
         <Toast :group="RUN_TOAST_GROUP">
             <template #message="{ message }">
                 <i class="p-toast-message-icon pi pi-exclamation-triangle" aria-hidden="true" />
@@ -374,7 +403,7 @@ function askDelete(p: PipelineListItem) {
     color: var(--app-text-muted);
 }
 .actions-col {
-    width: 11rem;
+    width: 13rem;
 }
 .toast-link {
     color: inherit;

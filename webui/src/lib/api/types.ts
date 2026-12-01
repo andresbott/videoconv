@@ -15,7 +15,8 @@ export interface Job {
     schedules: JobSchedule[]
 }
 
-// A cron schedule of a job; cron is the stored 6-field form (seconds first).
+// A cron schedule of a job or of a pipeline; cron is the stored 6-field form
+// (seconds first).
 export interface JobSchedule {
     id: string
     cron: string
@@ -26,13 +27,14 @@ export interface JobSchedule {
     updatedAt: string
 }
 
-// The body of POST /jobs/{jobName}/schedules.
+// The body of POST /jobs/{jobName}/schedules and /pipelines/{id}/schedules.
 export interface JobScheduleInput {
     cron: string
     enabled?: boolean
 }
 
-// The body of PATCH /jobs/{jobName}/schedules/{scheduleId}: absent fields stay.
+// The body of PATCH /jobs/{jobName}/schedules/{scheduleId} and
+// /pipelines/{id}/schedules/{scheduleId}: absent fields stay.
 export interface JobSchedulePatch {
     cron?: string
     enabled?: boolean

@@ -93,10 +93,17 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   catalogue is the module's. Only mock nodes ship, and pipelines built from them carry no compatibility promise.
   There is one property node type; its `type` setting chooses the type of its value (`flowgraph.PropertyNodeType`,
   resolved by the validator and the runner from the node, not the type).
-- **A pipeline runs as a job** (2026-11-30): `internal/jobs` has a hidden job `pipeline` (not listed, triggered or
-  scheduled by name) whose run params carry the pipeline id and property values; it calls the
+- **A pipeline runs as a job** (2026-11-30, scheduled 2026-12-01): `internal/jobs` has a hidden job `pipeline` (not
+  listed, triggered or scheduled by name) whose run params carry the pipeline id and property values; it calls the
   `jobs.PipelineExecutor` interface, which `pipelines.Service.Execute` satisfies and `app/cmd` passes in. So a
   pipeline run gets the jobs' queue, log, cancel and history; one pipeline has at most one waiting or running run.
+  A pipeline is scheduled through the same tempo scheduler as the jobs, not a scheduler of its own: a pipeline
+  schedule is a schedule of the `pipeline` job whose params hold only `{pipeline}`, so a fire runs it with its
+  stored defaults (checked before the run; a missing or invalid one fails the run with one log line each) and is
+  deduped per pipeline. The jobs module owns these schedules (at most 5 per pipeline) and the API reaches them
+  under `/pipelines/{id}/schedules`; deleting a pipeline deletes them, and `app/cmd` sweeps the ones of pipelines
+  gone at startup ([server-lifecycle.md](server-lifecycle.md)). A schedule may point at an invalid pipeline: the
+  web UI warns, and the next fire after a fix succeeds.
 
 ## Known debt
 

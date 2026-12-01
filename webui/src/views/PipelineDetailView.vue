@@ -15,6 +15,7 @@ import { useToast } from 'primevue/usetoast'
 import FolderPickerDialog from '@/components/files/FolderPickerDialog.vue'
 import JobRunLogDialog from '@/components/jobs/JobRunLogDialog.vue'
 import JobRunsTable from '@/components/jobs/JobRunsTable.vue'
+import PipelineScheduleDialog from '@/components/pipelines/PipelineScheduleDialog.vue'
 import PipelineStatusTags from '@/components/pipelines/PipelineStatusTags.vue'
 import {
     useCancelJobRun,
@@ -39,7 +40,7 @@ import {
 
 // A pipeline's page: what it is, then two tabs: Run, a form with a field per
 // property (filled with the property's default; an edit is saved as the new
-// default) and Run, and Runs, the
+// default), Run and Schedule, and Runs, the
 // pipeline's runs with their logs. The graph is changed in the editor, one
 // click away. The form's state and the runs query live here, not in the tab
 // panels, so they outlive a tab switch and the runs keep polling.
@@ -246,6 +247,23 @@ async function run() {
     }
 }
 
+// --- Schedules ---
+
+// A scheduled run uses the saved values, so what is pending is saved first and
+// the dialog's warnings follow the form. Open for an invalid pipeline too (the
+// dialog warns), not for a deleted one, whose schedules are gone with it. The
+// dialog is mounted only from its opening until it has closed, as it observes
+// this pipeline's query too and would otherwise poll it a second time.
+const scheduleMounted = ref(false)
+const scheduleVisible = ref(false)
+
+function openSchedules() {
+    if (deleted.value) return
+    void defaults.flush()
+    scheduleMounted.value = true
+    scheduleVisible.value = true
+}
+
 // --- Runs ---
 
 const logVisible = ref(false)
@@ -419,6 +437,16 @@ async function cancel(runId: string) {
                                     :loading="runPipeline.isPending.value"
                                     data-test="run-pipeline"
                                 />
+                                <!-- Preview goes here, between Run and Schedule. -->
+                                <Button
+                                    type="button"
+                                    label="Schedule"
+                                    icon="pi pi-calendar"
+                                    severity="secondary"
+                                    :disabled="deleted"
+                                    data-test="schedule-pipeline"
+                                    @click="openSchedules"
+                                />
                             </div>
                         </form>
                     </TabPanel>
@@ -446,6 +474,12 @@ async function cancel(runId: string) {
             </Tabs>
 
             <JobRunLogDialog v-model:visible="logVisible" :run="openRun" :title="pipeline.name" />
+            <PipelineScheduleDialog
+                v-if="scheduleMounted"
+                v-model:visible="scheduleVisible"
+                :pipeline-id="pipeline.id"
+                @hidden="scheduleMounted = false"
+            />
             <FolderPickerDialog
                 v-model:visible="pickerVisible"
                 :start="text(pickerFor)"

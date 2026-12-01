@@ -6,7 +6,14 @@
 // wires the server would flag anyway.
 
 import { apiErrorMessage, apiErrorStatus } from '@/lib/apiError'
-import type { Graph, GraphProblem, NodePort, NodeSetting, NodeType } from '@/lib/api/types'
+import type {
+    Graph,
+    GraphProblem,
+    NodePort,
+    NodeSetting,
+    NodeType,
+    Pipeline
+} from '@/lib/api/types'
 
 export interface XY {
     x: number
@@ -334,6 +341,27 @@ export function propertiesOf(g: Graph, types: NodeType[]): PipelineProperty[] {
         const type = propertyType(t, n.settings)
         const def = n.settings.default
         out.push(acceptsValue(type, def) ? { name, type, default: def } : { name, type })
+    }
+    return out
+}
+
+/**
+ * What makes a scheduled run of the pipeline fail, as the schedule dialog
+ * warns about it: a fire runs with the saved values only, so an invalid
+ * pipeline fails, and so does one with a property whose default is missing (or
+ * does not fit its type). Schedules can still be added; fixing these later
+ * makes the next fire succeed.
+ */
+export function scheduleWarnings(
+    p: Pick<Pipeline, 'valid' | 'graph'>,
+    types: NodeType[]
+): string[] {
+    const out: string[] = []
+    if (!p.valid)
+        out.push('This pipeline has problems; scheduled runs will fail until you fix them.')
+    for (const prop of propertiesOf(p.graph, types)) {
+        if (!('default' in prop))
+            out.push(`${prop.name} has no saved value; scheduled runs will fail until it has one.`)
     }
     return out
 }

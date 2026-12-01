@@ -4,9 +4,11 @@ import {
     cancelJobRun,
     createJobSchedule,
     createPipeline,
+    createPipelineSchedule,
     createProfile,
     deleteJobSchedule,
     deletePipeline,
+    deletePipelineSchedule,
     deleteProfile,
     getInfo,
     getJobRunLog,
@@ -16,6 +18,7 @@ import {
     listJobs,
     listNodeTypes,
     listPipelineRuns,
+    listPipelineSchedules,
     listPipelines,
     listProfiles,
     runJob,
@@ -24,9 +27,11 @@ import {
     setPipelineDefaultsKeepalive,
     updateJobSchedule,
     updatePipeline,
+    updatePipelineSchedule,
     updateProfile
 } from '@/lib/api/api'
 import type {
+    JobSchedule,
     JobScheduleInput,
     JobSchedulePatch,
     Pipeline,
@@ -59,6 +64,9 @@ export const queryKeys = {
     // A pipeline sits under the list key, so invalidating the list covers it.
     pipelines: ['pipelines'] as const,
     pipeline: (id: string) => ['pipelines', id] as const,
+    // A pipeline's schedules, under the pipeline: the pipeline's exact
+    // invalidations leave them alone, a change to every pipeline refetches them.
+    pipelineSchedules: (id: string) => ['pipelines', id, 'schedules'] as const,
     nodeTypes: ['pipeline-node-types'] as const,
     // The server's folders, by path and whether dot-folders are included.
     directories: (path: string, hidden: boolean) => ['fs', 'directories', path, hidden] as const
@@ -121,36 +129,97 @@ export function useCancelJobRun() {
     })
 }
 
-// A schedule lives on its job in GET /jobs, so every schedule change refetches
-// the jobs (exact: the runs share the 'jobs' prefix and did not change).
-function schedulesChanged(qc: QueryClient) {
-    return qc.invalidateQueries({ queryKey: queryKeys.jobs, exact: true })
+// What the schedule dialog needs to change one owner's schedules (a job's or a
+// pipeline's); each call resolves once the change is saved, and refetches what
+// shows the schedules.
+export interface ScheduleMutations {
+    create: (input: JobScheduleInput) => Promise<JobSchedule>
+    update: (id: string, patch: JobSchedulePatch) => Promise<JobSchedule>
+    remove: (id: string) => Promise<void>
 }
 
-export function useCreateJobSchedule() {
-    const qc = useQueryClient()
-    return useMutation({
-        mutationFn: ({ job, input }: { job: string; input: JobScheduleInput }) =>
-            createJobSchedule(job, input),
-        onSuccess: () => schedulesChanged(qc)
+// The schedule calls of one owner as mutations, each refetching what
+// `changed` invalidates on success.
+function useScheduleMutations(
+    owner: MaybeRefOrGetter<string>,
+    api: {
+        create: (owner: string, input: JobScheduleInput) => Promise<JobSchedule>
+        update: (owner: string, id: string, patch: JobSchedulePatch) => Promise<JobSchedule>
+        remove: (owner: string, id: string) => Promise<void>
+    },
+    changed: (owner: string) => Promise<void>
+): ScheduleMutations {
+    const create = useMutation({
+        mutationFn: ({ owner, input }: { owner: string; input: JobScheduleInput }) =>
+            api.create(owner, input),
+        onSuccess: (_data, { owner }) => changed(owner)
     })
+    const update = useMutation({
+        mutationFn: ({
+            owner,
+            id,
+            patch
+        }: {
+            owner: string
+            id: string
+            patch: JobSchedulePatch
+        }) => api.update(owner, id, patch),
+        onSuccess: (_data, { owner }) => changed(owner)
+    })
+    const remove = useMutation({
+        mutationFn: ({ owner, id }: { owner: string; id: string }) => api.remove(owner, id),
+        onSuccess: (_data, { owner }) => changed(owner)
+    })
+    return {
+        create: (input) => create.mutateAsync({ owner: toValue(owner), input }),
+        update: (id, patch) => update.mutateAsync({ owner: toValue(owner), id, patch }),
+        remove: (id) => remove.mutateAsync({ owner: toValue(owner), id })
+    }
 }
 
-export function useUpdateJobSchedule() {
+// The schedules of one job, read from the jobs query (GET /jobs carries them),
+// so a change refetches the jobs alone (exact: the runs share the 'jobs'
+// prefix and did not change).
+export function useJobSchedules(jobName: MaybeRefOrGetter<string>) {
     const qc = useQueryClient()
-    return useMutation({
-        mutationFn: ({ job, id, patch }: { job: string; id: string; patch: JobSchedulePatch }) =>
-            updateJobSchedule(job, id, patch),
-        onSuccess: () => schedulesChanged(qc)
-    })
+    const jobs = useJobs()
+    const schedules = computed<JobSchedule[]>(
+        () => jobs.data.value?.find((j) => j.name === toValue(jobName))?.schedules ?? []
+    )
+    const mutations = useScheduleMutations(
+        jobName,
+        { create: createJobSchedule, update: updateJobSchedule, remove: deleteJobSchedule },
+        () => qc.invalidateQueries({ queryKey: queryKeys.jobs, exact: true })
+    )
+    return { schedules, mutations }
 }
 
-export function useDeleteJobSchedule() {
+// The schedules of one pipeline, fetched only while `enabled` (the schedule
+// dialog is open) and on every open, as a fire moves their next run. A change
+// refetches them alone (exact: the pipeline itself did not change).
+export function usePipelineSchedules(
+    id: MaybeRefOrGetter<string>,
+    enabled: MaybeRefOrGetter<boolean>
+) {
     const qc = useQueryClient()
-    return useMutation({
-        mutationFn: ({ job, id }: { job: string; id: string }) => deleteJobSchedule(job, id),
-        onSuccess: () => schedulesChanged(qc)
+    const query = useQuery({
+        queryKey: computed(() => queryKeys.pipelineSchedules(toValue(id))),
+        queryFn: () => listPipelineSchedules(toValue(id)),
+        enabled: computed(() => toValue(enabled) && toValue(id) !== ''),
+        staleTime: 0
     })
+    const schedules = computed<JobSchedule[]>(() => query.data.value ?? [])
+    const mutations = useScheduleMutations(
+        id,
+        {
+            create: createPipelineSchedule,
+            update: updatePipelineSchedule,
+            remove: deletePipelineSchedule
+        },
+        (owner) =>
+            qc.invalidateQueries({ queryKey: queryKeys.pipelineSchedules(owner), exact: true })
+    )
+    return { schedules, mutations, query }
 }
 
 // The conversion profiles; every profile change refetches the list.

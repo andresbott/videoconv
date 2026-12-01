@@ -171,6 +171,40 @@ export async function listPipelineRuns(id: string, signal?: AbortSignal): Promis
     return (await apiClient.get<{ items: JobRun[] }>(path, { signal })).data.items
 }
 
+function pipelineSchedulesPath(id: string) {
+    return `/pipelines/${encodeURIComponent(id)}/schedules`
+}
+
+// A pipeline's schedules, oldest first. Each fire runs the pipeline with its
+// stored defaults.
+export async function listPipelineSchedules(id: string): Promise<JobSchedule[]> {
+    return (await apiClient.get<{ items: JobSchedule[] }>(pipelineSchedulesPath(id))).data.items
+}
+
+export async function createPipelineSchedule(
+    id: string,
+    input: JobScheduleInput
+): Promise<JobSchedule> {
+    return (await apiClient.post<JobSchedule>(pipelineSchedulesPath(id), input)).data
+}
+
+export async function updatePipelineSchedule(
+    id: string,
+    scheduleId: string,
+    patch: JobSchedulePatch
+): Promise<JobSchedule> {
+    return (
+        await apiClient.patch<JobSchedule>(
+            `${pipelineSchedulesPath(id)}/${encodeURIComponent(scheduleId)}`,
+            patch
+        )
+    ).data
+}
+
+export async function deletePipelineSchedule(id: string, scheduleId: string): Promise<void> {
+    await apiClient.delete(`${pipelineSchedulesPath(id)}/${encodeURIComponent(scheduleId)}`)
+}
+
 export async function listNodeTypes(): Promise<NodeType[]> {
     return (await apiClient.get<{ items: NodeType[] }>('/pipeline-node-types')).data.items
 }

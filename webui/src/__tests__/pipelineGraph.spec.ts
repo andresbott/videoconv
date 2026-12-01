@@ -13,6 +13,7 @@ import {
     problemsByElement,
     propertiesOf,
     propertiesOfRunErrors,
+    scheduleWarnings,
     propertyType,
     runErrorsByProperty,
     toFlow
@@ -351,6 +352,42 @@ describe('propertiesOf', () => {
             { name: 'n', type: 'number', default: 3 },
             { name: 'b', type: 'bool' }
         ])
+    })
+})
+
+describe('scheduleWarnings', () => {
+    function withCount(def: unknown) {
+        const g = userExample()
+        g.nodes.push({
+            id: 'n',
+            type: 'property',
+            position: { x: 0, y: 0 },
+            settings: { name: 'count', type: 'number', default: def },
+            inputs: {}
+        })
+        return g
+    }
+
+    it('names each property with no saved value, or one of the wrong type', () => {
+        expect(scheduleWarnings({ valid: true, graph: withCount('x') }, nodeTypes)).toEqual([
+            'in has no saved value; scheduled runs will fail until it has one.',
+            'count has no saved value; scheduled runs will fail until it has one.'
+        ])
+    })
+
+    it('says first that an invalid pipeline fails', () => {
+        expect(scheduleWarnings({ valid: false, graph: withCount(2) }, nodeTypes)).toEqual([
+            'This pipeline has problems; scheduled runs will fail until you fix them.',
+            'in has no saved value; scheduled runs will fail until it has one.'
+        ])
+    })
+
+    it('is empty when every property has a saved value', () => {
+        const g = withCount(2)
+        g.nodes = g.nodes.map((n) =>
+            n.settings.name === 'in' ? { ...n, settings: { ...n.settings, default: '/v' } } : n
+        )
+        expect(scheduleWarnings({ valid: true, graph: g }, nodeTypes)).toEqual([])
     })
 })
 

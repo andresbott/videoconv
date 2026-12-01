@@ -293,6 +293,37 @@ describe('Pipeline page', () => {
         expect(w.find('[data-test="run-pipeline"]').attributes('disabled')).toBeDefined()
     })
 
+    it('puts Schedule after Run, as a button that does not submit the form', async () => {
+        vi.mocked(api.listPipelineSchedules).mockResolvedValue([])
+        const w = await mountDetail()
+        const buttons = w.find('.run-actions').findAll('button')
+        expect(buttons.map((b) => b.attributes('data-test'))).toEqual([
+            'run-pipeline',
+            'schedule-pipeline'
+        ])
+        const schedule = w.find('[data-test="schedule-pipeline"]')
+        expect(schedule.attributes('type')).toBe('button')
+        await schedule.trigger('click')
+        await flushPromises()
+        expect(api.runPipeline).not.toHaveBeenCalled()
+        expect(api.listPipelineSchedules).toHaveBeenCalledWith('p1')
+        expect(document.body.textContent).toContain('Schedules: Example')
+        const warnings = Array.from(
+            document.body.querySelectorAll('[data-test="schedule-warning"]')
+        )
+        expect(warnings.map((m) => m.textContent?.trim())).toEqual([
+            'in has no saved value; scheduled runs will fail until it has one.'
+        ])
+    })
+
+    it('schedules a pipeline with problems too', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(
+            pipeline({ valid: false, problems: [{ pointer: '/graph', detail: 'no sink' }] })
+        )
+        const w = await mountDetail()
+        expect(w.find('[data-test="schedule-pipeline"]').attributes('disabled')).toBeUndefined()
+    })
+
     it('lists the pipeline’s runs and opens a run’s log', async () => {
         vi.mocked(api.getJobRunLog).mockResolvedValue('wrote /out/a.high.mp4\n')
         const w = await mountDetail()
@@ -424,6 +455,16 @@ describe('Pipeline page', () => {
             expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { in: '/videos' })
         })
 
+        it('saves what is pending before showing the schedules', async () => {
+            vi.mocked(api.setPipelineDefaults).mockResolvedValue(undefined)
+            vi.mocked(api.listPipelineSchedules).mockResolvedValue([])
+            const w = await mountDetail()
+            await w.find('[data-test="prop-in"]').setValue('/videos')
+            await w.find('[data-test="schedule-pipeline"]').trigger('click')
+            await flushPromises()
+            expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { in: '/videos' })
+        })
+
         it('says so when a save fails', async () => {
             vi.mocked(api.setPipelineDefaults).mockRejectedValue(
                 problem(422, { detail: 'invalid defaults' })
@@ -497,6 +538,7 @@ describe('Pipeline page', () => {
             await wait(60000)
             expect(api.getPipeline).toHaveBeenCalledTimes(2)
             expect(w.find('[data-test="run-pipeline"]').attributes('disabled')).toBeDefined()
+            expect(w.find('[data-test="schedule-pipeline"]').attributes('disabled')).toBeDefined()
             await w.find('[data-test="prop-in"]').setValue('/videos')
             await wait(600)
             expect(api.setPipelineDefaults).not.toHaveBeenCalled()
