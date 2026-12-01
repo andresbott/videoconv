@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
@@ -60,12 +60,13 @@ interface MissingValues {
     names: string[]
 }
 
-const runningId = ref<string | null>(null)
+// The ids of the pipelines whose run request is in flight; each row has its own.
+const runningIds = reactive(new Set<string>())
 
 // Runs p with an empty properties object, so the server uses the stored
 // defaults; a property with neither is a 422 that links to the Run tab.
 async function run(p: PipelineListItem) {
-    runningId.value = p.id
+    runningIds.add(p.id)
     try {
         const { reused } = await runPipeline.mutateAsync({ id: p.id, properties: {} })
         toast.add({
@@ -93,10 +94,11 @@ async function run(p: PipelineListItem) {
             life: 5000
         })
     } finally {
-        runningId.value = null
+        runningIds.delete(p.id)
     }
 }
 
+// One copy at a time: copyName picks a free name from the list, so parallel copies could collide.
 const copyingId = ref<string | null>(null)
 
 async function copy(p: PipelineListItem) {
@@ -213,8 +215,8 @@ function askDelete(p: PipelineListItem) {
                                         ? 'Run with the saved values'
                                         : 'Fix the pipeline to run it'
                                 "
-                                :loading="runningId === p.id"
-                                :disabled="!p.valid || runningId === p.id"
+                                :loading="runningIds.has(p.id)"
+                                :disabled="!p.valid || runningIds.has(p.id)"
                                 :data-test="`run-pipeline-${p.id}`"
                                 @click.stop="run(p)"
                             />

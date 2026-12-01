@@ -211,7 +211,8 @@ func (c *Client) PipelineNodeTypes(ctx context.Context) ([]NodeType, error) {
 // property left out uses its default. When a run of the pipeline is waiting
 // or running already, it returns that run with reused true. A missing
 // pipeline is ErrNotFound; one with problems, or a property with neither a
-// value nor a default, ErrValidation; a full queue ErrQueueFull. Follow the run with JobRun and JobRunLog.
+// value nor a default, ErrValidation; a full queue ErrQueueFull. Follow the
+// run with JobRun and JobRunLog.
 func (c *Client) RunPipeline(ctx context.Context, id string, props map[string]any) (run JobRun, reused bool, err error) {
 	if props == nil {
 		props = map[string]any{}

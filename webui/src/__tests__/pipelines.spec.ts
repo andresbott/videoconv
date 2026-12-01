@@ -258,6 +258,29 @@ describe('Home → Pipelines', () => {
         expect(w.find('[data-test="run-pipeline-a1"]').attributes('disabled')).toBeUndefined()
     })
 
+    it('keeps a run busy while another run that started first ends', async () => {
+        const other: PipelineListItem = { ...good, id: 'c3', name: 'Other' }
+        vi.mocked(api.listPipelines).mockResolvedValue([good, other])
+        type Result = Awaited<ReturnType<typeof api.runPipeline>>
+        const resolvers: Record<string, (r: Result) => void> = {}
+        vi.mocked(api.runPipeline).mockImplementation(
+            (id) => new Promise<Result>((resolve) => (resolvers[id] = resolve))
+        )
+        const w = await mountWithApp(Host)
+        await w.find('[data-test="run-pipeline-a1"]').trigger('click')
+        await w.find('[data-test="run-pipeline-c3"]').trigger('click')
+        await flushPromises()
+        expect(api.runPipeline).toHaveBeenCalledTimes(2)
+
+        resolvers.a1!({ run: queued, reused: false })
+        await flushPromises()
+        const a = w.find('[data-test="run-pipeline-a1"]')
+        const c = w.find('[data-test="run-pipeline-c3"]')
+        expect(a.attributes('disabled')).toBeUndefined()
+        expect(c.attributes('disabled')).toBeDefined()
+        expect(c.find('.p-button-loading-icon').exists()).toBe(true)
+    })
+
     it('links to the Run tab when a property has no value', async () => {
         vi.mocked(api.runPipeline).mockRejectedValue(
             problem(422, {
