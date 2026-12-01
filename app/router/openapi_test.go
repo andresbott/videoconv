@@ -1,0 +1,1358 @@
+package router
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/AndresBott/videoconv/internal/jobs"
+	"github.com/AndresBott/videoconv/internal/pipelines"
+	"github.com/AndresBott/videoconv/internal/profiles"
+	"github.com/AndresBott/videoconv/libs/fsbrowse"
+	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/go-bumbu/db/gormdb/gormdbtest"
+	"github.com/go-bumbu/db/gormdb/sqlite"
+	"github.com/gorilla/mux"
+)
+
+// These tests keep docs/openapi/api-v0.yaml and the router honest with each other:
+//   - TestOpenAPICoversAllRoutes: every mounted (method, path) is documented and
+//     every documented one is mounted.
+//   - TestOpenAPIResponseContract: real responses are validated against the
+//     schema the spec declares for that operation, status and content type, so a
+//     renamed field, a dropped `required` or an undocumented status fails here.
+
+var specDoc = sync.OnceValues(func() (*openapi3.T, error) {
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		return nil, errors.New("could not resolve this test file's location")
+	}
+	// resolved relative to this file, so it does not depend on go test's working directory
+	specPath := filepath.Join(filepath.Dir(thisFile), "..", "..", "docs", "openapi", "api-v0.yaml")
+	doc, err := openapi3.NewLoader().LoadFromFile(specPath)
+	if err != nil {
+		return nil, fmt.Errorf("loading %s: %w", specPath, err)
+	}
+	if err := doc.Validate(context.Background()); err != nil {
+		return nil, fmt.Errorf("%s failed OpenAPI validation: %w", specPath, err)
+	}
+	return doc, nil
+})
+
+func loadSpec(t *testing.T) *openapi3.T {
+	t.Helper()
+	doc, err := specDoc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+// testDeps are the modules behind the router, on one fresh SQLite file; the
+// modules' own tests cover the other databases.
+type testDeps struct {
+	jobs      *jobs.Service
+	profiles  *profiles.Service
+	pipelines *pipelines.Service
+	folders   *fsbrowse.Browser
+	// filesRoot is the one root of folders, a temp dir holding the folder
+	// "videos" with "b", "a" and ".hidden" in it, and the file "file.txt".
+	filesRoot string
+}
+
+// holdUntilStopped is the jobs' per-note work in router tests: a run with
+// notes stays running until it is canceled or the jobs shut down, so the
+// tests see the same state every time.
+func holdUntilStopped(ctx context.Context, _ int) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func newDeps(t *testing.T) testDeps {
+	t.Helper()
+	return newDepsWith(t, nil)
+}
+
+// newDepsWith is newDeps whose jobs run pipelines through wrap(the pipelines
+// module) when wrap is set.
+func newDepsWith(t *testing.T, wrap func(jobs.PipelineExecutor) jobs.PipelineExecutor) testDeps {
+	t.Helper()
+	// closed by the helper when the test ends; GORM's logger is discarded, as a
+	// miss is a normal outcome here, not log noise
+	db := gormdbtest.Sqlite(t, sqlite.Driver{})
+	pipelinesSvc, err := pipelines.New(db, pipelines.Cfg{})
+	if err != nil {
+		t.Fatalf("pipelines.New: %v", err)
+	}
+	var exec jobs.PipelineExecutor = pipelinesSvc
+	if wrap != nil {
+		exec = wrap(pipelinesSvc)
+	}
+	jobsSvc, err := jobs.New(db, jobs.Cfg{LogDir: t.TempDir(), ExampleStep: holdUntilStopped, Pipelines: exec})
+	if err != nil {
+		t.Fatalf("jobs.New: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := jobsSvc.ShutDown(ctx); err != nil {
+			t.Errorf("jobs.ShutDown: %v", err)
+		}
+	})
+	if err := jobsSvc.Start(context.Background()); err != nil {
+		t.Fatalf("jobs.Start: %v", err)
+	}
+	profilesSvc, err := profiles.New(db, profiles.Cfg{})
+	if err != nil {
+		t.Fatalf("profiles.New: %v", err)
+	}
+	filesRoot := t.TempDir()
+	for _, d := range []string{"videos/b", "videos/a", "videos/.hidden"} {
+		if err := os.MkdirAll(filepath.Join(filesRoot, d), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(filesRoot, "file.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	folders, err := fsbrowse.New(fsbrowse.Cfg{Roots: []string{filesRoot}})
+	if err != nil {
+		t.Fatalf("fsbrowse.New: %v", err)
+	}
+	return testDeps{jobs: jobsSvc, profiles: profilesSvc, pipelines: pipelinesSvc, folders: folders, filesRoot: filesRoot}
+}
+
+func newTestRouter(t *testing.T, d testDeps, production bool) http.Handler {
+	t.Helper()
+	h, err := New(Cfg{Jobs: d.jobs, Profiles: d.profiles, Pipelines: d.pipelines, Folders: d.folders, Production: production})
+	if err != nil {
+		t.Fatalf("router.New: %v", err)
+	}
+	return h
+}
+
+// TestOpenAPICoversAllRoutes holds the session mount to the spec, both ways, and
+// the key-only mount to the session mount: the two serve the same operations.
+// It builds the router with API keys on, so the key routes are mounted too.
+func TestOpenAPICoversAllRoutes(t *testing.T) {
+	doc := loadSpec(t)
+
+	documented := map[string]bool{}
+	for path, item := range doc.Paths.Map() {
+		for method := range item.Operations() {
+			documented[method+" "+path] = true
+		}
+	}
+
+	session := mountedRoutes(t)
+	if missing := diff(session, documented); len(missing) > 0 {
+		t.Errorf("routes mounted but not documented in the spec: %v", missing)
+	}
+	if missing := diff(documented, session); len(missing) > 0 {
+		t.Errorf("operations documented in the spec but not mounted: %v", missing)
+	}
+}
+
+// mountedRoutes walks the routes of the router and returns the "METHOD /path"
+// of each API route, mount-relative.
+func mountedRoutes(t *testing.T) map[string]bool {
+	t.Helper()
+	d := newDeps(t)
+	routes, err := newRoutes(Cfg{
+		Logger: slog.New(slog.DiscardHandler), Jobs: d.jobs, Profiles: d.profiles, Pipelines: d.pipelines, Folders: d.folders,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := map[string]bool{}
+	err = routes.Walk(func(route *mux.Route, _ *mux.Router, _ []*mux.Route) error {
+		tpl, err := route.GetPathTemplate()
+		if err != nil {
+			return nil //nolint:nilerr // routes without a template are not part of the contract
+		}
+		methods, err := route.GetMethods()
+		if err != nil {
+			return nil //nolint:nilerr // a route without methods is not an operation
+		}
+		if rel, ok := strings.CutPrefix(tpl, apiV0MountPrefix+"/"); ok {
+			for _, m := range methods {
+				session[m+" /"+rel] = true
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
+// diff returns the keys of a that are not in b, sorted.
+func diff(a, b map[string]bool) []string {
+	var out []string
+	for k := range a {
+		if !b[k] {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+type contractCase struct {
+	name       string
+	method     string
+	path       string // request path, relative to the mount prefix
+	specPath   string // the spec's paths key for the operation
+	body       string
+	wantStatus int
+}
+
+func TestOpenAPIResponseContract(t *testing.T) {
+	doc := loadSpec(t)
+
+	for _, production := range []bool{false, true} {
+		t.Run("production="+strconv.FormatBool(production), func(t *testing.T) {
+			deps := newDeps(t)
+			// a run held running (holdUntilStopped), and a schedule
+			ctx := context.Background()
+			run, _, err := deps.jobs.Trigger(ctx, jobs.Example)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sched, err := deps.jobs.CreateSchedule(ctx, jobs.Example, jobs.ScheduleInput{Cron: "0 3 * * *", Enabled: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			const scheds = "/jobs/example/schedules/"
+			prof, err := deps.profiles.Create(ctx, profiles.Input{Name: "Contract", VideoCodec: profiles.CodecH265,
+				Encoder: profiles.EncoderSoftware, Container: profiles.ContainerMKV,
+				QualityMode: profiles.ModeQualityLevel, QualityLevel: &[]int{22}[0]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pl, err := deps.pipelines.Create(ctx, pipelines.Input{Name: "Contract"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			draft, err := deps.pipelines.Create(ctx, pipelines.Input{Name: "Draft runs"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			const pls = "/pipelines/"
+			psched, err := deps.jobs.AddPipelineSchedule(ctx, pl.ID, jobs.ScheduleInput{Cron: "0 3 * * *", Enabled: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pscheds := pls + pl.ID + "/schedules"
+			const pschedSpec = "/pipelines/{pipelineId}/schedules"
+			const pschedIDSpec = "/pipelines/{pipelineId}/schedules/{scheduleId}"
+			const previewsSpec = "/pipelines/{pipelineId}/previews"
+			const previewSpec = "/pipelines/{pipelineId}/previews/{runId}"
+			const dirs = "/fs/directories?path="
+			videos := filepath.Join(deps.filesRoot, "videos")
+			const profs = "/profiles/"
+			const goodProfile = `{"name":"Fast","videoCodec":"h265","encoder":"vaapi","container":"mkv",` +
+				`"qualityMode":"fixed_bitrate","bitrate":2000000,"maxHeight":1080,"copySubtitles":true}`
+			r := newTestRouter(t, deps, production)
+
+			cases := []contractCase{
+				{name: "info", method: http.MethodGet, path: "/info", specPath: "/info", wantStatus: http.StatusOK},
+				// jobs and their schedules
+				{name: "list jobs", method: http.MethodGet, path: "/jobs", specPath: "/jobs", wantStatus: http.StatusOK},
+				{name: "create schedule", method: http.MethodPost, path: "/jobs/example/schedules",
+					specPath: "/jobs/{jobName}/schedules", body: `{"cron":"0 4 * * *"}`, wantStatus: http.StatusCreated},
+				{name: "create disabled schedule", method: http.MethodPost, path: "/jobs/example/schedules",
+					specPath: "/jobs/{jobName}/schedules", body: `{"cron":"0 0 5 * * *","enabled":false}`,
+					wantStatus: http.StatusCreated},
+				{name: "create schedule malformed json", method: http.MethodPost, path: "/jobs/example/schedules",
+					specPath: "/jobs/{jobName}/schedules", body: `{"cron":`, wantStatus: http.StatusBadRequest},
+				{name: "create schedule unknown field", method: http.MethodPost, path: "/jobs/example/schedules",
+					specPath: "/jobs/{jobName}/schedules", body: `{"cron":"0 4 * * *","tenant":"x"}`,
+					wantStatus: http.StatusBadRequest},
+				{name: "create schedule invalid cron", method: http.MethodPost, path: "/jobs/example/schedules",
+					specPath: "/jobs/{jobName}/schedules", body: `{"cron":"every day"}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "create schedule every second", method: http.MethodPost, path: "/jobs/example/schedules",
+					specPath: "/jobs/{jobName}/schedules", body: `{"cron":"* * * * * *"}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "create schedule of a missing job", method: http.MethodPost, path: "/jobs/nope/schedules",
+					specPath: "/jobs/{jobName}/schedules", body: `{"cron":"0 4 * * *"}`, wantStatus: http.StatusNotFound},
+				{name: "pause schedule", method: http.MethodPatch, path: scheds + sched.ID,
+					specPath: "/jobs/{jobName}/schedules/{scheduleId}", body: `{"enabled":false}`, wantStatus: http.StatusOK},
+				{name: "change schedule cron", method: http.MethodPatch, path: scheds + sched.ID,
+					specPath: "/jobs/{jobName}/schedules/{scheduleId}", body: `{"cron":"30 3 * * *","enabled":null}`,
+					wantStatus: http.StatusOK},
+				{name: "update schedule invalid cron", method: http.MethodPatch, path: scheds + sched.ID,
+					specPath: "/jobs/{jobName}/schedules/{scheduleId}", body: `{"cron":"*/5 * * * * *"}`,
+					wantStatus: http.StatusUnprocessableEntity},
+				{name: "update schedule malformed json", method: http.MethodPatch, path: scheds + sched.ID,
+					specPath: "/jobs/{jobName}/schedules/{scheduleId}", body: `{"cron":`, wantStatus: http.StatusBadRequest},
+				{name: "update missing schedule", method: http.MethodPatch, path: scheds + "missing",
+					specPath: "/jobs/{jobName}/schedules/{scheduleId}", body: `{"enabled":true}`, wantStatus: http.StatusNotFound},
+				{name: "delete schedule", method: http.MethodDelete, path: scheds + sched.ID,
+					specPath: "/jobs/{jobName}/schedules/{scheduleId}", wantStatus: http.StatusNoContent},
+				{name: "delete missing schedule", method: http.MethodDelete, path: scheds + sched.ID,
+					specPath: "/jobs/{jobName}/schedules/{scheduleId}", wantStatus: http.StatusNotFound},
+
+				// profiles
+				{name: "list profiles", method: http.MethodGet, path: "/profiles", specPath: "/profiles",
+					wantStatus: http.StatusOK},
+				{name: "create profile", method: http.MethodPost, path: "/profiles", specPath: "/profiles",
+					body: goodProfile, wantStatus: http.StatusCreated},
+				{name: "create profile duplicate name", method: http.MethodPost, path: "/profiles", specPath: "/profiles",
+					body: goodProfile, wantStatus: http.StatusUnprocessableEntity},
+				{name: "create profile invalid", method: http.MethodPost, path: "/profiles", specPath: "/profiles",
+					body:       `{"name":"","videoCodec":"h265","encoder":"vaapi","container":"mkv","qualityMode":"fixed_bitrate","copySubtitles":false}`,
+					wantStatus: http.StatusUnprocessableEntity},
+				{name: "create profile unknown field", method: http.MethodPost, path: "/profiles", specPath: "/profiles",
+					body: `{"name":"X","tenant":"x"}`, wantStatus: http.StatusBadRequest},
+				{name: "get profile", method: http.MethodGet, path: profs + prof.ID, specPath: "/profiles/{profileId}",
+					wantStatus: http.StatusOK},
+				{name: "get missing profile", method: http.MethodGet, path: profs + "missing",
+					specPath: "/profiles/{profileId}", wantStatus: http.StatusNotFound},
+				{name: "update profile", method: http.MethodPut, path: profs + prof.ID, specPath: "/profiles/{profileId}",
+					body:       `{"name":"Contract","videoCodec":"h265","encoder":"nvenc","container":"mp4","qualityMode":"quality_level","qualityLevel":28,"h265Profile":"main10","copySubtitles":false}`,
+					wantStatus: http.StatusOK},
+				{name: "update profile mp4 subtitles", method: http.MethodPut, path: profs + prof.ID,
+					specPath:   "/profiles/{profileId}",
+					body:       `{"name":"Contract","videoCodec":"h265","encoder":"nvenc","container":"mp4","qualityMode":"quality_level","qualityLevel":28,"copySubtitles":true}`,
+					wantStatus: http.StatusUnprocessableEntity},
+				{name: "update profile malformed json", method: http.MethodPut, path: profs + prof.ID,
+					specPath: "/profiles/{profileId}", body: `{"name":`, wantStatus: http.StatusBadRequest},
+				{name: "update missing profile", method: http.MethodPut, path: profs + "missing",
+					specPath: "/profiles/{profileId}", body: goodProfile, wantStatus: http.StatusNotFound},
+				{name: "delete profile", method: http.MethodDelete, path: profs + prof.ID, specPath: "/profiles/{profileId}",
+					wantStatus: http.StatusNoContent},
+				{name: "delete missing profile", method: http.MethodDelete, path: profs + prof.ID,
+					specPath: "/profiles/{profileId}", wantStatus: http.StatusNotFound},
+
+				// pipelines
+				{name: "list pipelines", method: http.MethodGet, path: "/pipelines", specPath: "/pipelines",
+					wantStatus: http.StatusOK},
+				{name: "create pipeline", method: http.MethodPost, path: "/pipelines", specPath: "/pipelines",
+					body: `{"name":"Draft"}`, wantStatus: http.StatusCreated},
+				{name: "create pipeline empty name", method: http.MethodPost, path: "/pipelines", specPath: "/pipelines",
+					body: `{"name":""}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "create pipeline unknown field", method: http.MethodPost, path: "/pipelines", specPath: "/pipelines",
+					body: `{"name":"X","tenant":"x"}`, wantStatus: http.StatusBadRequest},
+				{name: "get pipeline", method: http.MethodGet, path: pls + pl.ID, specPath: "/pipelines/{pipelineId}",
+					wantStatus: http.StatusOK},
+				{name: "get missing pipeline", method: http.MethodGet, path: pls + "missing",
+					specPath: "/pipelines/{pipelineId}", wantStatus: http.StatusNotFound},
+				{name: "update pipeline", method: http.MethodPut, path: pls + pl.ID, specPath: "/pipelines/{pipelineId}",
+					body: userExamplePipeline, wantStatus: http.StatusOK},
+				{name: "set pipeline defaults", method: http.MethodPatch, path: pls + pl.ID + "/defaults",
+					specPath: "/pipelines/{pipelineId}/defaults", body: `{"properties":{"in":"/videos"}}`,
+					wantStatus: http.StatusNoContent},
+				{name: "remove pipeline default", method: http.MethodPatch, path: pls + pl.ID + "/defaults",
+					specPath: "/pipelines/{pipelineId}/defaults", body: `{"properties":{"in":null}}`,
+					wantStatus: http.StatusNoContent},
+				{name: "set defaults of an invalid pipeline", method: http.MethodPatch, path: pls + draft.ID + "/defaults",
+					specPath: "/pipelines/{pipelineId}/defaults", body: `{"properties":{}}`, wantStatus: http.StatusNoContent},
+				{name: "set default of an unknown property", method: http.MethodPatch, path: pls + pl.ID + "/defaults",
+					specPath: "/pipelines/{pipelineId}/defaults", body: `{"properties":{"nope":"x"}}`,
+					wantStatus: http.StatusUnprocessableEntity},
+				{name: "set default of the wrong type", method: http.MethodPatch, path: pls + pl.ID + "/defaults",
+					specPath: "/pipelines/{pipelineId}/defaults", body: `{"properties":{"in":3}}`,
+					wantStatus: http.StatusUnprocessableEntity},
+				{name: "set defaults without properties", method: http.MethodPatch, path: pls + pl.ID + "/defaults",
+					specPath: "/pipelines/{pipelineId}/defaults", body: `{}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "set defaults malformed json", method: http.MethodPatch, path: pls + pl.ID + "/defaults",
+					specPath: "/pipelines/{pipelineId}/defaults", body: `{"properties":`, wantStatus: http.StatusBadRequest},
+				{name: "set defaults of a missing pipeline", method: http.MethodPatch, path: pls + "missing/defaults",
+					specPath: "/pipelines/{pipelineId}/defaults", body: `{"properties":{}}`, wantStatus: http.StatusNotFound},
+				{name: "update pipeline ghost node", method: http.MethodPut, path: pls + pl.ID,
+					specPath: "/pipelines/{pipelineId}", body: ghostEdgePipeline, wantStatus: http.StatusUnprocessableEntity},
+				{name: "update pipeline without graph", method: http.MethodPut, path: pls + pl.ID,
+					specPath: "/pipelines/{pipelineId}", body: `{"name":"Contract"}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "update pipeline null graph", method: http.MethodPut, path: pls + pl.ID,
+					specPath: "/pipelines/{pipelineId}", body: `{"name":"Contract","graph":null}`,
+					wantStatus: http.StatusUnprocessableEntity},
+				{name: "update pipeline unknown field", method: http.MethodPut, path: pls + pl.ID,
+					specPath: "/pipelines/{pipelineId}", body: `{"name":"Contract","graph":{"version":1,"nodes":[],"edges":[]},"tenant":"x"}`,
+					wantStatus: http.StatusBadRequest},
+				{name: "update missing pipeline", method: http.MethodPut, path: pls + "missing",
+					specPath: "/pipelines/{pipelineId}", body: `{"name":"A","graph":{"version":1,"nodes":[],"edges":[]}}`,
+					wantStatus: http.StatusNotFound},
+				{name: "run pipeline", method: http.MethodPost, path: pls + pl.ID + "/runs",
+					specPath: "/pipelines/{pipelineId}/runs", body: `{"properties":{"in":"/videos"}}`,
+					wantStatus: http.StatusAccepted},
+				{name: "run pipeline without a property value", method: http.MethodPost, path: pls + pl.ID + "/runs",
+					specPath: "/pipelines/{pipelineId}/runs", body: `{"properties":{"in":null}}`,
+					wantStatus: http.StatusUnprocessableEntity},
+				{name: "run pipeline with a wrong-typed property value", method: http.MethodPost,
+					path: pls + pl.ID + "/runs", specPath: "/pipelines/{pipelineId}/runs",
+					body: `{"properties":{"in":3}}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "run invalid pipeline", method: http.MethodPost, path: pls + draft.ID + "/runs",
+					specPath: "/pipelines/{pipelineId}/runs", body: `{}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "run pipeline malformed json", method: http.MethodPost, path: pls + pl.ID + "/runs",
+					specPath: "/pipelines/{pipelineId}/runs", body: `{"properties":`, wantStatus: http.StatusBadRequest},
+				{name: "run missing pipeline", method: http.MethodPost, path: pls + "missing/runs",
+					specPath: "/pipelines/{pipelineId}/runs", body: `{}`, wantStatus: http.StatusNotFound},
+				{name: "list pipeline runs", method: http.MethodGet, path: pls + pl.ID + "/runs",
+					specPath: "/pipelines/{pipelineId}/runs", wantStatus: http.StatusOK},
+				{name: "list runs of missing pipeline", method: http.MethodGet, path: pls + "missing/runs",
+					specPath: "/pipelines/{pipelineId}/runs", wantStatus: http.StatusNotFound},
+				// pipeline previews; a stored preview is checked in TestPreviewPipeline
+				{name: "preview pipeline", method: http.MethodPost, path: pls + pl.ID + "/previews",
+					specPath: previewsSpec, body: `{"properties":{"in":"/videos"}}`, wantStatus: http.StatusAccepted},
+				{name: "preview pipeline without a property value", method: http.MethodPost, path: pls + pl.ID + "/previews",
+					specPath: previewsSpec, body: `{"properties":{"in":null}}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "preview pipeline with a wrong-typed property value", method: http.MethodPost,
+					path: pls + pl.ID + "/previews", specPath: previewsSpec, body: `{"properties":{"in":3}}`,
+					wantStatus: http.StatusUnprocessableEntity},
+				{name: "preview invalid pipeline", method: http.MethodPost, path: pls + draft.ID + "/previews",
+					specPath: previewsSpec, body: `{}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "preview pipeline malformed json", method: http.MethodPost, path: pls + pl.ID + "/previews",
+					specPath: previewsSpec, body: `{"properties":`, wantStatus: http.StatusBadRequest},
+				{name: "preview missing pipeline", method: http.MethodPost, path: pls + "missing/previews",
+					specPath: previewsSpec, body: `{}`, wantStatus: http.StatusNotFound},
+				{name: "get unknown preview", method: http.MethodGet,
+					path: pls + pl.ID + "/previews/00000000-0000-0000-0000-000000000001", specPath: previewSpec,
+					wantStatus: http.StatusNotFound},
+				{name: "get preview of a missing pipeline", method: http.MethodGet, path: pls + "missing/previews/x",
+					specPath: previewSpec, wantStatus: http.StatusNotFound},
+				// pipeline schedules
+				{name: "list pipeline schedules", method: http.MethodGet, path: pscheds, specPath: pschedSpec,
+					wantStatus: http.StatusOK},
+				{name: "list schedules of a missing pipeline", method: http.MethodGet, path: pls + "missing/schedules",
+					specPath: pschedSpec, wantStatus: http.StatusNotFound},
+				{name: "create pipeline schedule", method: http.MethodPost, path: pscheds, specPath: pschedSpec,
+					body: `{"cron":"0 4 * * *"}`, wantStatus: http.StatusCreated},
+				{name: "create disabled pipeline schedule", method: http.MethodPost, path: pscheds, specPath: pschedSpec,
+					body: `{"cron":"0 0 5 * * *","enabled":false}`, wantStatus: http.StatusCreated},
+				{name: "create pipeline schedule malformed json", method: http.MethodPost, path: pscheds,
+					specPath: pschedSpec, body: `{"cron":`, wantStatus: http.StatusBadRequest},
+				{name: "create pipeline schedule invalid cron", method: http.MethodPost, path: pscheds,
+					specPath: pschedSpec, body: `{"cron":"every day"}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "create schedule of a missing pipeline", method: http.MethodPost, path: pls + "missing/schedules",
+					specPath: pschedSpec, body: `{"cron":"0 4 * * *"}`, wantStatus: http.StatusNotFound},
+				{name: "pause pipeline schedule", method: http.MethodPatch, path: pscheds + "/" + psched.ID,
+					specPath: pschedIDSpec, body: `{"enabled":false}`, wantStatus: http.StatusOK},
+				{name: "update pipeline schedule invalid cron", method: http.MethodPatch, path: pscheds + "/" + psched.ID,
+					specPath: pschedIDSpec, body: `{"cron":"*/5 * * * * *"}`, wantStatus: http.StatusUnprocessableEntity},
+				{name: "update pipeline schedule malformed json", method: http.MethodPatch, path: pscheds + "/" + psched.ID,
+					specPath: pschedIDSpec, body: `{"cron":`, wantStatus: http.StatusBadRequest},
+				{name: "update missing pipeline schedule", method: http.MethodPatch, path: pscheds + "/missing",
+					specPath: pschedIDSpec, body: `{"enabled":true}`, wantStatus: http.StatusNotFound},
+				{name: "update schedule of another pipeline", method: http.MethodPatch,
+					path: pls + draft.ID + "/schedules/" + psched.ID, specPath: pschedIDSpec, body: `{"enabled":true}`,
+					wantStatus: http.StatusNotFound},
+				{name: "update schedule of a missing pipeline", method: http.MethodPatch,
+					path: pls + "missing/schedules/" + psched.ID, specPath: pschedIDSpec, body: `{"enabled":true}`,
+					wantStatus: http.StatusNotFound},
+				{name: "delete schedule of another pipeline", method: http.MethodDelete,
+					path: pls + draft.ID + "/schedules/" + psched.ID, specPath: pschedIDSpec, wantStatus: http.StatusNotFound},
+				{name: "delete pipeline schedule", method: http.MethodDelete, path: pscheds + "/" + psched.ID,
+					specPath: pschedIDSpec, wantStatus: http.StatusNoContent},
+				{name: "delete missing pipeline schedule", method: http.MethodDelete, path: pscheds + "/" + psched.ID,
+					specPath: pschedIDSpec, wantStatus: http.StatusNotFound},
+				// after the run above, the pipeline carries its lastRun
+				{name: "list pipelines with a last run", method: http.MethodGet, path: "/pipelines", specPath: "/pipelines",
+					wantStatus: http.StatusOK},
+				{name: "get pipeline with a last run", method: http.MethodGet, path: pls + pl.ID,
+					specPath: "/pipelines/{pipelineId}", wantStatus: http.StatusOK},
+				{name: "delete pipeline", method: http.MethodDelete, path: pls + pl.ID, specPath: "/pipelines/{pipelineId}",
+					wantStatus: http.StatusNoContent},
+				{name: "delete missing pipeline", method: http.MethodDelete, path: pls + pl.ID,
+					specPath: "/pipelines/{pipelineId}", wantStatus: http.StatusNotFound},
+				{name: "list node types", method: http.MethodGet, path: "/pipeline-node-types",
+					specPath: "/pipeline-node-types", wantStatus: http.StatusOK},
+
+				// folders
+				{name: "list roots", method: http.MethodGet, path: "/fs/directories",
+					specPath: "/fs/directories", wantStatus: http.StatusOK},
+				{name: "list folder", method: http.MethodGet, path: dirs + url.QueryEscape(videos) + "&hidden=true",
+					specPath: "/fs/directories", wantStatus: http.StatusOK},
+				{name: "list missing folder", method: http.MethodGet, path: dirs + url.QueryEscape(videos+"/nope"),
+					specPath: "/fs/directories", wantStatus: http.StatusNotFound},
+				{name: "list folder outside the roots", method: http.MethodGet, path: dirs + url.QueryEscape(videos+"/../.."),
+					specPath: "/fs/directories", wantStatus: http.StatusUnprocessableEntity},
+				{name: "list a file", method: http.MethodGet, path: dirs + url.QueryEscape(deps.filesRoot+"/file.txt"),
+					specPath: "/fs/directories", wantStatus: http.StatusUnprocessableEntity},
+				{name: "list folder malformed hidden", method: http.MethodGet, path: dirs + url.QueryEscape(videos) + "&hidden=yes",
+					specPath: "/fs/directories", wantStatus: http.StatusBadRequest},
+				{name: "list folder path twice", method: http.MethodGet, path: dirs + "/a&path=/b",
+					specPath: "/fs/directories", wantStatus: http.StatusBadRequest},
+
+				// runs: the run is held running until it is canceled
+				{name: "run job while it runs", method: http.MethodPost, path: "/jobs/example/runs",
+					specPath: "/jobs/{jobName}/runs", wantStatus: http.StatusOK},
+				{name: "run missing job", method: http.MethodPost, path: "/jobs/nope/runs",
+					specPath: "/jobs/{jobName}/runs", wantStatus: http.StatusNotFound},
+				{name: "list runs", method: http.MethodGet, path: "/job-runs", specPath: "/job-runs", wantStatus: http.StatusOK},
+				{name: "get run", method: http.MethodGet, path: "/job-runs/" + run.ID, specPath: "/job-runs/{runId}",
+					wantStatus: http.StatusOK},
+				{name: "get missing run", method: http.MethodGet, path: "/job-runs/missing", specPath: "/job-runs/{runId}",
+					wantStatus: http.StatusNotFound},
+				{name: "get unknown run", method: http.MethodGet, path: "/job-runs/00000000-0000-0000-0000-000000000001",
+					specPath: "/job-runs/{runId}", wantStatus: http.StatusNotFound},
+				{name: "get run log", method: http.MethodGet, path: "/job-runs/" + run.ID + "/log",
+					specPath: "/job-runs/{runId}/log", wantStatus: http.StatusOK},
+				{name: "get run log tail", method: http.MethodGet, path: "/job-runs/" + run.ID + "/log?tail=1",
+					specPath: "/job-runs/{runId}/log", wantStatus: http.StatusOK},
+				{name: "get run log tail 0", method: http.MethodGet, path: "/job-runs/" + run.ID + "/log?tail=0",
+					specPath: "/job-runs/{runId}/log", wantStatus: http.StatusBadRequest},
+				{name: "get run log malformed tail", method: http.MethodGet, path: "/job-runs/" + run.ID + "/log?tail=x",
+					specPath: "/job-runs/{runId}/log", wantStatus: http.StatusBadRequest},
+				{name: "cancel run", method: http.MethodPost, path: "/job-runs/" + run.ID + "/cancel",
+					specPath: "/job-runs/{runId}/cancel", wantStatus: http.StatusNoContent},
+				{name: "cancel ended run", method: http.MethodPost, path: "/job-runs/" + run.ID + "/cancel",
+					specPath: "/job-runs/{runId}/cancel", wantStatus: http.StatusNoContent},
+				{name: "get ended run", method: http.MethodGet, path: "/job-runs/" + run.ID, specPath: "/job-runs/{runId}",
+					wantStatus: http.StatusOK},
+				{name: "run job", method: http.MethodPost, path: "/jobs/example/runs",
+					specPath: "/jobs/{jobName}/runs", wantStatus: http.StatusAccepted},
+			}
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					rec := serve(r, tc.method, tc.path, tc.body)
+					if rec.Code != tc.wantStatus {
+						t.Fatalf("status: got %d, want %d; body: %s", rec.Code, tc.wantStatus, rec.Body.String())
+					}
+					validateResponse(t, doc, tc.method, tc.specPath, rec)
+				})
+			}
+		})
+	}
+}
+
+// TestRunJobLocation checks the Location the spec documents on 202 names the run.
+func TestRunJobLocation(t *testing.T) {
+	r := newTestRouter(t, newDeps(t), false)
+	rec := serve(r, http.MethodPost, "/jobs/example/runs", "")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status: got %d, want 202; body: %s", rec.Code, rec.Body.String())
+	}
+	var run struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &run); err != nil {
+		t.Fatal(err)
+	}
+	loc := rec.Header().Get("Location")
+	if want := apiV0MountPrefix + "/job-runs/" + run.ID; loc != want {
+		t.Errorf("Location: got %q, want %q", loc, want)
+	}
+	if got := serve(r, http.MethodGet, strings.TrimPrefix(loc, apiV0MountPrefix), ""); got.Code != http.StatusOK {
+		t.Errorf("GET Location: got %d, want 200", got.Code)
+	}
+}
+
+// TestOpenAPIQueueFullContract covers the documented 429 with a fake whose
+// queue is always full.
+func TestOpenAPIQueueFullContract(t *testing.T) {
+	doc := loadSpec(t)
+	h, err := New(Cfg{Jobs: failingJobs{err: jobs.ErrQueueFull}, Profiles: failingProfiles{}, Pipelines: failingPipelines{}, Folders: failingFolders{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := serve(h, http.MethodPost, "/jobs/example/runs", "")
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status: got %d, want 429", rec.Code)
+	}
+	validateResponse(t, doc, http.MethodPost, "/jobs/{jobName}/runs", rec)
+}
+
+// jobsCases are one request to every jobs operation, for the 401 and 500 contracts.
+var jobsCases = []contractCase{
+	{method: http.MethodGet, path: "/jobs", specPath: "/jobs"},
+	{method: http.MethodPost, path: "/jobs/example/runs", specPath: "/jobs/{jobName}/runs"},
+	{method: http.MethodPost, path: "/jobs/example/schedules", specPath: "/jobs/{jobName}/schedules",
+		body: `{"cron":"0 3 * * *"}`},
+	{method: http.MethodPatch, path: "/jobs/example/schedules/x", specPath: "/jobs/{jobName}/schedules/{scheduleId}",
+		body: `{"enabled":true}`},
+	{method: http.MethodDelete, path: "/jobs/example/schedules/x", specPath: "/jobs/{jobName}/schedules/{scheduleId}"},
+	{method: http.MethodGet, path: "/job-runs", specPath: "/job-runs"},
+	{method: http.MethodGet, path: "/job-runs/x", specPath: "/job-runs/{runId}"},
+	{method: http.MethodPost, path: "/job-runs/x/cancel", specPath: "/job-runs/{runId}/cancel"},
+	{method: http.MethodGet, path: "/job-runs/x/log", specPath: "/job-runs/{runId}/log"},
+}
+
+// profilesCases are one request to every profiles operation, for the 500 contract.
+var profilesCases = []contractCase{
+	{method: http.MethodGet, path: "/profiles", specPath: "/profiles"},
+	{method: http.MethodPost, path: "/profiles", specPath: "/profiles",
+		body: `{"name":"X","videoCodec":"h265","encoder":"vaapi","container":"mkv","qualityMode":"quality_level","qualityLevel":22,"copySubtitles":false}`},
+	{method: http.MethodGet, path: "/profiles/x", specPath: "/profiles/{profileId}"},
+	{method: http.MethodPut, path: "/profiles/x", specPath: "/profiles/{profileId}",
+		body: `{"name":"X","videoCodec":"h265","encoder":"vaapi","container":"mkv","qualityMode":"quality_level","qualityLevel":22,"copySubtitles":false}`},
+	{method: http.MethodDelete, path: "/profiles/x", specPath: "/profiles/{profileId}"},
+}
+
+// TestOpenAPIInternalErrorContract covers the documented 500, which a healthy
+// module never produces, with a failing fake.
+func TestOpenAPIInternalErrorContract(t *testing.T) {
+	doc := loadSpec(t)
+	h, err := New(Cfg{Jobs: failingJobs{}, Profiles: failingProfiles{}, Pipelines: failingPipelines{}, Folders: failingFolders{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range slices.Concat(jobsCases, profilesCases, pipelinesCases, foldersCases) {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			rec := serve(h, tc.method, tc.path, tc.body)
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status: got %d, want 500", rec.Code)
+			}
+			validateResponse(t, doc, tc.method, tc.specPath, rec)
+			if strings.Contains(rec.Body.String(), "db down") {
+				t.Error("the internal error leaked to the client")
+			}
+		})
+	}
+}
+
+// TestUndocumentedRoutesAnswerProblemJSON checks the catch-all handlers of the API.
+func TestUndocumentedRoutesAnswerProblemJSON(t *testing.T) {
+	r := newTestRouter(t, newDeps(t), false)
+	tests := []struct {
+		method     string
+		path       string
+		wantStatus int
+	}{
+		{method: http.MethodGet, path: "/does-not-exist", wantStatus: http.StatusNotFound},
+		{method: http.MethodDelete, path: "/jobs", wantStatus: http.StatusMethodNotAllowed},
+	}
+	for _, tc := range tests {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			rec := serve(r, tc.method, tc.path, "")
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status: got %d, want %d", rec.Code, tc.wantStatus)
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+				t.Errorf("content type: got %q, want application/problem+json", ct)
+			}
+		})
+	}
+}
+
+func serve(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, apiV0MountPrefix+path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// validateResponse checks that the spec documents the response status and
+// content type for the operation, and that the body matches its schema.
+func validateResponse(t *testing.T, doc *openapi3.T, method, specPath string, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	item := doc.Paths.Value(specPath)
+	if item == nil {
+		t.Fatalf("spec has no path %s", specPath)
+	}
+	op := item.GetOperation(method)
+	if op == nil {
+		t.Fatalf("spec has no operation %s %s", method, specPath)
+	}
+	resp := op.Responses.Status(rec.Code)
+	if resp == nil || resp.Value == nil {
+		t.Fatalf("spec does not document status %d for %s %s", rec.Code, method, specPath)
+	}
+	// a response documented without content (204) must come without a body
+	if len(resp.Value.Content) == 0 {
+		if rec.Body.Len() != 0 {
+			t.Errorf("%d %s %s: spec documents no body, got %q", rec.Code, method, specPath, rec.Body.String())
+		}
+		return
+	}
+	ct := rec.Header().Get("Content-Type")
+	// a text body (a run's log) has no JSON to validate: the documented media type is enough
+	if mediaType, _, _ := strings.Cut(ct, ";"); mediaType == "text/plain" {
+		if resp.Value.Content.Get("text/plain") == nil {
+			t.Fatalf("spec does not document text/plain for %d of %s %s", rec.Code, method, specPath)
+		}
+		return
+	}
+	media := resp.Value.Content.Get(ct)
+	if media == nil || media.Schema == nil {
+		t.Fatalf("spec does not document content type %q for %d of %s %s", ct, rec.Code, method, specPath)
+	}
+
+	var body any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("response is not JSON: %v; body: %s", err, rec.Body.String())
+	}
+	if err := media.Schema.Value.VisitJSON(body, openapi3.EnableJSONSchema2020()); err != nil {
+		t.Errorf("response does not match the schema of %d %s %s: %v\nbody: %s",
+			rec.Code, method, specPath, err, rec.Body.String())
+	}
+}
+
+// failingJobs answers every call with err, "db down" when it is nil.
+type failingJobs struct{ err error }
+
+func (f failingJobs) fail() error {
+	if f.err != nil {
+		return f.err
+	}
+	return errors.New("db down")
+}
+
+func (f failingJobs) Jobs(context.Context) ([]jobs.Job, error) { return nil, f.fail() }
+
+func (f failingJobs) Trigger(context.Context, string) (jobs.Run, bool, error) {
+	return jobs.Run{}, false, f.fail()
+}
+
+func (f failingJobs) Runs(context.Context) ([]jobs.Run, error) { return nil, f.fail() }
+
+func (f failingJobs) Run(context.Context, string) (jobs.Run, error) {
+	return jobs.Run{}, f.fail()
+}
+
+func (f failingJobs) Cancel(context.Context, string) error { return f.fail() }
+
+func (f failingJobs) Log(context.Context, string, int) ([]jobs.LogLine, error) {
+	return nil, f.fail()
+}
+
+func (f failingJobs) CreateSchedule(context.Context, string, jobs.ScheduleInput) (jobs.Schedule, error) {
+	return jobs.Schedule{}, f.fail()
+}
+
+func (f failingJobs) UpdateSchedule(context.Context, string, string, jobs.SchedulePatch) (jobs.Schedule, error) {
+	return jobs.Schedule{}, f.fail()
+}
+
+func (f failingJobs) DeleteSchedule(context.Context, string, string) error {
+	return f.fail()
+}
+
+func (f failingJobs) RunPipeline(context.Context, string, map[string]any) (jobs.Run, bool, error) {
+	return jobs.Run{}, false, f.fail()
+}
+
+func (f failingJobs) RunPreview(context.Context, string, map[string]any) (jobs.Run, bool, error) {
+	return jobs.Run{}, false, f.fail()
+}
+
+func (f failingJobs) PipelineRuns(context.Context, string) ([]jobs.Run, error) { return nil, f.fail() }
+
+func (f failingJobs) LatestPipelineRuns(context.Context) (map[string]jobs.Run, error) {
+	return nil, f.fail()
+}
+
+func (f failingJobs) PipelineSchedules(context.Context, string) ([]jobs.Schedule, error) {
+	return nil, f.fail()
+}
+
+func (f failingJobs) AddPipelineSchedule(context.Context, string, jobs.ScheduleInput) (jobs.Schedule, error) {
+	return jobs.Schedule{}, f.fail()
+}
+
+func (f failingJobs) UpdatePipelineSchedule(context.Context, string, string, jobs.SchedulePatch) (jobs.Schedule, error) {
+	return jobs.Schedule{}, f.fail()
+}
+
+func (f failingJobs) DeletePipelineSchedule(context.Context, string, string) error { return f.fail() }
+
+func (f failingJobs) DeletePipelineSchedules(context.Context, string) error { return f.fail() }
+
+// failingProfiles is a profiles module whose every call fails like a broken db.
+type failingProfiles struct{}
+
+func (failingProfiles) List(context.Context) ([]profiles.Profile, error) {
+	return nil, errors.New("db down")
+}
+
+func (failingProfiles) Get(context.Context, string) (profiles.Profile, error) {
+	return profiles.Profile{}, errors.New("db down")
+}
+
+func (failingProfiles) Create(context.Context, profiles.Input) (profiles.Profile, error) {
+	return profiles.Profile{}, errors.New("db down")
+}
+
+func (failingProfiles) Update(context.Context, string, profiles.Input) (profiles.Profile, error) {
+	return profiles.Profile{}, errors.New("db down")
+}
+
+func (failingProfiles) Delete(context.Context, string) error { return errors.New("db down") }
+
+// TestCreateProfileLocation checks the Location of a 201 names the profile, and
+// that a 422 points at the broken field.
+func TestCreateProfileLocation(t *testing.T) {
+	r := newTestRouter(t, newDeps(t), false)
+	body := `{"name":"Loc","videoCodec":"h265","encoder":"vaapi","container":"mkv","qualityMode":"fixed_bitrate","bitrate":1000,"copySubtitles":false}`
+	rec := serve(r, http.MethodPost, "/profiles", body)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status: got %d, want 201; body: %s", rec.Code, rec.Body.String())
+	}
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	if want := apiV0MountPrefix + "/profiles/" + p.ID; rec.Header().Get("Location") != want {
+		t.Errorf("Location: got %q, want %q", rec.Header().Get("Location"), want)
+	}
+
+	rec = serve(r, http.MethodPost, "/profiles", body)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"/name"`) {
+		t.Errorf("duplicate: got %d %s, want a 422 pointing at /name", rec.Code, rec.Body.String())
+	}
+}
+
+// pipelinesCases are one request to every pipelines operation, for the 500 contract.
+var pipelinesCases = []contractCase{
+	{method: http.MethodGet, path: "/pipelines", specPath: "/pipelines"},
+	{method: http.MethodPost, path: "/pipelines", specPath: "/pipelines", body: `{"name":"A"}`},
+	{method: http.MethodGet, path: "/pipelines/x", specPath: "/pipelines/{pipelineId}"},
+	{method: http.MethodPut, path: "/pipelines/x", specPath: "/pipelines/{pipelineId}",
+		body: `{"name":"A","graph":{"version":1,"nodes":[],"edges":[]}}`},
+	{method: http.MethodDelete, path: "/pipelines/x", specPath: "/pipelines/{pipelineId}"},
+	{method: http.MethodPost, path: "/pipelines/x/runs", specPath: "/pipelines/{pipelineId}/runs", body: `{}`},
+	{method: http.MethodGet, path: "/pipelines/x/runs", specPath: "/pipelines/{pipelineId}/runs"},
+	{method: http.MethodPost, path: "/pipelines/x/previews", specPath: "/pipelines/{pipelineId}/previews", body: `{}`},
+	{method: http.MethodGet, path: "/pipelines/x/previews/r", specPath: "/pipelines/{pipelineId}/previews/{runId}"},
+	{method: http.MethodPatch, path: "/pipelines/x/defaults", specPath: "/pipelines/{pipelineId}/defaults",
+		body: `{"properties":{}}`},
+	{method: http.MethodGet, path: "/pipelines/x/schedules", specPath: "/pipelines/{pipelineId}/schedules"},
+	{method: http.MethodPost, path: "/pipelines/x/schedules", specPath: "/pipelines/{pipelineId}/schedules",
+		body: `{"cron":"0 3 * * *"}`},
+	{method: http.MethodPatch, path: "/pipelines/x/schedules/s", specPath: "/pipelines/{pipelineId}/schedules/{scheduleId}",
+		body: `{"enabled":true}`},
+	{method: http.MethodDelete, path: "/pipelines/x/schedules/s", specPath: "/pipelines/{pipelineId}/schedules/{scheduleId}"},
+}
+
+// foldersCases are one request to every folders operation, for the 500 contract.
+var foldersCases = []contractCase{
+	{method: http.MethodGet, path: "/fs/directories", specPath: "/fs/directories"},
+}
+
+// failingFolders lists no folder, failing like a broken disk.
+type failingFolders struct{}
+
+func (failingFolders) List(string, fsbrowse.Options) (fsbrowse.Listing, error) {
+	return fsbrowse.Listing{}, errors.New("db down")
+}
+
+// TestFoldersContractDetails checks what the contract table cannot: the
+// entries, the parent, the hidden filter and the pointer of a 422.
+func TestFoldersContractDetails(t *testing.T) {
+	deps := newDeps(t)
+	r := newTestRouter(t, deps, false)
+	videos := filepath.Join(deps.filesRoot, "videos")
+
+	type listing struct {
+		Path    string `json:"path"`
+		Parent  string `json:"parent"`
+		Entries []struct {
+			Name string `json:"name"`
+			Path string `json:"path"`
+		} `json:"entries"`
+	}
+	list := func(query string) listing {
+		t.Helper()
+		rec := serve(r, http.MethodGet, "/fs/directories"+query, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: got %d: %s", query, rec.Code, rec.Body.String())
+		}
+		var l listing
+		if err := json.Unmarshal(rec.Body.Bytes(), &l); err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	names := func(l listing) string {
+		var out []string
+		for _, e := range l.Entries {
+			out = append(out, e.Name)
+		}
+		return strings.Join(out, ",")
+	}
+
+	roots := list("")
+	if len(roots.Entries) != 1 || roots.Entries[0].Path != deps.filesRoot || roots.Path != "" {
+		t.Errorf("roots: got %+v, want the one root %q", roots, deps.filesRoot)
+	}
+	l := list("?path=" + url.QueryEscape(videos))
+	if names(l) != "a,b" || l.Path != videos || l.Parent != deps.filesRoot {
+		t.Errorf("videos: got %+v, want a,b under parent %q", l, deps.filesRoot)
+	}
+	if got := names(list("?path=" + url.QueryEscape(videos) + "&hidden=true")); got != ".hidden,a,b" {
+		t.Errorf("videos with hidden: got %s, want .hidden,a,b", got)
+	}
+	if l.Entries[0].Path != filepath.Join(videos, "a") {
+		t.Errorf("entry path: got %q", l.Entries[0].Path)
+	}
+
+	rec := serve(r, http.MethodGet, "/fs/directories?path=%2Fetc", "")
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"/path"`) {
+		t.Errorf("outside: got %d %s, want a 422 pointing at /path", rec.Code, rec.Body.String())
+	}
+
+	// The web UI's folder picker goes up to the parent on this exact detail.
+	file := filepath.Join(deps.filesRoot, "clip.mkv")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec = serve(r, http.MethodGet, "/fs/directories?path="+url.QueryEscape(file), "")
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"detail":"not a folder"`) {
+		t.Errorf("a file: got %d %s, want a 422 with the detail not a folder", rec.Code, rec.Body.String())
+	}
+}
+
+// failingPipelines is a pipelines module whose every call fails like a broken db.
+type failingPipelines struct{}
+
+func (failingPipelines) List(context.Context) ([]pipelines.Summary, error) {
+	return nil, errors.New("db down")
+}
+
+func (failingPipelines) Get(context.Context, string) (pipelines.Pipeline, error) {
+	return pipelines.Pipeline{}, errors.New("db down")
+}
+
+func (failingPipelines) Create(context.Context, pipelines.Input) (pipelines.Pipeline, error) {
+	return pipelines.Pipeline{}, errors.New("db down")
+}
+
+func (failingPipelines) Update(context.Context, string, pipelines.Input) (pipelines.Pipeline, error) {
+	return pipelines.Pipeline{}, errors.New("db down")
+}
+
+func (failingPipelines) Delete(context.Context, string) error { return errors.New("db down") }
+
+func (failingPipelines) SetDefaults(context.Context, string, map[string]any) error {
+	return errors.New("db down")
+}
+
+func (failingPipelines) GetPreview(context.Context, string, string) (pipelines.Preview, error) {
+	return pipelines.Preview{}, errors.New("db down")
+}
+
+func (failingPipelines) Catalogue() []pipelines.NodeType { return nil }
+
+// userExamplePipeline is a property feeding a source, which is re-encoded in
+// two qualities, each into two containers, all saved into one folder.
+var userExamplePipeline = func() string {
+	node := func(id, typ string, settings, inputs string) string {
+		return `{"id":"` + id + `","type":"` + typ + `","position":{"x":0,"y":0},"settings":` + settings + `,"inputs":` + inputs + `}`
+	}
+	edge := func(id, from, fromPort, to, toPort string) string {
+		return `{"id":"` + id + `","from":{"node":"` + from + `","port":"` + fromPort + `"},"to":{"node":"` + to + `","port":"` + toPort + `"}}`
+	}
+	nodes := []string{
+		node("in", "property", `{"name":"in","type":"path"}`, `{}`),
+		node("load", "mock.load_folder", `{}`, `{}`),
+		node("hi", "mock.reencode", `{"quality":"high"}`, `{}`),
+		node("lo", "mock.reencode", `{"quality":"low"}`, `{}`),
+		node("hi-mp4", "mock.container", `{"container":"mp4"}`, `{}`),
+		node("hi-mkv", "mock.container", `{"container":"mkv"}`, `{}`),
+		node("lo-mp4", "mock.container", `{"container":"mp4"}`, `{}`),
+		node("lo-mkv", "mock.container", `{"container":"mkv"}`, `{}`),
+		node("save", "mock.save_folder", `{}`, `{"folder":"/out"}`),
+	}
+	edges := []string{
+		edge("e1", "in", "value", "load", "folder"),
+		edge("e2", "load", "files", "hi", "in"),
+		edge("e3", "load", "files", "lo", "in"),
+		edge("e4", "hi", "out", "hi-mp4", "in"),
+		edge("e5", "hi", "out", "hi-mkv", "in"),
+		edge("e6", "lo", "out", "lo-mp4", "in"),
+		edge("e7", "lo", "out", "lo-mkv", "in"),
+		edge("e8", "hi-mp4", "out", "save", "in"),
+		edge("e9", "hi-mkv", "out", "save", "in"),
+		edge("e10", "lo-mp4", "out", "save", "in"),
+		edge("e11", "lo-mkv", "out", "save", "in"),
+	}
+	return `{"name":"Contract","description":"user example","graph":{"version":1,"nodes":[` +
+		strings.Join(nodes, ",") + `],"edges":[` + strings.Join(edges, ",") + `]}}`
+}()
+
+const ghostEdgePipeline = `{"name":"Contract","graph":{"version":1,"nodes":[` +
+	`{"id":"a","type":"mock.load_folder","position":{"x":0,"y":0},"settings":{},"inputs":{}}],` +
+	`"edges":[{"id":"e","from":{"node":"a","port":"files"},"to":{"node":"ghost","port":"in"}}]}}`
+
+// TestPipelineContractDetails checks the pieces the contract table cannot:
+// Location, validity, the pointer of a document-shape 422 and the catalogue size.
+func TestPipelineContractDetails(t *testing.T) {
+	r := newTestRouter(t, newDeps(t), false)
+
+	rec := serve(r, http.MethodPost, "/pipelines", `{"name":"Draft"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: got %d: %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		ID    string `json:"id"`
+		Valid bool   `json:"valid"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if want := apiV0MountPrefix + "/pipelines/" + created.ID; rec.Header().Get("Location") != want {
+		t.Errorf("Location: got %q, want %q", rec.Header().Get("Location"), want)
+	}
+	if created.Valid {
+		t.Error("an empty pipeline must not be valid")
+	}
+
+	rec = serve(r, http.MethodPut, "/pipelines/"+created.ID, userExamplePipeline)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"valid":true`) {
+		t.Errorf("user example: got %d %s, want 200 valid", rec.Code, rec.Body.String())
+	}
+
+	rec = serve(r, http.MethodPut, "/pipelines/"+created.ID, ghostEdgePipeline)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"/graph/edges/0/to/node"`) {
+		t.Errorf("ghost edge: got %d %s, want a 422 pointing at /graph/edges/0/to/node", rec.Code, rec.Body.String())
+	}
+
+	rec = serve(r, http.MethodGet, "/pipeline-node-types", "")
+	var cat struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil {
+		t.Fatal(err)
+	}
+	if len(cat.Items) != 5 {
+		t.Errorf("catalogue: got %d node types, want 5", len(cat.Items))
+	}
+}
+
+// TestRunPipeline runs a pipeline through the API: the Location names the run,
+// a second run while the first is going is coalesced, the run completes and
+// is listed under the pipeline with its log.
+func TestRunPipeline(t *testing.T) {
+	deps := newDeps(t)
+	r := newTestRouter(t, deps, false)
+	rec := serve(r, http.MethodPost, "/pipelines", userExamplePipeline)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/runs", `{"properties":{"in":"/videos"}}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("run: %d %s", rec.Code, rec.Body.String())
+	}
+	var run struct {
+		ID       string `json:"id"`
+		Job      string `json:"job"`
+		Pipeline string `json:"pipelineId"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &run); err != nil {
+		t.Fatal(err)
+	}
+	if run.Job != jobs.PipelineJob || run.Pipeline != p.ID {
+		t.Errorf("run = %+v", run)
+	}
+	if want := apiV0MountPrefix + "/job-runs/" + run.ID; rec.Header().Get("Location") != want {
+		t.Errorf("Location: got %q, want %q", rec.Header().Get("Location"), want)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got, err := deps.jobs.Run(context.Background(), run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status == "complete" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("run did not complete: %+v", got)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	rec = serve(r, http.MethodGet, "/pipelines/"+p.ID+"/runs", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), run.ID) {
+		t.Errorf("list: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = serve(r, http.MethodGet, "/job-runs/"+run.ID+"/log", "")
+	if !strings.Contains(rec.Body.String(), "wrote /out/movie.high.mp4") {
+		t.Errorf("log: %s", rec.Body.String())
+	}
+}
+
+// TestRunPipelineMissingProperty checks a run with a property that has neither
+// a value nor a default is a 422 naming the property, and queues nothing.
+func TestRunPipelineMissingProperty(t *testing.T) {
+	r := newTestRouter(t, newDeps(t), false)
+	rec := serve(r, http.MethodPost, "/pipelines", userExamplePipeline)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/runs", `{"properties":{}}`)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"/properties/in"`) {
+		t.Fatalf("run: got %d %s, want a 422 pointing at /properties/in", rec.Code, rec.Body.String())
+	}
+	rec = serve(r, http.MethodGet, "/pipelines/"+p.ID+"/runs", "")
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"id"`) {
+		t.Errorf("runs: got %d %s, want none", rec.Code, rec.Body.String())
+	}
+
+	// A stored default is enough.
+	rec = serve(r, http.MethodPatch, "/pipelines/"+p.ID+"/defaults", `{"properties":{"in":"/videos"}}`)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("set default: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/runs", `{"properties":{}}`)
+	if rec.Code != http.StatusAccepted {
+		t.Errorf("run with the default: got %d %s, want 202", rec.Code, rec.Body.String())
+	}
+}
+
+// TestSetPipelineDefaults checks a stored default comes back on read, without
+// touching updatedAt, and that a 422 points at the property.
+func TestSetPipelineDefaults(t *testing.T) {
+	r := newTestRouter(t, newDeps(t), false)
+	rec := serve(r, http.MethodPost, "/pipelines", userExamplePipeline)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	var before struct {
+		ID        string `json:"id"`
+		UpdatedAt string `json:"updatedAt"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &before); err != nil {
+		t.Fatal(err)
+	}
+	rec = serve(r, http.MethodPatch, "/pipelines/"+before.ID+"/defaults", `{"properties":{"in":"/videos"}}`)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("set: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = serve(r, http.MethodGet, "/pipelines/"+before.ID, "")
+	if !strings.Contains(rec.Body.String(), `"default":"/videos"`) ||
+		!strings.Contains(rec.Body.String(), `"updatedAt":"`+before.UpdatedAt+`"`) {
+		t.Errorf("get: %s", rec.Body.String())
+	}
+	rec = serve(r, http.MethodPatch, "/pipelines/"+before.ID+"/defaults", `{"properties":{"in":true}}`)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"/properties/in"`) {
+		t.Errorf("wrong type: got %d %s, want a 422 pointing at /properties/in", rec.Code, rec.Body.String())
+	}
+}
+
+// heldPreviews holds every preview until release is closed or its run is
+// stopped, then hands it to the pipelines module, so a stopped preview is
+// stored as canceled.
+type heldPreviews struct {
+	jobs.PipelineExecutor
+	release chan struct{}
+}
+
+func (h heldPreviews) Preview(ctx context.Context, runID, pipelineID string, props map[string]any, log *slog.Logger) error {
+	select {
+	case <-ctx.Done():
+	case <-h.release:
+	}
+	return h.PipelineExecutor.Preview(ctx, runID, pipelineID, props, log)
+}
+
+// waitRunStatus polls the run until it has the status.
+func waitRunStatus(t *testing.T, js *jobs.Service, id, status string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got, err := js.Run(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status == status {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("run did not end %s: %+v", status, got)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestPreviewPipeline previews a pipeline through the API: the Location names
+// the run, a second preview while the first is going is coalesced, a real run
+// goes alongside, the preview is readable once its run ended and only under
+// its pipeline, and it is no run of the pipeline.
+func TestPreviewPipeline(t *testing.T) {
+	doc := loadSpec(t)
+	release := make(chan struct{})
+	deps := newDepsWith(t, func(e jobs.PipelineExecutor) jobs.PipelineExecutor {
+		return heldPreviews{PipelineExecutor: e, release: release}
+	})
+	r := newTestRouter(t, deps, false)
+	const previewsSpec = "/pipelines/{pipelineId}/previews"
+	const previewSpec = "/pipelines/{pipelineId}/previews/{runId}"
+	rec := serve(r, http.MethodPost, "/pipelines", userExamplePipeline)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	other, err := deps.pipelines.Create(context.Background(), pipelines.Input{Name: "Other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/previews", `{"properties":{"in":"/videos"}}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("preview: %d %s", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodPost, previewsSpec, rec)
+	var run struct {
+		ID       string `json:"id"`
+		Job      string `json:"job"`
+		Pipeline string `json:"pipelineId"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &run); err != nil {
+		t.Fatal(err)
+	}
+	if run.Job != jobs.PreviewJob || run.Pipeline != p.ID {
+		t.Errorf("run = %+v", run)
+	}
+	if want := apiV0MountPrefix + "/job-runs/" + run.ID; rec.Header().Get("Location") != want {
+		t.Errorf("Location: got %q, want %q", rec.Header().Get("Location"), want)
+	}
+
+	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/previews", `{"properties":{"in":"/elsewhere"}}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), run.ID) {
+		t.Fatalf("second preview: got %d %s, want 200 with %s", rec.Code, rec.Body.String(), run.ID)
+	}
+	validateResponse(t, doc, http.MethodPost, previewsSpec, rec)
+
+	// a real run of the pipeline is not held up by its preview
+	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/runs", `{"properties":{"in":"/videos"}}`)
+	if rec.Code != http.StatusAccepted || strings.Contains(rec.Body.String(), run.ID) {
+		t.Fatalf("run: got %d %s, want 202 with a run of its own", rec.Code, rec.Body.String())
+	}
+
+	rec = serve(r, http.MethodGet, "/pipelines/"+p.ID+"/previews/"+run.ID, "")
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("before the end: got %d %s, want 404", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodGet, previewSpec, rec)
+	if !strings.Contains(rec.Body.String(), "preview "+run.ID+" of pipeline "+p.ID+" not found") {
+		t.Errorf("404 detail: %s", rec.Body.String())
+	}
+
+	close(release)
+	waitRunStatus(t, deps.jobs, run.ID, "complete")
+	rec = serve(r, http.MethodGet, "/pipelines/"+p.ID+"/previews/"+run.ID, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get: %d %s", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodGet, previewSpec, rec)
+	var got struct {
+		RunID      string `json:"runId"`
+		PipelineID string `json:"pipelineId"`
+		Status     string `json:"status"`
+		Inputs     []struct {
+			Path  string `json:"path"`
+			Media struct {
+				Tracks []struct {
+					Kind  string `json:"kind"`
+					Codec string `json:"codec"`
+				} `json:"tracks"`
+			} `json:"media"`
+		} `json:"inputs"`
+		Outputs []struct {
+			Path   string `json:"path"`
+			Source string `json:"source"`
+			Media  struct {
+				Container string `json:"container"`
+			} `json:"media"`
+		} `json:"outputs"`
+		InputsTotal  int  `json:"inputsTotal"`
+		OutputsTotal int  `json:"outputsTotal"`
+		Truncated    bool `json:"truncated"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.RunID != run.ID || got.PipelineID != p.ID || got.Status != "complete" || got.Truncated {
+		t.Errorf("preview = %s", rec.Body.String())
+	}
+	if len(got.Inputs) == 0 || got.InputsTotal != len(got.Inputs) || len(got.Inputs[0].Media.Tracks) == 0 {
+		t.Errorf("inputs = %+v, total %d", got.Inputs, got.InputsTotal)
+	}
+	// each input re-encoded in two qualities, each into two containers
+	if len(got.Outputs) != 4*len(got.Inputs) || got.OutputsTotal != len(got.Outputs) {
+		t.Errorf("outputs = %+v, total %d", got.Outputs, got.OutputsTotal)
+	}
+	found := false
+	for _, o := range got.Outputs {
+		if o.Path == "/out/movie.high.mp4" {
+			found = o.Source != "" && o.Media.Container == "mp4"
+		}
+	}
+	if !found {
+		t.Errorf("no /out/movie.high.mp4 with its source in %+v", got.Outputs)
+	}
+
+	// only under its own pipeline, and never one of the pipeline's runs
+	rec = serve(r, http.MethodGet, "/pipelines/"+other.ID+"/previews/"+run.ID, "")
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("under another pipeline: got %d, want 404", rec.Code)
+	}
+	rec = serve(r, http.MethodGet, "/pipelines/"+p.ID+"/runs", "")
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), run.ID) {
+		t.Errorf("runs: got %d %s, want no preview", rec.Code, rec.Body.String())
+	}
+	rec = serve(r, http.MethodGet, "/job-runs/"+run.ID, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"job":"pipeline-preview"`) {
+		t.Errorf("job run: got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestCanceledPreview checks a preview stopped while running is stored and
+// answered as canceled.
+func TestCanceledPreview(t *testing.T) {
+	doc := loadSpec(t)
+	deps := newDepsWith(t, func(e jobs.PipelineExecutor) jobs.PipelineExecutor {
+		return heldPreviews{PipelineExecutor: e, release: make(chan struct{})}
+	})
+	r := newTestRouter(t, deps, false)
+	ctx := context.Background()
+	p, err := deps.pipelines.Create(ctx, pipelines.Input{Name: "Held"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := serve(r, http.MethodPut, "/pipelines/"+p.ID, userExamplePipeline)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update: %d %s", rec.Code, rec.Body.String())
+	}
+	run, _, err := deps.jobs.RunPreview(ctx, p.ID, map[string]any{"in": "/videos"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitRunStatus(t, deps.jobs, run.ID, "running")
+	if rec := serve(r, http.MethodPost, "/job-runs/"+run.ID+"/cancel", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("cancel: %d %s", rec.Code, rec.Body.String())
+	}
+	waitRunStatus(t, deps.jobs, run.ID, "canceled")
+	rec = serve(r, http.MethodGet, "/pipelines/"+p.ID+"/previews/"+run.ID, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"canceled"`) {
+		t.Fatalf("get: got %d %s, want 200 canceled", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodGet, "/pipelines/{pipelineId}/previews/{runId}", rec)
+}

@@ -1,0 +1,142 @@
+package flowgraph
+
+import (
+	"context"
+	"testing"
+)
+
+type items = []string
+
+func emit(context.Context, NodeContext) ([]items, error)               { return nil, nil }
+func process(_ context.Context, _ NodeContext, i items) (items, error) { return i, nil }
+func consume(context.Context, NodeContext, items) error                { return nil }
+func stream(name, typ string) Port                                     { return Port{Name: name, Type: typ, Stream: true} }
+func srcType() NodeType[items] {
+	return NodeType[items]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")}, Emit: emit}
+}
+
+func testTypes() []NodeType[items] {
+	return []NodeType[items]{
+		{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")}, Emit: emit,
+			Settings: []Setting{
+				{Name: "n", Kind: KindNumber},
+				{Name: "mode", Kind: KindSelect, Options: []string{"a", "b"}},
+				{Name: "list", Kind: KindTextList},
+				{Name: "req", Kind: KindText, Required: true},
+				{Name: "flag", Kind: KindBool},
+				{Name: "p", Kind: KindPath},
+			}},
+		{ID: "step", Role: RoleTransform, Inputs: []Port{stream("x", "x")}, Outputs: []Port{stream("x", "x")}, Process: process},
+		{ID: "sink", Role: RoleSink, Inputs: []Port{stream("x", "x"), {Name: "dir", Type: "path"}}, Consume: consume},
+		PropertyNodeType[items]("prop.path", "Folder", Path),
+		{ID: "other", Role: RoleTransform, Inputs: []Port{stream("y", "y")}, Outputs: []Port{stream("y", "y")}, Process: process},
+	}
+}
+
+func testRegistry(t *testing.T) *Registry[items] {
+	t.Helper()
+	r, err := NewRegistry(testTypes()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestRegistryRejects(t *testing.T) {
+	cases := map[string][]NodeType[items]{
+		"duplicate id":          {srcType(), srcType()},
+		"empty id":              {{Role: RoleProperty}},
+		"source without emit":   {{ID: "a", Role: RoleSource}},
+		"transform with emit":   {{ID: "a", Role: RoleTransform, Process: process, Emit: emit}},
+		"sink with process":     {{ID: "a", Role: RoleSink, Process: process}},
+		"property with consume": {{ID: "a", Role: RoleProperty, Consume: consume}},
+		"unknown role":          {{ID: "a", Role: "weird"}},
+		"two stream inputs": {{ID: "a", Role: RoleSink, Consume: consume,
+			Inputs: []Port{stream("a", "x"), stream("b", "x")}}},
+		"two stream outputs": {{ID: "a", Role: RoleSource, Emit: emit,
+			Outputs: []Port{stream("a", "x"), stream("b", "x")}}},
+		"value output on source": {{ID: "a", Role: RoleSource, Emit: emit,
+			Outputs: []Port{{Name: "v", Type: "text"}}}},
+		"bad value input type": {{ID: "a", Role: RoleSink, Consume: consume,
+			Inputs: []Port{{Name: "v", Type: "file"}}}},
+		"bad value output type": {{ID: "a", Role: RoleProperty,
+			Outputs: []Port{{Name: "v", Type: "file"}}}},
+	}
+	for name, types := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := NewRegistry(types...); err == nil {
+				t.Fatal("expected an error")
+			}
+		})
+	}
+}
+
+func TestRegistryLookup(t *testing.T) {
+	r := testRegistry(t)
+	got := r.Types()
+	if len(got) != 5 || got[0].ID != "src" || got[4].ID != "other" {
+		t.Fatalf("unexpected order: %v", got)
+	}
+	if tp, ok := r.Type("prop.path"); !ok || tp.Role != RoleProperty {
+		t.Fatalf("prop.path not found: %v %v", tp, ok)
+	}
+	if _, ok := r.Type("nope"); ok {
+		t.Fatal("unexpected type")
+	}
+}
+
+func TestPropertyNodeType(t *testing.T) {
+	nt := PropertyNodeType[items]("property", "Property", Number)
+	if nt.Role != RoleProperty || len(nt.Inputs) != 0 || len(nt.Outputs) != 1 {
+		t.Fatalf("bad shape: %+v", nt)
+	}
+	if o := nt.Outputs[0]; o.Name != "value" || o.Type != "number" || o.Stream {
+		t.Fatalf("bad output: %+v", o)
+	}
+	if len(nt.Settings) != 3 || nt.Settings[0].Name != "name" || !nt.Settings[0].Required ||
+		nt.Settings[1].Name != PropertyTypeSetting || nt.Settings[1].Kind != KindSelect || nt.Settings[1].Default != "number" ||
+		nt.Settings[2].Name != "default" || nt.Settings[2].Kind != KindValue || nt.Settings[2].Required {
+		t.Fatalf("bad settings: %+v", nt.Settings)
+	}
+}
+
+func TestPropertyType(t *testing.T) {
+	nt := PropertyNodeType[items]("property", "Property", Path)
+	cases := map[string]struct {
+		settings map[string]any
+		want     ValueType
+	}{
+		"setting wins":         {map[string]any{"type": "bool"}, Bool},
+		"unset uses default":   {nil, Path},
+		"invalid uses default": {map[string]any{"type": "file"}, Path},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := propertyType(nt, Node{Settings: tc.settings}); got != tc.want {
+				t.Fatalf("got %s, want %s", got, tc.want)
+			}
+		})
+	}
+	custom := NodeType[items]{Role: RoleProperty, Outputs: []Port{{Name: "v", Type: "number"}}}
+	if got := propertyType(custom, Node{}); got != Number {
+		t.Fatalf("custom property: got %s", got)
+	}
+	if got := propertyType(NodeType[items]{Role: RoleProperty}, Node{}); got != Text {
+		t.Fatalf("bare property: got %s", got)
+	}
+}
+
+func TestRegistryPropertyType(t *testing.T) {
+	r := testRegistry(t)
+	if vt, ok := r.PropertyType(Node{Type: "prop.path", Settings: map[string]any{"type": "number"}}); !ok || vt != Number {
+		t.Fatalf("typed property: got %s %t", vt, ok)
+	}
+	if vt, ok := r.PropertyType(Node{Type: "prop.path"}); !ok || vt != Path {
+		t.Fatalf("untyped property: got %s %t", vt, ok)
+	}
+	for _, typ := range []string{"src", "nope"} {
+		if _, ok := r.PropertyType(Node{Type: typ}); ok {
+			t.Fatalf("%s: reported as a property", typ)
+		}
+	}
+}

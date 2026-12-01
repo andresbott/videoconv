@@ -1,0 +1,450 @@
+import { describe, expect, it } from 'vitest'
+import {
+    canConnect,
+    copyName,
+    displayValue,
+    fittingEdges,
+    fromFlow,
+    groupByCategory,
+    newNode,
+    nodeFields,
+    nodeTitle,
+    outputsOf,
+    problemsByElement,
+    propertiesOf,
+    propertiesOfRunErrors,
+    scheduleWarnings,
+    propertyType,
+    runErrorsByProperty,
+    toFlow
+} from '@/lib/pipelines'
+import type { NodeType } from '@/lib/api/types'
+import { nodeTypes, userExample } from './pipelineFixtures'
+
+function typeOf(id: string): NodeType {
+    const t = nodeTypes.find((x) => x.id === id)
+    if (!t) throw new Error(`no type ${id}`)
+    return t
+}
+
+describe('toFlow / fromFlow', () => {
+    it('toFlow then fromFlow round-trips the user example', () => {
+        const g = userExample()
+        const flow = toFlow(g)
+        expect(flow.nodes).toHaveLength(9)
+        expect(flow.nodes[1]).toEqual({
+            id: 'load',
+            type: 'pipeline',
+            position: { x: 200, y: 0 },
+            data: {
+                nodeType: 'mock.load_folder',
+                settings: { files: ['a.mkv', 'b.mkv'] },
+                inputs: { folder: '/old' }
+            }
+        })
+        expect(flow.edges[0]).toEqual({
+            id: 'e1',
+            source: 'prop',
+            sourceHandle: 'value',
+            target: 'load',
+            targetHandle: 'folder'
+        })
+
+        const back = fromFlow(flow.nodes, flow.edges)
+        // Load's folder is wired, so its stale inline value goes; the rest is equal.
+        const want = userExample()
+        want.nodes[1]!.inputs = {}
+        expect(back).toEqual(want)
+    })
+
+    it('fromFlow keeps only the graph fields of what Vue Flow hands back', () => {
+        const { nodes, edges } = toFlow(userExample())
+        const graphNodes = nodes.map((n) => ({ ...n, selected: true, dimensions: { width: 1 } }))
+        const graphEdges = edges.map((e) => ({ ...e, class: 'edge-file', animated: false }))
+        expect(fromFlow(graphNodes, graphEdges).nodes[0]).toEqual({
+            id: 'prop',
+            type: 'property',
+            position: { x: 0, y: 0 },
+            settings: { name: 'in', type: 'path' },
+            inputs: {}
+        })
+        expect(fromFlow(graphNodes, graphEdges).edges[0]).toEqual({
+            id: 'e1',
+            from: { node: 'prop', port: 'value' },
+            to: { node: 'load', port: 'folder' }
+        })
+    })
+
+    it('fromFlow drops edges whose node is gone', () => {
+        const { nodes, edges } = toFlow(userExample())
+        const g = fromFlow(
+            nodes.filter((n) => n.id !== 'high'),
+            edges
+        )
+        expect(g.version).toBe(1)
+        expect(g.edges.map((e) => e.id)).toEqual(['e1', 'e3', 'e6', 'e7', 'e8', 'e9', 'e10', 'e11'])
+    })
+
+    it('fromFlow drops inline values on wired ports', () => {
+        const { nodes, edges } = toFlow(userExample())
+        const g = fromFlow(nodes, edges)
+        expect(g.nodes.find((n) => n.id === 'load')!.inputs).toEqual({})
+        // Save's folder is not wired: its inline value stays.
+        expect(g.nodes.find((n) => n.id === 'save')!.inputs).toEqual({ folder: '/out' })
+        // Unwire Load's folder: its inline value is kept again.
+        const g2 = fromFlow(
+            nodes,
+            edges.filter((e) => e.id !== 'e1')
+        )
+        expect(g2.nodes.find((n) => n.id === 'load')!.inputs).toEqual({ folder: '/old' })
+    })
+
+    it('fromFlow rounds positions', () => {
+        const { nodes, edges } = toFlow(userExample())
+        nodes[0]!.position = { x: 10.4, y: -3.6 }
+        expect(fromFlow(nodes, edges).nodes[0]!.position).toEqual({ x: 10, y: -4 })
+    })
+})
+
+describe('canConnect', () => {
+    const { nodes, edges } = toFlow(userExample())
+    const c = (source: string, sourceHandle: string, target: string, targetHandle: string) =>
+        canConnect(nodeTypes, nodes, edges, { source, sourceHandle, target, targetHandle })
+
+    it('accepts file → file', () => {
+        expect(c('load', 'files', 'save', 'in')).toBe(true)
+    })
+
+    it('rejects path → file', () => {
+        expect(c('prop', 'value', 'high', 'in')).toBe(false)
+    })
+
+    it('rejects input → input', () => {
+        expect(c('high', 'in', 'low', 'in')).toBe(false)
+    })
+
+    it('rejects output → output', () => {
+        expect(c('high', 'out', 'low', 'out')).toBe(false)
+    })
+
+    it('rejects a second wire into a value input', () => {
+        const { nodes: n2 } = toFlow({
+            ...userExample(),
+            nodes: [
+                ...userExample().nodes,
+                {
+                    id: 'prop2',
+                    type: 'property',
+                    position: { x: 0, y: 0 },
+                    settings: { name: 'other', type: 'path' },
+                    inputs: {}
+                }
+            ]
+        })
+        expect(
+            canConnect(nodeTypes, n2, edges, {
+                source: 'prop2',
+                sourceHandle: 'value',
+                target: 'load',
+                targetHandle: 'folder'
+            })
+        ).toBe(false)
+        // Save's folder is free.
+        expect(
+            canConnect(nodeTypes, n2, edges, {
+                source: 'prop2',
+                sourceHandle: 'value',
+                target: 'save',
+                targetHandle: 'folder'
+            })
+        ).toBe(true)
+    })
+
+    it('accepts a second wire into a stream input (join)', () => {
+        expect(c('load', 'files', 'save', 'in')).toBe(true)
+        expect(edges.filter((e) => e.target === 'save' && e.targetHandle === 'in')).toHaveLength(4)
+    })
+
+    it('rejects a self-loop', () => {
+        expect(c('high', 'out', 'high', 'in')).toBe(false)
+    })
+
+    it('rejects a wire that already exists', () => {
+        expect(c('load', 'files', 'high', 'in')).toBe(false)
+    })
+
+    it('accepts an edge already on the canvas, even a bad one', () => {
+        // Vue Flow re-checks every edge it is handed, the new one included.
+        const e1 = edges[0]!
+        expect(canConnect(nodeTypes, nodes, edges, e1)).toBe(true)
+        const bad = {
+            id: 'bad',
+            source: 'prop',
+            sourceHandle: 'value',
+            target: 'high',
+            targetHandle: 'in'
+        }
+        expect(canConnect(nodeTypes, nodes, [...edges, bad], bad)).toBe(true)
+        // the same wire, not yet on the canvas, is refused
+        expect(canConnect(nodeTypes, nodes, edges, bad)).toBe(false)
+    })
+
+    it('rejects unknown nodes, types and ports', () => {
+        expect(c('nope', 'files', 'high', 'in')).toBe(false)
+        expect(c('load', 'nope', 'h-mp4', 'in')).toBe(false)
+        expect(c('load', 'files', 'h-mp4', 'nope')).toBe(false)
+        expect(
+            canConnect([], nodes, edges, {
+                source: 'load',
+                sourceHandle: 'files',
+                target: 'save',
+                targetHandle: 'in'
+            })
+        ).toBe(false)
+        expect(
+            canConnect(nodeTypes, nodes, edges, {
+                source: 'load',
+                sourceHandle: null,
+                target: 'save',
+                targetHandle: 'in'
+            })
+        ).toBe(false)
+    })
+})
+
+describe('newNode', () => {
+    it('fills defaults and unique property names', () => {
+        const load = newNode(typeOf('mock.load_folder'), { x: 5, y: 6 })
+        expect(load.id).toMatch(/^[0-9a-f-]{36}$/)
+        expect(load.type).toBe('pipeline')
+        expect(load.position).toEqual({ x: 5, y: 6 })
+        expect(load.data).toEqual({
+            nodeType: 'mock.load_folder',
+            settings: { files: ['movie.mkv'] },
+            inputs: {}
+        })
+        // the default is copied, not shared with the catalogue
+        ;(load.data.settings.files as string[]).push('x.mkv')
+        expect(typeOf('mock.load_folder').settings[0]!.default).toEqual(['movie.mkv'])
+
+        expect(newNode(typeOf('mock.reencode'), { x: 0, y: 0 }).data.settings).toEqual({
+            quality: 'high',
+            tag: ''
+        })
+
+        const f1 = newNode(typeOf('property'), { x: 0, y: 0 })
+        expect(f1.data.settings).toEqual({ name: 'property', type: 'text' })
+        const f2 = newNode(typeOf('property'), { x: 0, y: 0 }, [load, f1])
+        expect(f2.data.settings).toEqual({ name: 'property2', type: 'text' })
+        const f3 = newNode(typeOf('property'), { x: 0, y: 0 }, [f1, f2])
+        expect(f3.data.settings.name).toBe('property3')
+        expect(f2.id).not.toBe(f1.id)
+    })
+})
+
+describe('problemsByElement', () => {
+    it('maps pointers to ids', () => {
+        const g = userExample()
+        const got = problemsByElement(
+            [
+                { pointer: '/graph/nodes/3', detail: 'a' },
+                { pointer: '/graph/nodes/3/settings/name', detail: 'b' },
+                { pointer: '/graph/nodes/1/inputs/folder', detail: 'c' },
+                { pointer: '/graph/edges/2', detail: 'd' },
+                { pointer: '/graph', detail: 'e' },
+                { pointer: '/graph/nodes/99/type', detail: 'f' },
+                { pointer: '/graph/nodes', detail: 'g' }
+            ],
+            g
+        )
+        expect(got).toEqual({
+            nodes: { low: ['a', 'b'], load: ['c'] },
+            edges: { e3: ['d'] },
+            graph: ['e', 'f', 'g']
+        })
+    })
+
+    it('is empty without problems', () => {
+        expect(problemsByElement([], userExample())).toEqual({ nodes: {}, edges: {}, graph: [] })
+    })
+})
+
+describe('nodeTitle', () => {
+    it('adds the key setting to the label', () => {
+        expect(nodeTitle(typeOf('mock.reencode'), { quality: 'high' })).toBe('Re-encode · high')
+        expect(nodeTitle(typeOf('mock.container'), { container: 'mkv' })).toBe('Container · mkv')
+        expect(nodeTitle(typeOf('property'), { name: 'in' })).toBe('Property · in')
+        expect(nodeTitle(typeOf('mock.save_folder'), {})).toBe('Save to folder')
+        expect(nodeTitle(undefined, {}, 'gone.type')).toBe('gone.type')
+    })
+})
+
+describe('groupByCategory', () => {
+    it('keeps the catalogue order of categories and types', () => {
+        expect(
+            groupByCategory(nodeTypes).map((g) => [g.category, g.types.map((t) => t.id)])
+        ).toEqual([
+            ['Properties', ['property']],
+            ['Sources', ['mock.load_folder']],
+            ['Video', ['mock.reencode', 'mock.container']],
+            ['Outputs', ['mock.save_folder']]
+        ])
+    })
+})
+
+describe('property types', () => {
+    const prop = typeOf('property')
+
+    it('types a property by its type setting, else the setting default', () => {
+        expect(propertyType(prop, { type: 'number' })).toBe('number')
+        expect(propertyType(prop, {})).toBe('text')
+        expect(propertyType(prop, { type: 'file' })).toBe('text')
+        expect(outputsOf(prop, { type: 'bool' })[0]!.type).toBe('bool')
+        // other nodes keep their ports
+        expect(outputsOf(typeOf('mock.reencode'), {})).toBe(typeOf('mock.reencode').outputs)
+    })
+
+    it('lets canConnect follow the chosen type', () => {
+        const { nodes, edges } = toFlow(userExample())
+        const unwired = edges.filter((e) => e.id !== 'e1')
+        const wire = {
+            source: 'prop',
+            sourceHandle: 'value',
+            target: 'load',
+            targetHandle: 'folder'
+        }
+        expect(canConnect(nodeTypes, nodes, unwired, wire)).toBe(true)
+        nodes[0]!.data.settings = { name: 'in', type: 'number' }
+        expect(canConnect(nodeTypes, nodes, unwired, wire)).toBe(false)
+    })
+
+    it('drops the wires a type change breaks', () => {
+        const { nodes, edges } = toFlow(userExample())
+        expect(fittingEdges(nodeTypes, nodes, edges)).toHaveLength(edges.length)
+        nodes[0]!.data.settings = { name: 'in', type: 'text' }
+        expect(fittingEdges(nodeTypes, nodes, edges).map((e) => e.id)).not.toContain('e1')
+        expect(fittingEdges(nodeTypes, nodes, edges)).toHaveLength(edges.length - 1)
+    })
+})
+
+describe('propertiesOf', () => {
+    it('lists named properties with their type and a fitting default', () => {
+        const g = userExample()
+        g.nodes.push(
+            {
+                id: 'n',
+                type: 'property',
+                position: { x: 0, y: 0 },
+                settings: { name: 'n', type: 'number', default: 3 },
+                inputs: {}
+            },
+            {
+                id: 'bad',
+                type: 'property',
+                position: { x: 0, y: 0 },
+                settings: { name: 'b', type: 'bool', default: 'x' },
+                inputs: {}
+            },
+            { id: 'anon', type: 'property', position: { x: 0, y: 0 }, settings: {}, inputs: {} }
+        )
+        expect(propertiesOf(g, nodeTypes)).toEqual([
+            { name: 'in', type: 'path' },
+            { name: 'n', type: 'number', default: 3 },
+            { name: 'b', type: 'bool' }
+        ])
+    })
+})
+
+describe('scheduleWarnings', () => {
+    function withCount(def: unknown) {
+        const g = userExample()
+        g.nodes.push({
+            id: 'n',
+            type: 'property',
+            position: { x: 0, y: 0 },
+            settings: { name: 'count', type: 'number', default: def },
+            inputs: {}
+        })
+        return g
+    }
+
+    it('names each property with no saved value', () => {
+        expect(scheduleWarnings({ valid: true, graph: withCount(undefined) }, nodeTypes)).toEqual([
+            'in has no saved value; scheduled runs will fail until it has one.',
+            'count has no saved value; scheduled runs will fail until it has one.'
+        ])
+    })
+
+    it('names a property whose saved value has the wrong type apart', () => {
+        expect(scheduleWarnings({ valid: true, graph: withCount('x') }, nodeTypes)).toEqual([
+            'in has no saved value; scheduled runs will fail until it has one.',
+            'count has a saved value of the wrong type; scheduled runs will fail until it is fixed.'
+        ])
+    })
+
+    it('says first that an invalid pipeline fails', () => {
+        expect(scheduleWarnings({ valid: false, graph: withCount(2) }, nodeTypes)).toEqual([
+            'This pipeline has problems; scheduled runs will fail until you fix them.',
+            'in has no saved value; scheduled runs will fail until it has one.'
+        ])
+    })
+
+    it('is empty when every property has a saved value', () => {
+        const g = withCount(2)
+        g.nodes = g.nodes.map((n) =>
+            n.settings.name === 'in' ? { ...n, settings: { ...n.settings, default: '/v' } } : n
+        )
+        expect(scheduleWarnings({ valid: true, graph: g }, nodeTypes)).toEqual([])
+    })
+})
+
+describe('run errors by property', () => {
+    it('decodes the property names and leaves other fields out', () => {
+        expect(
+            runErrorsByProperty({ 'properties/a~1b': 'x', 'properties/c~0d': 'y', name: 'z' })
+        ).toEqual({ 'a/b': 'x', 'c~d': 'y' })
+    })
+
+    it('keeps the server’s order, even for names that look like numbers', () => {
+        expect(propertiesOfRunErrors({ 'properties/b': 'x', 'properties/2': 'y' })).toEqual([
+            'b',
+            '2'
+        ])
+    })
+})
+
+describe('copyName', () => {
+    it('finds a free copy name', () => {
+        expect(copyName('A', ['A'])).toBe('A (copy)')
+        expect(copyName('A', ['A', 'A (copy)', 'A (copy 2)'])).toBe('A (copy 3)')
+    })
+})
+
+describe('nodeFields', () => {
+    it('shows settings, the property type and value inputs read only', () => {
+        expect(
+            nodeFields(typeOf('property'), {
+                nodeType: 'property',
+                settings: { name: 'in', type: 'path' },
+                inputs: {}
+            })
+        ).toEqual([
+            { label: 'Name', value: 'in' },
+            { label: 'Type', value: 'Folder' },
+            { label: 'Default', value: '—' }
+        ])
+        const save = { nodeType: 'mock.save_folder', settings: {}, inputs: { folder: '/out' } }
+        expect(nodeFields(typeOf('mock.save_folder'), save)).toEqual([
+            { label: 'Pattern', value: '{name}{tags}.{ext}' },
+            { label: 'Folder', value: '/out' }
+        ])
+        expect(
+            nodeFields(typeOf('mock.save_folder'), save, { folder: 'Property · in' })[1]
+        ).toEqual({
+            label: 'Folder',
+            value: '← Property · in'
+        })
+        expect(displayValue(['a', 'b'])).toBe('a, b')
+        expect(displayValue(false)).toBe('Off')
+    })
+})

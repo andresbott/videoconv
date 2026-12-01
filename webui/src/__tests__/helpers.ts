@@ -1,0 +1,119 @@
+import { mount, flushPromises } from '@vue/test-utils'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import PrimeVue from 'primevue/config'
+import ToastService from 'primevue/toastservice'
+import ConfirmationService from 'primevue/confirmationservice'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import type { Component } from 'vue'
+
+/** An axios-shaped error carrying a problem+json response. */
+export function problem(status: number, body: Record<string, unknown> = {}) {
+    return Object.assign(new Error(`status ${status}`), {
+        response: { status, data: { status, title: 'Problem', ...body } }
+    })
+}
+
+/** Options of mountWithApp: a route component by route name, and the path to start at. */
+export interface MountOptions {
+    views?: Record<string, Component>
+    path?: string
+}
+
+/**
+ * Mounts a component with the app's plugins: PrimeVue, a fresh query client and a router.
+ * `opts.views` replaces the placeholder component of named routes, so a host
+ * rendering <RouterView> shows the real view at `opts.path`.
+ */
+export async function mountWithApp(
+    component: Component,
+    props: Record<string, unknown> = {},
+    opts: MountOptions = {}
+) {
+    const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [
+            { path: '/', name: 'home', component: { template: '<div />' } },
+            { path: '/settings', name: 'settings', redirect: '/settings/appearance' },
+            {
+                path: '/settings/appearance',
+                name: 'settings-appearance',
+                component: { template: '<div />' }
+            },
+            {
+                path: '/settings/profiles',
+                name: 'settings-profiles',
+                component: { template: '<div />' }
+            },
+            { path: '/pipelines/:id', name: 'pipeline', component: { template: '<div />' } },
+            {
+                path: '/pipelines/:id/edit',
+                name: 'pipeline-editor',
+                meta: { fullWidth: true },
+                component: { template: '<div />' }
+            },
+            { path: '/settings/jobs', name: 'settings-jobs', component: { template: '<div />' } },
+            { path: '/settings/about', name: 'settings-about', component: { template: '<div />' } }
+        ]
+    })
+    for (const [name, view] of Object.entries(opts.views ?? {})) {
+        const record = router.getRoutes().find((r) => r.name === name)
+        if (!record) throw new Error(`no route ${name}`)
+        // Adding a route under an existing name replaces it.
+        router.addRoute({ path: record.path, name, meta: record.meta, component: view })
+    }
+    if (opts.path) {
+        await router.push(opts.path)
+        await router.isReady()
+    }
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = mount(component, {
+        props,
+        global: {
+            plugins: [
+                PrimeVue,
+                ToastService,
+                ConfirmationService,
+                router,
+                [VueQueryPlugin, { queryClient }]
+            ]
+        }
+    })
+    await flushPromises()
+    return wrapper
+}
+
+/** A fake DataTransfer: jsdom has none. `data` holds what the drag carries, by type. */
+export function fakeDataTransfer(data: Record<string, string> = {}) {
+    return {
+        data,
+        get types() {
+            return Object.keys(this.data)
+        },
+        dropEffect: 'none',
+        effectAllowed: 'all',
+        setData(type: string, value: string) {
+            this.data[type] = value
+        },
+        getData(type: string) {
+            return this.data[type] ?? ''
+        }
+    }
+}
+
+/**
+ * Dispatches a drag event on el: jsdom has no DragEvent, so it is a plain
+ * cancelable Event carrying a dataTransfer and the pointer's clientY.
+ * Returns the event, to check whether a handler took the drop (defaultPrevented).
+ */
+export function dispatchDrag(
+    el: Element,
+    type: string,
+    dataTransfer: ReturnType<typeof fakeDataTransfer>,
+    clientY = 0
+) {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'dataTransfer', { value: dataTransfer })
+    Object.defineProperty(event, 'clientY', { value: clientY })
+    el.dispatchEvent(event)
+    return event
+}

@@ -1,0 +1,54 @@
+# videoconv server configuration (package defaults).
+#
+# Loaded from /etc/videoconv/config.yaml (the systemd unit passes it explicitly).
+# Every value can also be set via environment variables prefixed with VIDEOCONV_
+# (e.g. VIDEOCONV_SERVER_PORT=8090), which take precedence over this file; for the
+# service, set them with `systemctl edit videoconv.service` (Environment=...).
+#
+# This file is marked as a dpkg conffile: your edits survive package upgrades.
+# Every key is documented in the sample config of the repository (zarf/config.yaml).
+
+Server:
+  Port: 8080
+  # Localhost only: the API has no authentication. Put a reverse proxy
+  # (nginx/Traefik/Caddy, optionally with Authelia) on the same host in front of
+  # it; do not bind a public interface.
+  BindIp: "127.0.0.1"
+  # The co-located proxy: the request log takes the client ip from its
+  # X-Forwarded-For. Empty logs the proxy's address (it trusts no one).
+  TrustedProxies:
+    - "127.0.0.1"
+    - "::1"
+
+# Observability endpoints (metrics, health, ready). Off by default; when enabled,
+# keep it off the public interface.
+Observability:
+  Enabled: false
+  Port: 9090
+  BindIp: "127.0.0.1"
+
+# The database lives under /var/lib/videoconv, owned by the videoconv user.
+DB:
+  Type: "sqlite"
+  Sqlite:
+    Path: "/var/lib/videoconv/sqlite/videoconv.db"
+
+# Background jobs: one log file per run, next to the database.
+Jobs:
+  LogDir: "/var/lib/videoconv/job-logs"
+
+# Folders the web UI's folder picker may browse, with everything below them.
+# Unset or empty means the home folder of the videoconv user; list your media
+# folders here, e.g. ["/srv/media"].
+# WARNING: there is no authentication, so anyone who can reach the port can
+# list every folder under the roots, including dot-folders by direct path;
+# narrow Roots on shared networks.
+# Disabled: true turns browsing off (no folder is listed; paths can still be
+# typed), also through VIDEOCONV_FILES_DISABLED=true.
+Files:
+  Roots: []
+  # Disabled: true
+
+Env:
+  LogLevel: "info"
+  Production: true

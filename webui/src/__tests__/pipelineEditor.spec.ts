@@ -1,0 +1,482 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
+import { defineComponent, h } from 'vue'
+import { RouterView } from 'vue-router'
+import Toast from 'primevue/toast'
+import ConfirmDialog from 'primevue/confirmdialog'
+import PipelineEditorView from '@/views/PipelineEditorView.vue'
+import type { Pipeline } from '@/lib/api/types'
+import * as api from '@/lib/api/api'
+import { fromFlow, toFlow } from '@/lib/pipelines'
+import { mountWithApp, problem } from './helpers'
+import { nodeTypes, userExample } from './pipelineFixtures'
+
+vi.mock('@/lib/api/api')
+
+// Vue Flow needs layout and pointer APIs jsdom lacks. The stub renders the
+// custom node slot for each node, and the default slot.
+vi.mock('@vue-flow/core', async () => {
+    const { defineComponent, h } = await import('vue')
+    const VueFlow = defineComponent({
+        name: 'VueFlow',
+        props: { nodes: { type: Array, default: () => [] }, edges: Array },
+        emits: [
+            'update:nodes',
+            'update:edges',
+            'connect',
+            'node-click',
+            'node-double-click',
+            'pane-click',
+            'init'
+        ],
+        setup(props, { slots }) {
+            return () =>
+                h('div', { 'data-test': 'vue-flow' }, [
+                    ...(props.nodes as { id: string; type: string; data: unknown }[]).map((n) =>
+                        h(
+                            'div',
+                            { key: n.id, 'data-node': n.id },
+                            slots[`node-${n.type}`]?.({
+                                id: n.id,
+                                type: n.type,
+                                data: n.data,
+                                selected: false
+                            })
+                        )
+                    ),
+                    slots.default?.()
+                ])
+        }
+    })
+    const Handle = defineComponent({
+        props: { id: String, type: String, position: String },
+        setup: (p) => () => h('span', { 'data-handle': `${p.type}:${p.id}` })
+    })
+    return {
+        VueFlow,
+        Handle,
+        Position: { Left: 'left', Right: 'right', Top: 'top', Bottom: 'bottom' },
+        ConnectionMode: { Strict: 'strict', Loose: 'loose' }
+    }
+})
+
+function pipeline(over: Partial<Pipeline> = {}): Pipeline {
+    return {
+        id: 'p1',
+        name: 'Example',
+        description: 'Four outputs',
+        graph: userExample(),
+        valid: true,
+        problems: [],
+        createdAt: '2026-11-30T10:00:00Z',
+        updatedAt: '2026-11-30T10:00:00Z',
+        ...over
+    }
+}
+
+const Host = defineComponent({
+    render: () => [h(RouterView), h(Toast), h(ConfirmDialog)]
+})
+
+function mountEditor() {
+    return mountWithApp(
+        Host,
+        {},
+        { views: { 'pipeline-editor': PipelineEditorView }, path: '/pipelines/p1/edit' }
+    )
+}
+
+// The edit dialog is teleported to the body.
+function typeIn(selector: string, value: string) {
+    const input = document.body.querySelector<HTMLInputElement>(selector)
+    if (!input) throw new Error(`no input ${selector}`)
+    input.value = value
+    input.dispatchEvent(new Event('input'))
+}
+
+function clickIn(selector: string) {
+    const el = document.body.querySelector<HTMLElement>(selector)
+    if (!el) throw new Error(`no element ${selector}`)
+    el.click()
+}
+
+async function type(w: VueWrapper, selector: string, value: string) {
+    await w.find(selector).setValue(value)
+    await flushPromises()
+}
+
+describe('Pipeline editor', () => {
+    beforeEach(() => {
+        vi.resetAllMocks()
+        document.body.innerHTML = ''
+        vi.mocked(api.listNodeTypes).mockResolvedValue(nodeTypes)
+        vi.mocked(api.getPipeline).mockResolvedValue(pipeline())
+    })
+
+    it('shows the palette grouped by category', async () => {
+        const w = await mountEditor()
+        const groups = w.findAll('[data-test="palette-group"]')
+        expect(groups.map((g) => g.find('h3').text())).toEqual([
+            'Properties',
+            'Sources',
+            'Video',
+            'Outputs'
+        ])
+        expect(groups[0]!.text()).toContain('Property')
+        expect(groups[1]!.text()).toContain('Load videos from folder')
+        expect(groups[2]!.text()).toContain('Re-encode')
+        expect(groups[2]!.text()).toContain('Container')
+        expect(groups[3]!.text()).toContain('Save to folder')
+        expect(w.findAll('[data-test^="palette-item-"]')).toHaveLength(5)
+    })
+
+    it('loads the pipeline into the header and the canvas', async () => {
+        const w = await mountEditor()
+        expect(api.getPipeline).toHaveBeenCalledWith('p1')
+        expect((w.find('[data-test="pipeline-name"]').element as HTMLInputElement).value).toBe(
+            'Example'
+        )
+        expect(w.findAll('[data-node]')).toHaveLength(9)
+        expect(w.find('[data-node="high"]').text()).toContain('Re-encode · high')
+        expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+    })
+
+    it('shows the inline value only of an unwired value input, read only', async () => {
+        const w = await mountEditor()
+        // Save's folder is unwired: the node shows its inline value as text.
+        const save = w.find('[data-node="save"] [data-test="inline-folder"]')
+        expect(save.exists()).toBe(true)
+        expect(save.element.tagName).toBe('SPAN')
+        expect(save.text()).toBe('/out')
+        // Load's folder is wired from the property: no field.
+        expect(w.find('[data-node="load"] [data-test="inline-folder"]').exists()).toBe(false)
+        expect(w.find('[data-node="load"] [data-handle="target:folder"]').exists()).toBe(true)
+    })
+
+    it('saves the graph from fromFlow', async () => {
+        vi.mocked(api.updatePipeline).mockResolvedValue(pipeline({ name: 'Renamed' }))
+        const w = await mountEditor()
+        await type(w, '[data-test="pipeline-name"]', 'Renamed')
+        expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+
+        await w.find('[data-test="pipeline-save"]').trigger('click')
+        await flushPromises()
+
+        const flow = toFlow(userExample())
+        expect(api.updatePipeline).toHaveBeenCalledWith('p1', {
+            name: 'Renamed',
+            description: 'Four outputs',
+            graph: fromFlow(flow.nodes, flow.edges)
+        })
+        expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+    })
+
+    it('shows the selected node read only on the right', async () => {
+        const w = await mountEditor()
+        w.findComponent({ name: 'VueFlow' }).vm.$emit('node-click', { node: { id: 'load' } })
+        await flushPromises()
+        const panel = w.find('[data-test="node-details"]')
+        expect(panel.text()).toContain('Load videos from folder')
+        expect(panel.find('[data-test="field-Files"]').text()).toBe('a.mkv, b.mkv')
+        // the folder comes from the property's wire
+        expect(panel.find('[data-test="field-Folder"]').text()).toBe('← Property · in')
+        expect(panel.find('input').exists()).toBe(false)
+    })
+
+    it('edits a node in the dialog from the panel’s Edit button', async () => {
+        vi.mocked(api.updatePipeline).mockResolvedValue(pipeline())
+        const w = await mountEditor()
+        w.findComponent({ name: 'VueFlow' }).vm.$emit('node-click', { node: { id: 'high' } })
+        await flushPromises()
+        await w.find('[data-test="node-edit"]').trigger('click')
+        await flushPromises()
+        typeIn('[data-test="node-edit-dialog"] [data-test="setting-tag"]', 'hq')
+        await flushPromises()
+        // nothing changes until Apply
+        expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+        clickIn('[data-test="node-edit-apply"]')
+        await flushPromises()
+        expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+        expect(w.find('[data-test="field-Tag"]').text()).toBe('hq')
+
+        await w.find('[data-test="pipeline-save"]').trigger('click')
+        await flushPromises()
+        const graph = vi.mocked(api.updatePipeline).mock.calls[0]![1].graph!
+        expect(graph.nodes.find((n) => n.id === 'high')!.settings).toEqual({
+            quality: 'high',
+            tag: 'hq'
+        })
+    })
+
+    it('edits a node’s inline values in the dialog opened by a double click', async () => {
+        vi.mocked(api.updatePipeline).mockResolvedValue(pipeline())
+        const w = await mountEditor()
+        w.findComponent({ name: 'VueFlow' }).vm.$emit('node-double-click', { node: { id: 'save' } })
+        await flushPromises()
+        typeIn('[data-test="node-edit-dialog"] [data-test="input-folder"]', '/elsewhere')
+        await flushPromises()
+        clickIn('[data-test="node-edit-apply"]')
+        await flushPromises()
+        expect(w.find('[data-node="save"] [data-test="inline-folder"]').text()).toBe('/elsewhere')
+
+        await w.find('[data-test="pipeline-save"]').trigger('click')
+        await flushPromises()
+        const graph = vi.mocked(api.updatePipeline).mock.calls[0]![1].graph!
+        expect(graph.nodes.find((n) => n.id === 'save')!.inputs).toEqual({ folder: '/elsewhere' })
+    })
+
+    it('drops the dialog’s changes on Cancel', async () => {
+        const w = await mountEditor()
+        w.findComponent({ name: 'VueFlow' }).vm.$emit('node-double-click', { node: { id: 'high' } })
+        await flushPromises()
+        typeIn('[data-test="node-edit-dialog"] [data-test="setting-tag"]', 'hq')
+        await flushPromises()
+        const cancel = Array.from(document.body.querySelectorAll<HTMLElement>('button')).find(
+            (b) => b.textContent?.trim() === 'Cancel'
+        )
+        cancel!.click()
+        await flushPromises()
+        expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+    })
+
+    it('adds a node from the palette', async () => {
+        const w = await mountEditor()
+        await w.find('[data-test="palette-item-property"]').trigger('click')
+        await flushPromises()
+        expect(w.findAll('[data-node]')).toHaveLength(10)
+        expect(w.text()).toContain('Property · property')
+        expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+    })
+
+    it('lists the problems and outlines their nodes', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(
+            pipeline({
+                valid: false,
+                problems: [
+                    { pointer: '/graph', detail: 'the graph has no sink' },
+                    { pointer: '/graph/nodes/8/inputs/folder', detail: 'folder is not set' },
+                    { pointer: '/graph/edges/0', detail: 'socket types differ' }
+                ]
+            })
+        )
+        const w = await mountEditor()
+        const panel = w.find('[data-test="problems"]')
+        expect(panel.text()).toContain('the graph has no sink')
+        expect(panel.text()).toContain('Save to folder')
+        expect(panel.text()).toContain('folder is not set')
+        expect(panel.text()).toContain('socket types differ')
+        expect(w.find('[data-node="save"] .pipeline-node').classes()).toContain('has-problem')
+        expect(w.find('[data-node="load"] .pipeline-node').classes()).not.toContain('has-problem')
+    })
+
+    it('shows a refused name under the field', async () => {
+        vi.mocked(api.updatePipeline).mockRejectedValue(
+            problem(422, {
+                detail: 'invalid pipeline',
+                errors: [{ pointer: '/name', detail: 'a pipeline with this name already exists' }]
+            })
+        )
+        const w = await mountEditor()
+        await w.find('[data-test="pipeline-save"]').trigger('click')
+        await flushPromises()
+        expect(w.find('[data-test="pipeline-name-error"]').text()).toContain(
+            'a pipeline with this name already exists'
+        )
+        expect(document.body.textContent).toContain('invalid pipeline')
+    })
+
+    it('drops the old graph when the route id changes', async () => {
+        let resolveB: (p: Pipeline) => void = () => {}
+        vi.mocked(api.getPipeline).mockImplementation((id: string) =>
+            id === 'p1'
+                ? Promise.resolve(pipeline())
+                : new Promise<Pipeline>((resolve) => (resolveB = resolve))
+        )
+        vi.mocked(api.updatePipeline).mockResolvedValue(pipeline())
+        const w = await mountEditor()
+        expect(w.findAll('[data-node]')).toHaveLength(9)
+
+        await w.vm.$router.push('/pipelines/p2/edit')
+        await flushPromises()
+        // p2 is still loading: nothing of p1 is left to edit or save.
+        expect(w.findAll('[data-node]')).toHaveLength(0)
+        expect(w.find('[data-test="pipeline-save"]').exists()).toBe(false)
+        expect(api.updatePipeline).not.toHaveBeenCalled()
+
+        resolveB(pipeline({ id: 'p2', name: 'Other', graph: { version: 1, nodes: [], edges: [] } }))
+        await flushPromises()
+        expect((w.find('[data-test="pipeline-name"]').element as HTMLInputElement).value).toBe(
+            'Other'
+        )
+        expect(w.findAll('[data-node]')).toHaveLength(0)
+    })
+
+    it('loads fresher data for the same pipeline while nothing is edited', async () => {
+        vi.mocked(api.updatePipeline).mockResolvedValue(pipeline())
+        const w = await mountEditor()
+        vi.mocked(api.getPipeline).mockResolvedValue(
+            pipeline({ name: 'Server side', updatedAt: '2026-11-30T11:00:00Z' })
+        )
+        // A save refetches the pipeline; the server now answers with a newer version.
+        await w.find('[data-test="pipeline-save"]').trigger('click')
+        await flushPromises()
+        expect((w.find('[data-test="pipeline-name"]').element as HTMLInputElement).value).toBe(
+            'Server side'
+        )
+    })
+
+    it('keeps the canvas when a refetch after a save differs only in key order', async () => {
+        // The server stores settings and inputs as maps and answers with sorted
+        // keys; a new property's settings are built as { type, name }.
+        // A running pipeline is polled every second, so refetches keep coming.
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        try {
+            const running = { lastRun: { id: 'r1', status: 'running' as const } }
+            vi.mocked(api.getPipeline).mockResolvedValue(pipeline(running))
+            let stored: Pipeline | undefined
+            const sorted = (r: Record<string, unknown>) =>
+                Object.fromEntries(Object.entries(r).sort(([a], [b]) => a.localeCompare(b)))
+            vi.mocked(api.updatePipeline).mockImplementation(async (_id, input) => {
+                const graph = {
+                    ...input.graph!,
+                    nodes: input.graph!.nodes.map((n) => ({
+                        ...n,
+                        settings: sorted(n.settings),
+                        inputs: sorted(n.inputs)
+                    }))
+                }
+                stored = pipeline({ ...running, ...input, graph })
+                vi.mocked(api.getPipeline).mockResolvedValue(stored)
+                return stored
+            })
+            const w = await mountEditor()
+            await w.find('[data-test="palette-item-property"]').trigger('click')
+            await flushPromises()
+            expect(w.find('[data-test="node-details"]').exists()).toBe(true)
+
+            await w.find('[data-test="pipeline-save"]').trigger('click')
+            await flushPromises()
+            // The run ends: the next poll brings the same graph, in the server's order.
+            vi.mocked(api.getPipeline).mockResolvedValue({
+                ...stored!,
+                lastRun: { id: 'r1', status: 'complete' }
+            })
+            await vi.advanceTimersByTimeAsync(1000)
+            await flushPromises()
+            expect(api.getPipeline).toHaveBeenCalledTimes(3)
+            expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+            // no reload: the new node is still selected
+            expect(w.find('[data-test="node-details"]').exists()).toBe(true)
+            expect(w.findAll('[data-node]')).toHaveLength(10)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('keeps the canvas and the unsaved changes when a refetch fails, with a notice', async () => {
+        // setTimeout too: a failed refetch is retried once, a second later.
+        vi.useFakeTimers({
+            toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval']
+        })
+        try {
+            const w = await mountEditor()
+            await type(w, '[data-test="pipeline-name"]', 'Renamed')
+            await w.find('[data-test="palette-item-property"]').trigger('click')
+            await flushPromises()
+            const canvas = w.find('[data-test="vue-flow"]').element
+            expect(w.find('[data-test="refresh-error"]').exists()).toBe(false)
+
+            vi.mocked(api.getPipeline).mockRejectedValue(
+                problem(500, { detail: 'database is locked' })
+            )
+            await vi.advanceTimersByTimeAsync(16000)
+            await flushPromises()
+            expect(api.getPipeline).toHaveBeenCalledTimes(3)
+            expect(w.find('[data-test="refresh-error"]').text()).toBe(
+                'Could not refresh this pipeline: database is locked'
+            )
+            // the same canvas, with the edits and the selection
+            expect(w.find('[data-test="vue-flow"]').element).toBe(canvas)
+            expect(w.findAll('[data-node]')).toHaveLength(10)
+            expect(w.find('[data-test="node-details"]').exists()).toBe(true)
+            expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+            expect((w.find('[data-test="pipeline-name"]').element as HTMLInputElement).value).toBe(
+                'Renamed'
+            )
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('says a pipeline that was deleted elsewhere no longer exists, keeping the canvas', async () => {
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        try {
+            const w = await mountEditor()
+            vi.mocked(api.getPipeline).mockRejectedValue(problem(404))
+            await vi.advanceTimersByTimeAsync(15000)
+            await flushPromises()
+            expect(w.find('[data-test="refresh-error"]').text()).toBe(
+                'This pipeline no longer exists.'
+            )
+            expect(w.findAll('[data-node]')).toHaveLength(9)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('stops polling a deleted pipeline and disables Save', async () => {
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        try {
+            const w = await mountEditor()
+            vi.mocked(api.getPipeline).mockRejectedValue(problem(404))
+            await vi.advanceTimersByTimeAsync(15000)
+            await flushPromises()
+            expect(api.getPipeline).toHaveBeenCalledTimes(2)
+            await vi.advanceTimersByTimeAsync(60000)
+            await flushPromises()
+            expect(api.getPipeline).toHaveBeenCalledTimes(2)
+            expect(w.find('[data-test="refresh-error"]').text()).toBe(
+                'This pipeline no longer exists.'
+            )
+            expect(w.find('[data-test="pipeline-save"]').attributes('disabled')).toBeDefined()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('shows the load error when the first load fails', async () => {
+        vi.mocked(api.getPipeline).mockRejectedValue(problem(404))
+        const w = await mountEditor()
+        expect(w.find('[data-test="load-error"]').text()).toBe('This pipeline does not exist.')
+        expect(w.find('[data-test="vue-flow"]').exists()).toBe(false)
+        expect(w.find('[data-test="refresh-error"]').exists()).toBe(false)
+    })
+
+    it('loads a default changed elsewhere, which keeps updatedAt, and saves it', async () => {
+        // A running pipeline is polled every second: the refetch brings the new default.
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        try {
+            const running = { lastRun: { id: 'r1', status: 'running' as const } }
+            vi.mocked(api.getPipeline).mockResolvedValue(pipeline(running))
+            vi.mocked(api.updatePipeline).mockImplementation(async (_id, input) =>
+                pipeline({ ...input })
+            )
+            const w = await mountEditor()
+            const changed = userExample()
+            const prop = changed.nodes.find((n) => n.id === 'prop')!
+            prop.settings = { ...prop.settings, default: '/videos' }
+            vi.mocked(api.getPipeline).mockResolvedValue(pipeline({ ...running, graph: changed }))
+            await vi.advanceTimersByTimeAsync(1000)
+            await flushPromises()
+            expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+
+            await type(w, '[data-test="pipeline-name"]', 'Renamed')
+            await w.find('[data-test="pipeline-save"]').trigger('click')
+            await flushPromises()
+            const sent = vi.mocked(api.updatePipeline).mock.calls[0][1]
+            expect(sent.graph!.nodes.find((n) => n.id === 'prop')!.settings.default).toBe('/videos')
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+})

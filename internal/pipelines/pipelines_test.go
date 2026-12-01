@@ -1,0 +1,420 @@
+package pipelines
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-bumbu/testdbs"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// TestMain prepares the databases every test runs against: SQLite always, and
+// Postgres (in a container, needs docker) with TESTDBS_ALL=1.
+func TestMain(m *testing.M) {
+	testdbs.InitCustomDbs(
+		[]testdbs.TargetDb{&testdbs.SqliteNoCgo{}},
+		[]testdbs.TargetDb{testdbs.NewPostgres("")},
+	)
+	code := m.Run()
+	if err := testdbs.Clean(); err != nil {
+		fmt.Fprintf(os.Stderr, "clean test dbs: %v\n", err)
+		if code == 0 {
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
+
+// forEachDB runs fn once per test database, each with a fresh database of its own.
+func forEachDB(t *testing.T, fn func(t *testing.T, db *gorm.DB)) {
+	t.Helper()
+	for _, target := range testdbs.DBs() {
+		t.Run(target.DbType(), func(t *testing.T) {
+			fn(t, target.ConnDbName(t.Name()))
+		})
+	}
+}
+
+// clock is a settable test clock.
+type clock struct{ t time.Time }
+
+func (c *clock) now() time.Time { return c.t }
+
+var t0 = time.Date(2026, 11, 30, 10, 0, 0, 123456789, time.FixedZone("x", 3600))
+
+func newSvc(t *testing.T, db *gorm.DB) (*Service, *clock) {
+	t.Helper()
+	c := &clock{t: t0}
+	s, err := New(db, Cfg{Now: c.now})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return s, c
+}
+
+func draft(name string) Input { return Input{Name: name} }
+
+func wantField(t *testing.T, err error, field string) {
+	t.Helper()
+	if got := fieldsOf(t, err); !reflect.DeepEqual(got, []string{field}) {
+		t.Fatalf("fields = %v, want [%s] (err %v)", got, field, err)
+	}
+}
+
+func TestNewRequiresDB(t *testing.T) {
+	if _, err := New(nil, Cfg{}); err == nil {
+		t.Fatal("want an error for a nil db")
+	}
+}
+
+func TestCreateEmptyIsSavedInvalid(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		p, err := s.Create(ctx, draft("Draft"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Valid || len(p.Problems) == 0 || p.Problems[0].Pointer != "/graph" {
+			t.Fatalf("created: valid=%v problems=%v", p.Valid, p.Problems)
+		}
+		list, err := s.List(ctx)
+		if err != nil || len(list) != 1 {
+			t.Fatalf("list: %+v, %v", list, err)
+		}
+		if list[0].NodeCount != 0 || list[0].Valid || list[0].ID != p.ID {
+			t.Errorf("summary: %+v", list[0])
+		}
+	})
+}
+
+func TestListEmptyIsNotNil(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		s, _ := newSvc(t, db)
+		list, err := s.List(context.Background())
+		if err != nil || list == nil || len(list) != 0 {
+			t.Fatalf("got %#v, %v", list, err)
+		}
+	})
+}
+
+// withMaps gives nil Settings/Inputs the empty map they round-trip as.
+func withMaps(d Document) Document {
+	nodes := make([]DocNode, len(d.Nodes))
+	for i, n := range d.Nodes {
+		n.Settings, n.Inputs = orEmpty(n.Settings), orEmpty(n.Inputs)
+		nodes[i] = n
+	}
+	d.Nodes = nodes
+	return d
+}
+
+func TestCreateGetRoundTrip(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		doc := userExample()
+		doc.Nodes[1].Position = Position{X: 12.5, Y: -3}
+		p, err := s.Create(ctx, Input{Name: "Example", Description: "d", Graph: doc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Get(ctx, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got.Graph, withMaps(doc)) {
+			t.Errorf("graph differs:\n got %+v\nwant %+v", got.Graph, withMaps(doc))
+		}
+		if !got.Valid || len(got.Problems) != 0 {
+			t.Errorf("valid=%v problems=%v", got.Valid, got.Problems)
+		}
+		want := t0.UTC().Truncate(time.Microsecond)
+		if !got.CreatedAt.Equal(want) || got.CreatedAt.Location() != time.UTC || !got.UpdatedAt.Equal(want) {
+			t.Errorf("times: %v / %v, want %v UTC", got.CreatedAt, got.UpdatedAt, want)
+		}
+		if got.Name != "Example" || got.Description != "d" {
+			t.Errorf("got %+v", got.Input)
+		}
+	})
+}
+
+func TestUnknownNodeTypeIsAProblemNotAnError(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		row := pipelineRow{
+			ID: uuid.NewString(), Name: "Old",
+			Graph:     `{"version":1,"nodes":[{"id":"n","type":"mock.gone","position":{"x":0,"y":0},"settings":{},"inputs":{}}],"edges":[]}`,
+			CreatedAt: dbTime(t0), UpdatedAt: dbTime(t0),
+		}
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Get(ctx, row.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Valid {
+			t.Fatal("want invalid")
+		}
+		found := false
+		for _, p := range got.Problems {
+			found = found || p.Pointer == "/graph/nodes/0/type"
+		}
+		if !found {
+			t.Errorf("problems = %v", got.Problems)
+		}
+	})
+}
+
+func TestCreateInvalid(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		_, err := s.Create(ctx, draft(""))
+		wantField(t, err, "name")
+		if list, _ := s.List(ctx); len(list) != 0 {
+			t.Fatalf("an invalid pipeline was stored: %+v", list)
+		}
+	})
+}
+
+func TestNameTrimmedAndUnique(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		p, err := s.Create(ctx, draft("  Foo "))
+		if err != nil || p.Name != "Foo" {
+			t.Fatalf("got %q, %v", p.Name, err)
+		}
+		_, err = s.Create(ctx, draft("Foo"))
+		wantField(t, err, "name")
+	})
+}
+
+func TestUpdateKeepsOwnName(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, c := newSvc(t, db)
+		p, err := s.Create(ctx, draft("Foo"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.t = t0.Add(time.Hour)
+		if _, err := s.Update(ctx, p.ID, Input{Name: "Foo", Description: "new", Graph: userExample()}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Get(ctx, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Description != "new" || len(got.Graph.Nodes) != 9 || !got.Valid {
+			t.Errorf("got %+v", got)
+		}
+		if !got.CreatedAt.Equal(p.CreatedAt) || !got.UpdatedAt.Equal(c.t.UTC().Truncate(time.Microsecond)) {
+			t.Errorf("times: created %v (was %v), updated %v", got.CreatedAt, p.CreatedAt, got.UpdatedAt)
+		}
+	})
+}
+
+func TestUpdateInvalid(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		p, err := s.Create(ctx, draft("Foo"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.Update(ctx, p.ID, Input{Name: "Foo", Graph: Document{Version: 2}})
+		wantField(t, err, "graph/version")
+	})
+}
+
+func TestUpdateRenameClash(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		if _, err := s.Create(ctx, draft("A")); err != nil {
+			t.Fatal(err)
+		}
+		b, err := s.Create(ctx, draft("B"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.Update(ctx, b.ID, draft("A"))
+		wantField(t, err, "name")
+	})
+}
+
+func TestNotFound(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		for _, id := range []string{"nope", uuid.NewString()} {
+			if _, err := s.Get(ctx, id); !errors.Is(err, ErrNotFound) {
+				t.Errorf("Get %q: %v", id, err)
+			}
+			if _, err := s.Update(ctx, id, draft("X")); !errors.Is(err, ErrNotFound) {
+				t.Errorf("Update %q: %v", id, err)
+			}
+			if err := s.Delete(ctx, id); !errors.Is(err, ErrNotFound) {
+				t.Errorf("Delete %q: %v", id, err)
+			}
+			if err := s.Execute(ctx, id, nil, discard()); !errors.Is(err, ErrNotFound) {
+				t.Errorf("Execute %q: %v", id, err)
+			}
+		}
+	})
+}
+
+func TestDelete(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		p, err := s.Create(ctx, draft("Gone"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Delete(ctx, p.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Get(ctx, p.ID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("after delete: %v", err)
+		}
+	})
+}
+
+func TestNameAndDescriptionMaxFit(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		name, desc := strings.Repeat("é", MaxNameLen), strings.Repeat("é", MaxDescriptionLen)
+		p, err := s.Create(ctx, Input{Name: name, Description: desc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Get(ctx, p.ID)
+		if err != nil || got.Name != name || got.Description != desc {
+			t.Fatalf("round trip failed: %v", err)
+		}
+	})
+}
+
+func TestListOrder(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		for _, n := range []string{"b", "c", "a"} {
+			if _, err := s.Create(ctx, draft(n)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		list, err := s.List(ctx)
+		if err != nil || len(list) != 3 || list[0].Name != "a" || list[2].Name != "c" {
+			t.Fatalf("got %+v, %v", list, err)
+		}
+	})
+}
+
+func TestCatalogue(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		s, _ := newSvc(t, db)
+		if len(s.Catalogue()) != len(Catalogue()) || len(s.Catalogue()) == 0 {
+			t.Fatal("catalogue mismatch")
+		}
+	})
+}
+
+func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+func TestExecute(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		p, err := s.Create(ctx, Input{Name: "Example", Graph: userExample()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		log := slog.New(slog.NewTextHandler(&buf, nil))
+		if err := s.Execute(ctx, p.ID, map[string]any{"in": "/videos"}, log); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{`running pipeline \"Example\"`, "wrote /out/movie.high.mp4", "done: 8 output(s)"} {
+			if !strings.Contains(buf.String(), want) {
+				t.Errorf("log lacks %q:\n%s", want, buf.String())
+			}
+		}
+
+		if err := s.Execute(ctx, p.ID, map[string]any{"in": 5}, discard()); err == nil {
+			t.Error("a property of the wrong type should fail the run")
+		}
+
+		d, err := s.Create(ctx, draft("Draft"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf.Reset()
+		if err := s.Execute(ctx, d.ID, nil, log); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("want ErrInvalid, got %v", err)
+		}
+		if !strings.Contains(buf.String(), "problem") {
+			t.Errorf("problems not logged:\n%s", buf.String())
+		}
+	})
+}
+
+func TestExecuteLogsMissingProperties(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		p, err := s.Create(ctx, Input{Name: "Example", Graph: userExample()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		err = s.Execute(ctx, p.ID, nil, slog.New(slog.NewTextHandler(&buf, nil)))
+		var verr *ValidationError
+		if !errors.As(err, &verr) || len(verr.Errors) != 1 || verr.Errors[0].Field != "properties/in" {
+			t.Fatalf("want a ValidationError on properties/in, got %v", err)
+		}
+		for _, want := range []string{"level=ERROR", `property \"in\": a value is required`} {
+			if !strings.Contains(buf.String(), want) {
+				t.Errorf("log lacks %q:\n%s", want, buf.String())
+			}
+		}
+		if strings.Contains(buf.String(), "running pipeline") {
+			t.Errorf("a run with a missing property must not start:\n%s", buf.String())
+		}
+	})
+}
+
+func TestExecuteLogsFailedItems(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		doc := userExample()
+		// two loaded files with the same name write the same outputs twice
+		doc.Nodes[1].Settings = map[string]any{"files": []any{"movie.mkv", "movie.mkv"}}
+		p, err := s.Create(ctx, Input{Name: "Dup", Graph: doc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		err = s.Execute(ctx, p.ID, map[string]any{"in": "/videos"}, slog.New(slog.NewTextHandler(&buf, nil)))
+		if err == nil || !strings.Contains(err.Error(), "failed") || !strings.Contains(buf.String(), "already written") {
+			t.Fatalf("err=%v log=%s", err, buf.String())
+		}
+	})
+}

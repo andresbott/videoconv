@@ -1,39 +1,29 @@
 # videoconv
 
-Batch video conversion based on directory observation
+Web-based video conversion with a UI.
 
-videoconv searches recursively for video files in a given (input) directory and applies transcoding 
-profiles to those videos, finally it moves the done files to an output directory.
+videoconv is becoming a web app for converting video files: you run one binary, open its web UI, and start and
+schedule conversion jobs from the browser. This step is the skeleton: the server, its REST API, background jobs with
+cron schedules, live progress and logs, and the embedded UI are in place; the conversion job itself comes next. The
+home page says "Video conversion coming soon" until then.
 
-Multiple locations with different templates are supported.
+The old command-line tool (`videoconv run`, `init`, `probe`) is gone. Its media packages (ffprobe, ffmpeg and the
+conversion templates) are kept and will power the conversion job.
 
-videoconv can run as cli or daemon regularly looking for new files that have been dropped in the observation directory.
+## Try it
 
+You need Go 1.26 and Node 22.
 
-## Getting started
+```sh
+make run-ui
+```
 
-    # create a simple directory stucture
-    $ videoconv init
+This builds the web UI, embeds it, and starts the server on <http://localhost:8081>. There is no login: videoconv is a
+single-user app, meant to run behind your own network boundary. Under **Settings → Jobs** you can run the placeholder
+job, follow its progress and log, and give it a schedule.
 
-    ./videoconv.yaml
-    ./sample/in
-    ./sample/fail
-    ./sample/out
-    ./sample/tmp
-    
-## For developers
+To work on the code, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
-### Improvement ideas
+---
 
-* use a task runner to allow multiple executions to run in parallel, 
-e.g when using GPU encoding, and you have more than one gpu
-
-### TODOS
-* ffprobe already provides some precalculated data, e.g. 
-  * simplified informationa bout audio stremas
-* use json5 to allow comments in json
-* probe and run use copied code to render the template => unify
-* add dry run to print actions but not execute
-### Build
-
-    goreleaser release --rm-dist --skip-publish --skip-validate
+Licensed under the [LGPL-3.0](LICENSE).

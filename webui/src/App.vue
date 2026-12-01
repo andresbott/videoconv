@@ -1,0 +1,176 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
+import ConfirmDialog from 'primevue/confirmdialog'
+import Toast from 'primevue/toast'
+
+const route = useRoute()
+
+const isSettings = computed(() => route.path === '/settings' || route.path.startsWith('/settings/'))
+// A fullWidth route (the pipeline editor) fills the area under the top bar.
+const fullWidth = computed(() => route.meta.fullWidth === true)
+</script>
+
+<template>
+    <div class="app-container">
+        <header class="topbar">
+            <div class="topbar-inner">
+                <RouterLink to="/" class="topbar-brand-link" aria-label="Videoconv — home">
+                    <span class="topbar-brand-icon" aria-hidden="true">
+                        <i class="pi pi-video" />
+                    </span>
+                    <span class="topbar-title">Videoconv</span>
+                </RouterLink>
+                <div class="topbar-actions">
+                    <RouterLink
+                        :to="{ name: 'settings' }"
+                        class="topbar-btn"
+                        :class="{ active: isSettings }"
+                        :aria-current="isSettings ? 'page' : undefined"
+                        aria-label="Settings"
+                        title="Settings"
+                        data-test="open-settings"
+                    >
+                        <i class="pi pi-cog" aria-hidden="true" />
+                    </RouterLink>
+                </div>
+            </div>
+        </header>
+
+        <main class="main-content" :class="{ 'full-width': fullWidth }">
+            <div class="content-inner">
+                <RouterView />
+            </div>
+        </main>
+        <ConfirmDialog />
+        <Toast />
+    </div>
+</template>
+
+<style scoped>
+/* App scaffolding: a full-viewport column, the accent top bar over the one
+   scroll container for views. The bar's content and the views share one
+   centred column, so the brand lines up with the page titles. */
+.app-container {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    width: 100%;
+    overflow: hidden;
+    background-color: var(--app-background);
+}
+
+/* --- Top bar --- */
+.topbar {
+    flex-shrink: 0;
+    height: var(--app-topbar-height);
+    padding: 0 2rem;
+    background: var(--app-accent);
+    color: var(--c-primary-contrast-color, #fff);
+}
+
+.topbar-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 100%;
+    max-width: var(--app-content-max-width);
+    margin: 0 auto;
+}
+
+.topbar-brand-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.625rem;
+    min-width: 0;
+    color: inherit;
+    text-decoration: none;
+    border-radius: var(--app-radius);
+}
+.topbar-brand-link:hover {
+    opacity: 0.85;
+}
+
+.topbar-brand-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 0.4rem;
+    background: color-mix(in srgb, currentColor 18%, transparent);
+    font-size: 0.95rem;
+}
+
+.topbar-title {
+    font-size: 1.1rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.topbar-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: var(--app-radius);
+    color: inherit;
+    text-decoration: none;
+    font-size: 1.05rem;
+    transition: background 0.15s;
+}
+.topbar-btn:hover,
+.topbar-btn.active {
+    background: color-mix(in srgb, currentColor 18%, transparent);
+}
+
+.topbar-brand-link:focus-visible,
+.topbar-btn:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
+/* --- Content --- */
+.main-content {
+    flex: 1;
+    min-height: 0;
+    padding: 2rem;
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+
+.content-inner {
+    width: 100%;
+    max-width: var(--app-content-max-width);
+    margin: 0 auto;
+}
+
+/* A fullWidth view gets the whole area, no padding, and scrolls itself. */
+.main-content.full-width {
+    padding: 0;
+    overflow: hidden;
+}
+.main-content.full-width .content-inner {
+    max-width: none;
+    height: 100%;
+}
+
+@media (max-width: 640px) {
+    .topbar,
+    .main-content:not(.full-width) {
+        padding-left: 1rem;
+        padding-right: 1rem;
+    }
+}
+</style>

@@ -1,0 +1,63 @@
+# Sample configuration, used by `make run`.
+#
+# Without -c the server looks for ./config.yaml, then /etc/videoconv/config.yaml; with
+# none found the built-in defaults apply. A file passed with -c must exist.
+# Every value can also be set via env vars prefixed with VIDEOCONV_
+# (e.g. VIDEOCONV_SERVER_PORT=8080), or in a .env file in the working directory;
+# env vars take precedence over this file.
+
+Server:
+  Port: 8081
+  BindIp: "localhost"
+  # Reverse proxies in front of the server (CIDRs or bare IPs). The request log
+  # takes the client ip from X-Forwarded-For past them; empty logs the direct
+  # peer.
+  TrustedProxies: []
+
+# Observability endpoints (metrics, health, ready). Off by default; when enabled,
+# keep it off the public interface.
+Observability:
+  Enabled: true
+  Port: 9090
+  BindIp: "localhost"
+
+# Database: "sqlite" (a local file, default) or "postgres". Only the section
+# matching Type is used. Keep secrets out of this file, e.g.
+# VIDEOCONV_DB_POSTGRES_PASSWORD=... as an env var or in .env.
+DB:
+  Type: "sqlite"
+  Sqlite:
+    # relative to the working directory; SQLite keeps -wal/-shm files next to it
+    Path: "zarf/appData/sqlite/videoconv.db"
+  Postgres:
+    Host: "localhost"
+    Port: 5432
+    User: "videoconv"
+    DbName: "videoconv"
+    SslMode: "disable" # local development only; the default is "require"
+
+# Background jobs (internal/jobs). A job has at most one waiting or running run.
+Jobs:
+  Parallelism: 2   # runs executing at once
+  QueueSize: 100   # runs waiting at once
+  HistorySize: 100 # finished runs kept, with their logs
+  # one log file per run; relative to the working directory. One directory per
+  # server process: at startup it deletes the logs of runs it does not know.
+  LogDir: "zarf/appData/job-logs"
+
+# Folders the web UI's folder picker may browse (GET /fs/directories), with
+# everything below them; relative to the working directory. Unset or empty
+# means the home folder of the user running the server.
+# WARNING: there is no authentication, so anyone who can reach the port can
+# list every folder under the roots, including dot-folders by direct path;
+# narrow Roots on shared networks.
+# Disabled: true turns browsing off (no folder is listed; paths can still be
+# typed), also through VIDEOCONV_FILES_DISABLED=true.
+Files:
+  Roots: []
+  # Disabled: true
+
+Env:
+  LogLevel: "info"
+  # true masks API error bodies (no internal detail reaches the client)
+  Production: false

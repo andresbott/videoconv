@@ -1,0 +1,717 @@
+{
+  "_comment": "This file is managed by the todo CLI. Do not edit it directly, by hand or with a script. Read it with todo: `todo next --json` (what to work on), `todo show --id <id|ref> --json` (one task), `todo list --flat` (every item as flat JSON records). Change it with todo commands (add, edit, move, status, assign, rm, ...; see `todo --help`), which keep its ids and rules valid.",
+  "version": 9,
+  "refs": {
+    "last": {
+      "VIDEOCONV": 2
+    }
+  },
+  "view": {
+    "screen": "sprint",
+    "sprint": "ygt0x42"
+  },
+  "sprints": [
+    {
+      "id": "0000000",
+      "ref": "VIDEOCONV-001",
+      "name": "Imported"
+    },
+    {
+      "id": "ygt0x42",
+      "ref": "VIDEOCONV-002",
+      "name": "Sprint 2"
+    }
+  ],
+  "categories": [
+    {
+      "id": "jg68wcj",
+      "title": "Fix the media libraries"
+    },
+    {
+      "id": "pvcmbsv",
+      "title": "Verify and code quality"
+    },
+    {
+      "id": "qe6q7v7",
+      "title": "Fix the verify process",
+      "parent": "pvcmbsv"
+    },
+    {
+      "id": "909hfz5",
+      "title": "Cheap high-value checks",
+      "parent": "pvcmbsv"
+    },
+    {
+      "id": "e31g9t2",
+      "title": "Linters to add",
+      "parent": "pvcmbsv"
+    },
+    {
+      "id": "7wj1yrs",
+      "title": "Library-specific checks",
+      "parent": "pvcmbsv"
+    },
+    {
+      "id": "86kwpxk",
+      "title": "Repo hygiene",
+      "parent": "pvcmbsv"
+    },
+    {
+      "id": "448sbmp",
+      "title": "Standardize across projects",
+      "parent": "pvcmbsv"
+    },
+    {
+      "id": "mnxapx9",
+      "title": "pending"
+    },
+    {
+      "id": "ybxdmtn",
+      "title": "Pipelines"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "dwycw5s",
+      "category": "jg68wcj",
+      "title": "Fix the media libraries and remove their temporary exclusions",
+      "status": "open",
+      "description": "Repair TestGetCmd (ffmpegtranscode) and TestProbeVideo (ffprobe), bring ffmpegtranscode to 70% coverage, resolve the gosec G204/G304 and govet reflect.Ptr lint findings, then remove the temporary test, coverage and lint exclusions (Makefile MEDIA_PKGS / COVERAGE_SKIP, .golangci.yaml paths)."
+    },
+    {
+      "id": "cwbtknf",
+      "category": "qe6q7v7",
+      "sprint": "0000000",
+      "title": "Run the test suite only once in verify",
+      "status": "done",
+      "description": "Don't run both test and coverage; write one cover profile and have the coverage gate read it."
+    },
+    {
+      "id": "d1dam2x",
+      "category": "qe6q7v7",
+      "title": "Add a formatting gate via golangci v2 formatters",
+      "status": "open",
+      "description": "gofumpt plus goimports/gci in the formatters: section, so golangci-lint run checks them."
+    },
+    {
+      "id": "vyf522e",
+      "category": "qe6q7v7",
+      "title": "Clean dead golangci settings",
+      "status": "open",
+      "description": "Settings for linters that aren't enabled (e.g. gocognit), linters listed twice (unused is in standard), non-linters in exclusions (noop)."
+    },
+    {
+      "id": "1saghhv",
+      "category": "qe6q7v7",
+      "title": "Pin tool versions in one place shared by local make and CI",
+      "status": "open",
+      "description": "tools/go.mod used through go tool -modfile, or version vars in the Makefile that CI reads; keep tool deps out of a library's main go.mod."
+    },
+    {
+      "id": "q6tyxm1",
+      "category": "qe6q7v7",
+      "title": "Make CI call the same make targets as local verify",
+      "status": "open",
+      "description": "No separate lint action or install steps that can drift; trigger on pull_request too, not only push."
+    },
+    {
+      "id": "wnb6sjb",
+      "category": "qe6q7v7",
+      "title": "Replace the awk coverage parser with go-test-coverage",
+      "status": "open",
+      "description": "vladopajic/go-test-coverage: per-package and total thresholds plus exclusions from a config file."
+    },
+    {
+      "id": "1k881fg",
+      "category": "qe6q7v7",
+      "title": "Make check-git-clean catch untracked files",
+      "status": "open",
+      "description": "Use git status --porcelain instead of git diff --quiet."
+    },
+    {
+      "id": "bw3h55j",
+      "category": "909hfz5",
+      "title": "go mod tidy -diff",
+      "status": "open",
+      "description": "Fails when go.mod/go.sum aren't tidy."
+    },
+    {
+      "id": "acg47rm",
+      "category": "909hfz5",
+      "title": "go mod verify",
+      "status": "open",
+      "description": "Checks that downloaded modules match go.sum."
+    },
+    {
+      "id": "9sf6mdr",
+      "category": "909hfz5",
+      "title": "govulncheck ./...",
+      "status": "open",
+      "description": "Reports known CVEs only in reachable code."
+    },
+    {
+      "id": "a54dhn1",
+      "category": "909hfz5",
+      "title": "go test -race -shuffle=on",
+      "status": "open",
+      "description": "Catches data races and tests that depend on run order."
+    },
+    {
+      "id": "qmsvtxw",
+      "category": "909hfz5",
+      "title": "Generated-code freshness check",
+      "status": "open",
+      "description": "go generate ./... then git diff --exit-code."
+    },
+    {
+      "id": "07pytkp",
+      "category": "909hfz5",
+      "title": "Short fuzz runs for parsers and normalizers",
+      "status": "open",
+      "description": "-fuzztime=10s."
+    },
+    {
+      "id": "fcpx688",
+      "category": "e31g9t2",
+      "title": "Correctness linters",
+      "status": "open",
+      "description": "errorlint, nilerr, nilnil, bodyclose, noctx, contextcheck, rowserrcheck/sqlclosecheck, forcetypeassert, exhaustive."
+    },
+    {
+      "id": "sv1578x",
+      "category": "e31g9t2",
+      "title": "Idiom and modern Go linters",
+      "status": "open",
+      "description": "gocritic, revive, modernize, intrange, perfsprint, usestdlibvars, unconvert, unparam, errname."
+    },
+    {
+      "id": "t8cck48",
+      "category": "e31g9t2",
+      "title": "Test linters",
+      "status": "open",
+      "description": "thelper, tparallel, testifylint when testify is used."
+    },
+    {
+      "id": "bzq1nv9",
+      "category": "e31g9t2",
+      "title": "Docs linters",
+      "status": "open",
+      "description": "revive exported rule (doc comments on the public API), godot, misspell."
+    },
+    {
+      "id": "6v95r1e",
+      "category": "e31g9t2",
+      "title": "Enforce architecture layers with depguard",
+      "status": "open",
+      "description": "Turn documented layer rules (e.g. a go-deps-view config) into failing lint rules; go-arch-lint is the heavier option."
+    },
+    {
+      "id": "71n4qw5",
+      "category": "7wj1yrs",
+      "title": "gorelease before tagging",
+      "status": "open",
+      "description": "golang.org/x/exp/cmd/gorelease (built on apidiff): detects breaking API changes against the last tag and reports the next semver."
+    },
+    {
+      "id": "ykkzt7w",
+      "category": "7wj1yrs",
+      "title": "go directive floor check",
+      "status": "open",
+      "description": "Fail if go.mod's go line rises above the chosen minimum; go get bumps it silently and consumers inherit it."
+    },
+    {
+      "id": "dh6daej",
+      "category": "86kwpxk",
+      "title": "actionlint and zizmor for GitHub workflows",
+      "status": "open",
+      "description": "zizmor flags Actions security issues, such as actions pinned to a tag instead of a SHA."
+    },
+    {
+      "id": "fj3qc7x",
+      "category": "86kwpxk",
+      "title": "shellcheck for scripts",
+      "status": "open"
+    },
+    {
+      "id": "cegpd88",
+      "category": "86kwpxk",
+      "title": "typos or codespell for docs and comments",
+      "status": "open"
+    },
+    {
+      "id": "dj5rfny",
+      "category": "86kwpxk",
+      "title": "gitleaks for committed secrets",
+      "status": "open"
+    },
+    {
+      "id": "j7qpny8",
+      "category": "86kwpxk",
+      "title": "Renovate or Dependabot for dependency and Action updates",
+      "status": "open"
+    },
+    {
+      "id": "m1f7x0y",
+      "category": "448sbmp",
+      "title": "Shared base .golangci.yaml that each project extends",
+      "status": "open"
+    },
+    {
+      "id": "0heve26",
+      "category": "448sbmp",
+      "title": "Shared go.mk Makefile include",
+      "status": "open",
+      "description": "Tool pins plus standard targets: fmt, lint, tidy-check, vuln, test-race, coverage, verify."
+    },
+    {
+      "id": "xk05a9n",
+      "category": "448sbmp",
+      "title": "Reusable GitHub workflow that calls make verify",
+      "status": "open"
+    },
+    {
+      "id": "scyd24e",
+      "category": "448sbmp",
+      "title": "Split a fast make check from the full make verify",
+      "status": "open",
+      "description": "check (fmt, tidy, lint, unit tests with -race) for pre-commit via lefthook; verify for CI and before tagging."
+    },
+    {
+      "id": "1ste4qa",
+      "category": "mnxapx9",
+      "title": "docker compose",
+      "status": "open"
+    },
+    {
+      "id": "z1371y1",
+      "category": "ybxdmtn",
+      "title": "Replace the mock nodes with real ffmpeg nodes",
+      "status": "open",
+      "description": "Pipelines already run as the hidden jobs job \"pipeline\" (pipelines.Service.Execute); swap the mock nodes for real ffmpeg nodes once the media libraries are fixed."
+    },
+    {
+      "id": "44vndrq",
+      "category": "ybxdmtn",
+      "sprint": "0000000",
+      "title": "Single property node with a type dropdown",
+      "status": "done",
+      "description": "Replace the per-type property nodes with one property node whose dropdown switches the loaded type."
+    },
+    {
+      "id": "wd1v6fy",
+      "category": "ybxdmtn",
+      "sprint": "0000000",
+      "title": "Duplicate pipeline action",
+      "status": "done",
+      "description": "Add a Duplicate option to each pipeline's actions in the pipelines list."
+    },
+    {
+      "id": "prpwfxc",
+      "category": "ybxdmtn",
+      "sprint": "0000000",
+      "title": "Edit nodes in a dialog",
+      "status": "done",
+      "description": "Open an editor dialog on node double-click or from an Edit button in the right panel."
+    },
+    {
+      "id": "9cqntzm",
+      "category": "ybxdmtn",
+      "sprint": "0000000",
+      "title": "Read-only right panel",
+      "status": "done",
+      "description": "The editor's right panel shows only a read-only view of the selected node's data."
+    },
+    {
+      "id": "yet8f1v",
+      "category": "ybxdmtn",
+      "sprint": "0000000",
+      "title": "Pipeline detail view",
+      "status": "done",
+      "description": "Clicking a pipeline in the main list opens a detail view with forms for its properties, a Run action, and a list of executions with their logs."
+    },
+    {
+      "id": "mn89t7w",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Add a Run button to each pipeline in the main list",
+      "status": "done",
+      "description": "In the Pipelines list (main view), add a Run action in the row's actions column, next to edit/duplicate/delete (the highlighted empty spot left of the edit icon).\n\n[qualify-sprint 2026-11-30]\nSize: medium\nScope: In webui/src/views/PipelinesView.vue add a Run icon button (pi pi-play) as the first action, left of edit; one click runs at once via useRunPipeline with {properties:{}} so the server applies the stored defaults; disabled when !p.valid; same toast handling as the detail page (\"Already running\" on 200-dedupe). Action order: Run, Schedule (#58), Edit, Duplicate, Delete; widen .actions-col to ~11rem. Backend: POST /pipelines/{id}/runs answers 422 (problem+json naming the properties) when a property has neither a value nor a default, instead of queuing a run that fails inside the job; the list's toast for that 422 links to the detail page ?tab=run. Run mutation also invalidates ['pipelines'] (for #59). Update spec, handler/module check, contract test, docs (api.md, web-ui.md, features.md).\nAcceptance: pipelines.spec.ts: clicking Run posts an empty properties object, disabled for invalid pipelines, 422 toast shows a link to ?tab=run; Go test: run request with a missing required property returns 422 and queues nothing; `make verify` green.\nDepends on: 5cbekxe (#51 defaults), wmncj0y (#50 ?tab=run)\nBreaking changes: allowed, narrowly: POST /pipelines/{id}/runs now answers 422 up front for a property without value or default (today it is accepted and the run fails later). Nothing else.\nDecided: clicking Run in the list runs immediately with the stored defaults (with #51 the defaults are the pipeline's run settings; one-click run is the point of a list button). Would have been your call; taken per your instruction.\nDecided: validate missing properties server-side with 422 (otherwise a one-click run silently produces a failed job).\nDecided: Preview is not added to the list (it belongs next to the form it previews; five icons is the limit).\nDecided: action order Run, Schedule, Edit, Duplicate, Delete (danger last).\nAnswer: \"dont ask me make sensible gueses\"\n\n[next-iteration 2026-11-30]\nBuilt: 973d262 (Pipeline.CheckProperties; POST /pipelines/{id}/runs answers 422 naming properties with no value and no default, queues nothing), 96673c8 (Run action first in the list row, posts empty properties, disabled when invalid, 422 toast links to ?tab=run, run mutation invalidates ['pipelines'] exact). Review: pass.\nDecided: an explicit null hides the default (matches the run engine); a name shared by several nodes needs a default on each. Toast wording 'X needs values to run' / 'Set them on the Run tab', 8 s. Tooltip 'Run with the saved values' / 'Fix the pipeline to run it'.\n\n[next-iteration 2026-11-30]\nFollow-up round 1: all three items to build (easy group, queued after the remaining medium tasks).\n\n[next-iteration 2026-11-30]\nFollow-up round 1 built: 487f08f (per-row run spinner via a Set; copyingId stays global with comment), f001322 (run requests type-check present property values -> 422), 76a34ab (detail page shows run 422s under each field with a short toast). Review: pass.\nDecided: toast summary 'Some properties need a valid value' for missing and wrong-typed values (the client cannot tell them apart without parsing); toast detail lists the property names; server message shown as-is under the field.\n\n[next-iteration 2026-11-30]\nFollow-up round 2: building myp38j7 (easy).\n\n[next-iteration 2026-11-30]\nFollow-up round 2 built: fa69c8e (spec re-wrap; api.md says unknown names are ignored; run errors keep the server's order). Review: pass. No follow-ups left.",
+      "subtasks": [
+        {
+          "id": "7k8fkch",
+          "title": "Per-row run spinner in the pipelines list",
+          "done": true,
+          "description": "PipelinesView.vue runningId is a single ref: run A then B before A answers, A's finally clears B's spinner/disabled state. Also copyingId disables every row while runningId disables one row (inconsistent). Minor: re-wrap the long comment in libs/client/pipelines.go ~198.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. PipelinesView: replace runningId with a reactive Set of ids; finally deletes only that id. Keep copyingId disabling all rows (copyName picks a name from the current list; concurrent copies could collide) and add a comment saying so. Re-wrap the RunPipeline doc comment in libs/client/pipelines.go (lines ~200, ~207). Test: run A then B with deferred mutations, resolve A, B still loading/disabled."
+        },
+        {
+          "id": "c8ys849",
+          "title": "Type-check run property values before queuing",
+          "done": true,
+          "description": "CheckProperties only checks presence; a wrong-typed value passes and fails inside the job (flowgraph/run.go ~143). Could join the pre-queue 422 check (SetDefaults already validates types).\n\n[next-iteration 2026-11-30]\nDecided (expert): build; not a breaking change (a wrong-typed value already fails the whole run before any node runs; the 422 moves that failure before the queue; the endpoint already documents 422). Extend CheckProperties to type-check present values with the SetDefaults check (field properties/<name>, 'must be a %s value'); unknown names stay ignored. Tests: module case + contract 422 case. Docs api.md, features.md."
+        },
+        {
+          "id": "ha1949h",
+          "title": "Missing-property 422 message reads 'invalid pipeline: ...'",
+          "done": true,
+          "description": "On the detail page the server 422 shows with the generic module error prefix 'invalid pipeline:', which reads oddly for a missing property.\n\n[next-iteration 2026-11-30]\nDecided (expert): build client-side. In PipelineDetailView run() catch, on 422 map field errors via propertiesOfRunErrors into the per-field errors with the server message and toast 'Some properties need a value'; other errors keep the current toast. Server prefix unchanged (ValidationError.Error is shared). Test: 422 on /properties/in shows under the in field, no 'invalid pipeline:' text."
+        },
+        {
+          "id": "myp38j7",
+          "title": "Run-errors doc nits and ordering",
+          "done": true,
+          "description": "docs/openapi/api-v0.yaml ~539: one description line badly re-wrapped. docs/agents/api.md does not say unknown property names are ignored (the spec does). lib/pipelines.ts runErrorsByProperty uses Object.fromEntries, so numeric-looking names come first, breaking the 'server order' promise in propertiesOfRunErrors' doc comment. libs/client/pipelines.go has other lines over 100 chars (RunPipeline signature 121, lines ~188, 222, 246).\n\n[next-iteration 2026-11-30]\nDecided (expert): build three fixes: re-wrap api-v0.yaml ~539 (spec-lint passes); api.md runs row adds 'values for names no property has are ignored'; propertiesOfRunErrors decodes names straight from Object.keys(fields), sharing decoding with runErrorsByProperty (vitest: {properties/b, properties/2} -> ['b','2']). Go line lengths not needed (no lll linter; no Go line-length rule)."
+        }
+      ]
+    },
+    {
+      "id": "0r4s30h",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Remove the Duplicate button from the pipeline detail view",
+      "status": "done",
+      "description": "On the pipeline detail page, remove the Duplicate button next to Edit graph (duplicate stays available from the pipelines list actions).\n\n[qualify-sprint 2026-11-30]\nSize: easy\nScope: In webui/src/views/PipelineDetailView.vue remove the Duplicate button and its wiring (copy(), useDuplicatePipeline, listQuery/usePipelines, the copyName import; copyName stays used by the list). Update the Duplicate mentions in docs/agents/web-ui.md and features.md. Acceptance: in pipelineDetail.spec.ts remove \"duplicates the pipeline and opens the copy\" and assert the button is absent; duplicate from the list still works (pipelines.spec.ts); `make verify` green.\nDepends on: none (same header as sb4zzb9; build them together)\nBreaking changes: not allowed (none expected)\nDecided: nothing open; pure removal.\nAnswer: \"dont ask me make sensible gueses\"\n\n[next-iteration 2026-11-30]\nBuilt: 92a304d (Duplicate button and its wiring removed from PipelineDetailView; test asserts it is absent; web-ui.md/features.md say duplicating is on the list). Review: pass."
+    },
+    {
+      "id": "wmncj0y",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Split the pipeline detail view into Run and Runs tabs",
+      "status": "done",
+      "description": "On the pipeline detail page, move the Run form (property inputs and Run button) and the Runs table (the queue of executions) out of the stacked cards into two tabs.\n\n[qualify-sprint 2026-11-30]\nSize: medium\nScope: In webui/src/views/PipelineDetailView.vue replace the two stacked cards with PrimeVue Tabs/TabList/TabPanels (pattern: views/settings/JobsView.vue): tab \"Run\" (property form + Run button) and tab \"Runs\" (runs table). Keep the invalid-pipeline warning above the tabs. Active tab lives in the URL query ?tab=run|runs (default run). After a run is queued, switch to Runs with router.replace. Keep usePipelineRuns in the view so polling continues while the Runs tab is hidden; keep run-form state in the view or a composable, not inside the lazy panel. Update docs/agents/web-ui.md and features.md. Acceptance: pipelineDetail.spec.ts covers default Run tab, ?tab=runs opening Runs, switching to Runs after Run, and the runs-list test switches tabs first; `make verify` green.\nDepends on: none\nBreaking changes: not allowed (none expected)\nDecided: tab state in the URL query ?tab= (web-ui.md invariant \"UI state lives in the URL or in a composable\"; lets #48/#59 deep-link).\nDecided: default tab is Run (the natural entry point).\nDecided: switch to the Runs tab after a run is queued (shows the result of the action).\nDecided: run-form state is owned by the view/composable, not the lazy tab panel (PrimeVue panels unmount, which would lose edits and pending saves for #51).\nAnswer: \"dont ask me make sensible gueses\"\n\n[next-iteration 2026-11-30]\nBuilt: 13a74a0 (Run/Runs tabs, ?tab= in URL, switch to Runs after a run is queued), 4840f7f (review fix: no ?tab=runs written onto another page if the user left before the run was accepted). Review: pass on second review.\nDecided: also switch to Runs on a reused 'Already running' run (a run is queued either way). Choosing Run writes ?tab=run rather than dropping the param (stable URLs). Panels are not lazy, so both stay mounted.\n\n[next-iteration 2026-11-30]\nFollow-up round 1: building g8ggasp and hq6r2yw (easy); 1xb7a1n and 3bwm9kk closed as not needed.\n\n[next-iteration 2026-11-30]\nFollow-up round 1 built: b1063bc (post-run switch only while mounted and same id), ada532c (shared composables/useQueryTab.ts; Jobs page tab in ?tab=jobs|runs). Review: pass.\nDecided: composable parameter named fallback (default is reserved).\n\n[next-iteration 2026-11-30]\nFollow-up round 2: building k76zcvk (easy, doc); njxzbxr not needed.\n\n[next-iteration 2026-11-30]\nFollow-up round 2 built: e1227b3 (features.md Jobs row names both tabs and ?tab=jobs|runs). Review: pass.\n\n[next-iteration 2026-11-30]\nFollow-up round 3: building vdj40h3 (easy).\n\n[next-iteration 2026-11-30]\nFollow-up round 3 built: 422e62c (escaped | in Markdown table code spans). Review: pass. No follow-ups left.",
+      "subtasks": [
+        {
+          "id": "g8ggasp",
+          "title": "Guard the post-run tab switch on the view still being mounted",
+          "done": true,
+          "description": "PipelineDetailView.vue run(): the guard checks the global route, not that this instance is mounted; leaving and returning to the same pipeline before the run is accepted lets the old instance switch the new page to Runs. Fix with an onBeforeUnmount flag.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. Mounted flag cleared in onBeforeUnmount; switch only if still mounted and id matches (drop the route-name check). Update web-ui.md wording. Test: hold run POST, go home and back to /pipelines/p1, resolve; new page stays on Run."
+        },
+        {
+          "id": "1xb7a1n",
+          "title": "Give the Run form an accessible name",
+          "done": true,
+          "description": "The Run/Runs h2 headings and aria-labelledby were removed with the cards; the form in the Run tab has no accessible name (e.g. aria-label).\n\n[next-iteration 2026-11-30]\nNot needed: PrimeVue 4 renders each TabPanel as role=tabpanel labelled by its Tab, so the panel is announced as 'Run'; an unnamed form inside it is fine."
+        },
+        {
+          "id": "hq6r2yw",
+          "title": "Keep the Jobs settings page tab in the URL too",
+          "done": true,
+          "description": "settings/JobsView.vue keeps its Jobs/Runs tab in a local ref, while the pipeline page uses ?tab=; web-ui.md says UI state lives in the URL or a composable. Possibly a shared useQueryTab(tabs, default) composable for both.\n\n[next-iteration 2026-11-30]\nDecided (expert): build with a shared webui/src/composables/useQueryTab.ts (allowed tabs + default, writable computed, unknown -> default, router.replace keeping other query keys, no-op on same tab); use in PipelineDetailView (run|runs) and JobsView (jobs|runs); web-ui.md composables row + Jobs ?tab=. Tests: composable spec, Settings.spec.ts ?tab=runs opens Runs, existing tab tests pass."
+        },
+        {
+          "id": "3bwm9kk",
+          "title": "Check the tab panels' look against the Jobs page",
+          "done": true,
+          "description": "The panels lost the card background (--app-panel and border) along with the stacked cards; verify the look is consistent with the Jobs page.\n\n[next-iteration 2026-11-30]\nNot needed: the Jobs page's tab panels have no card either (--app-panel is only used by SettingsShell's .set-card); both pages render plain PrimeVue panels and look the same."
+        },
+        {
+          "id": "k76zcvk",
+          "title": "features.md Jobs row does not mention ?tab=jobs|runs",
+          "done": true,
+          "description": "docs/agents/features.md 'Web UI settings: Jobs' row does not say the tab lives in the URL, unlike the pipeline page row.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. Only the last cell of the 'Web UI settings: Jobs' row in docs/agents/features.md: name the Jobs tab (run now with progress, schedules) and the Runs tab (cancel and log), plus 'the tab in ?tab=jobs|runs', worded like the pipeline row. Check: diff touches only that line."
+        },
+        {
+          "id": "njxzbxr",
+          "title": "useQueryTab writes through the global route",
+          "done": true,
+          "description": "An unmounted page writing through useQueryTab after an await would hit the same stale-instance hazard; today only PipelineDetailView writes after an await and it is guarded.\n\n[next-iteration 2026-11-30]\nNot needed (expert): only PipelineDetailView writes the tab after an await and it is guarded; JobsView never does. Guarding inside the composable would be speculative."
+        },
+        {
+          "id": "vdj40h3",
+          "title": "Unescaped | in Markdown table cells",
+          "done": true,
+          "description": "features.md:45,49 and web-ui.md:23,26 put ?tab=run|runs / jobs|runs inside table cells; GitHub Markdown splits the cell at an unescaped | even in backticks. Escape as \\|.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. GFM splits cells before parsing code spans; escape as \\| in features.md:45,49 and web-ui.md:23,26 (the only four). Check: no table code span with an unescaped |."
+        }
+      ]
+    },
+    {
+      "id": "5cbekxe",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Pre-populate run properties with pipeline defaults and persist edits as new defaults",
+      "status": "done",
+      "description": "The Run form's property inputs start filled with the pipeline's default values. Any value the user changes there is stored automatically (no save step, not tied to clicking Run) as the pipeline's new default.\n\n[qualify-sprint 2026-11-30]\nSize: medium\nScope: Prefill already exists (propertiesOf in webui/src/lib/pipelines.ts reads each property node's settings.default). New work is auto-saving edits as defaults.\nBackend: new PATCH /pipelines/{id}/defaults {properties:{name:value}} -> pipelines.Service.SetDefaults updates settings.default of the named property nodes in one transaction; 422 (problem+json with pointer) for an unknown property name or a value that does not match the property type; a null value removes the default. Does not bump updatedAt. Allowed on invalid pipelines. Add to docs/openapi spec (openapi_test.go fails on undocumented routes), handler in app/router/handlers/pipelines.go, mount in api_v0.go, libs/client + test, webui types/api/useApi hook.\nUI: text and number inputs save 600 ms after the last change; toggles save immediately; flush pending save on blur, route leave, unmount, and before Run; a save failure toasts. The form-reset watch (PipelineDetailView.vue ~63-70) must key only on property names+types so the refetch after a save does not overwrite what the user is typing.\nDocs: api.md, features.md, web-ui.md.\nAcceptance: module tests for SetDefaults (incl. 422 cases, updatedAt unchanged); contract + client tests; pipelineDetail.spec.ts with fake timers: one PATCH after the debounce, toggle saves immediately, Run does not wait on the debounce but flushes it, failed save toasts, reload shows the new default; `make verify` green.\nDepends on: wmncj0y (#50 moves the form)\nBreaking changes: not allowed (none expected; additive endpoint, stored graph shape unchanged)\nDecided: dedicated PATCH /pipelines/{id}/defaults instead of a debounced full-graph PUT (PUT has no ETag and would race and clobber the graph editor's save; business rule belongs in the module).\nDecided: do not bump updatedAt (a default is a run-time preference, not a structural edit; bumping on every debounce makes the field meaningless). Would have been your call; taken per your instruction.\nDecided: clearing a field removes the default (skipping would show an empty field that refills on reload; the existing \"A value is required\" check then applies). Would have been your call; taken per your instruction.\nDecided: debounce 600 ms for text/number, toggles immediate (common convention).\nDecided: saving defaults is allowed while the pipeline is invalid (defaults are independent of graph validity).\nDecided: server validates value against property type and rejects unknown names with 422 (one validation boundary; stale UI state surfaces instead of being dropped).\nAnswer: \"dont ask me make sensible gueses\"\n\n[next-iteration 2026-11-30]\nBuilt: 5d3e456 (PATCH /pipelines/{id}/defaults, pipelines.Service.SetDefaults, spec, handler, client, docs), 6b0b26d (UI auto-save via composables/useDebouncedSave.ts; reset watch keys on id + property names/types). Review: pass.\nDecided: endpoint answers 204 with no body; UI refetches only that pipeline. A property name used by several nodes sets the default on all of them (matches how the runner resolves names). Number field saves on the next tick after blur (InputNumber emits blur before its final value). Clearing a text field removes the default (an empty-string default cannot be stored).\n\n[next-iteration 2026-11-30]\nFollow-up round 1: all four items to build (medium group, queued after the remaining medium tasks).\n\n[next-iteration 2026-11-30]\nFollow-up round 1 built: d0826fa (editor reloads on changed content with same updatedAt), be653a5 (form re-syncs except busy fields; failed save reverts), ffcf5a9 (pagehide keepalive flush), 2e347cb (review fix: editor snapshot ignores key order), bd833ab (review fix: docs on pagehide ordering; tab-switch test restored to check view state). Review: pass on second review.\nDecided: editor snapshot sorts keys at every level (fixes both the dirty check and the newer-content check). useSetPipelineDefaultsKeepalive also refetches the pipeline after the keepalive save (back/forward cache). Failure toast keeps the server's reason and adds the sentence.\n\n[next-iteration 2026-11-30]\nFollow-up round 2: all three items to build (medium).\n\n[next-iteration 2026-11-30]\nFollow-up round 2 built: b709fff (queued batches merged into the pagehide keepalive; skipped batches never send), a46d9a6 (successful save written into the cached pipeline), dd05e15 (toast '<reason> The change was not saved.'; docs). Review: pass.\nDecided: the detail page shows its error page only when no pipeline is loaded; a failed background refetch/poll keeps the last data on screen (standard TanStack stale-data pattern; needed so a failed refetch does not replace the form).\n\n[next-iteration 2026-11-30]\nFollow-up round 3: both items to build (easy), queued after the current group.\n\n[next-iteration 2026-11-30]\nFollow-up round 3 built: 3b8bbe4 (refresh-error notice above the tabs, form kept), 37f5168 (keepalive save writes into the cache via shared cacheDefaults). Review: pass.\n\n[next-iteration 2026-11-30]\nFollow-up round 4 (last allowed this run): building c8cq2za and bwfaf71.\n\n[next-iteration 2026-11-30]\nFollow-up round 4 built: 0e54fab (no polling or retry after a 404; deleted state disables Run, Save and the autosave), 85db544 (Prettier format check added to make ui-test). Review: pass.\nDecided: on a deleted pipeline the form stays editable but nothing saves (the notice explains why).\n\n[next-iteration 2026-12-01]\nFollow-up yjc81tw built and reviewed (583a1a3).",
+      "subtasks": [
+        {
+          "id": "em3h3vt",
+          "title": "Re-sync Run form fields when defaults change elsewhere",
+          "done": true,
+          "description": "The reset watch ignores default changes, so a refetch bringing new defaults (graph editor, another tab, window-focus refetch, stale cache on mount) does not update fields with no pending edit; Run then sends old values. Also add a test where a refetch lands mid-typing.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. Keep the id/names/types reset watch; add a watch on the pipeline that sets each field to its server default unless the key is busy (pending or in-flight); useDebouncedSave gains busy(key). Reason: the form follows the server except for edits in progress. Tests: refetch updates untouched field; mid-typing keeps value; in-flight keeps value; Run sends shown values. Update web-ui.md."
+        },
+        {
+          "id": "0frjvt3",
+          "title": "Graph editor PUT can silently revert saved defaults",
+          "done": true,
+          "description": "The editor PUTs a whole graph loaded before a defaults save, reverting those defaults; no optimistic concurrency.\n\n[next-iteration 2026-11-30]\nDecided (expert): build a narrower fix, no optimistic concurrency. PipelineEditorView reload watch only fires on updatedAt change, which SetDefaults leaves alone; when the editor has no unsaved changes, reload if snapshot(name, description, graph) differs from savedSnapshot. Test: refetch with same updatedAt but new default reloads canvas and Save sends the new default. Optional If-Match on PUT is its own feature (possible later)."
+        },
+        {
+          "id": "2nrtdf9",
+          "title": "Failed defaults save leaves the rejected value in the form",
+          "done": true,
+          "description": "On a failed save the change is dropped (toast) but the form keeps the rejected value; no retry or revert.\n\n[next-iteration 2026-11-30]\nDecided (expert): build on top of em3h3vt. useSetPipelineDefaults invalidates ['pipelines', id] in onSettled so the field reverts to the stored default; toast says so. No automatic retry (could re-apply a stale value). Test: failed PATCH reverts field and toasts."
+        },
+        {
+          "id": "v1ggf0k",
+          "title": "Flush pending default saves on beforeunload",
+          "done": true,
+          "description": "Closing the tab within 600 ms of typing loses that edit; there is no beforeunload flush.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. On pagehide send the pending batch with fetch keepalive PATCH (axios/XHR is dropped on unload): setPipelineDefaultsKeepalive in lib/api/api.ts; useDebouncedSave optional sendOnPageHide hook registering/removing the listener. No beforeunload prompt (user asked for no save step). Test: type, dispatch pagehide before 600 ms, one keepalive fetch. Update web-ui.md."
+        },
+        {
+          "id": "h69qppm",
+          "title": "Queued default-save batches are lost on unload",
+          "done": true,
+          "description": "useDebouncedSave.ts ~77-81, ~101-105: a batch taken out of pending and chained behind an in-flight one is not sent on pagehide (only pending is), and its axios request never starts. Docs only describe the race with a batch already being sent.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. useDebouncedSave keeps a list of waiting batches with a skipped flag; on pagehide mark them skipped and merge them in order with pending (newer wins), one sendOnPageHide call per target; keys held until the keepalive settles. Reason: skipping avoids an older queued value landing after the keepalive if the page returns from bfcache. Test: A hangs, B queued, y pending, pagehide -> one call with B+y; resolving A never sends B. Docs."
+        },
+        {
+          "id": "9c2yk7e",
+          "title": "Field shows an old default after a successful save whose refetch failed",
+          "done": true,
+          "description": "PipelineDetailView.vue ~118-134 + useApi onSettled invalidate: if the refetch fails, busy clears with stale cached data and the field reverts to the old default; Run then sends it until the next refetch.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. useSetPipelineDefaults onSuccess writes the saved values into the cached pipeline (settings.default on matching property nodes; null deletes) via setQueryData; keep onSettled invalidate. Test: PATCH ok, refetch 500 -> field keeps the new value and Run sends it."
+        },
+        {
+          "id": "y7qaj7b",
+          "title": "Wording: failure toast and pagehide listener docs",
+          "done": true,
+          "description": "The failure toast says the field shows the saved default again, untrue when a newer edit of the same key is pending. Docs say the pagehide listener lives 'while mounted' but it is added during setup.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. Toast detail '<reason> The change was not saved.'; web-ui.md: pagehide listener 'added during setup, removed on unmount'; mention items h69qppm/9c2yk7e in the PipelineDetailView row."
+        },
+        {
+          "id": "zb75gz9",
+          "title": "No sign when the detail page shows stale data",
+          "done": true,
+          "description": "Since a46d9a6 a failed background refetch (or the pipeline deleted elsewhere) leaves the old data on screen with no notice; before, the page switched to 'This pipeline does not exist'. Run still fails with a toast. Optional: a small 'could not refresh' notice.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. Every other view shows an error Message when query.isError; add a refreshError computed (isError && pipeline loaded) shown as a small warn Message (data-test=refresh-error) above the tabs, form kept: 404 -> 'This pipeline no longer exists.', else 'Could not refresh this pipeline: <apiErrorMessage>'. Not closable; clears on the next successful poll. Test: next getPipeline rejects 404 -> notice shows, prop-in keeps its value."
+        },
+        {
+          "id": "c9dymq8",
+          "title": "Keepalive save does not write into the cache",
+          "done": true,
+          "description": "useSetPipelineDefaultsKeepalive (useApi.ts ~308-313) does not setQueryData like useSetPipelineDefaults now does; after a bfcache restore with a failed refetch the field drops back to the old default.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. useSetPipelineDefaultsKeepalive: on success setQueryData with withDefaults, then invalidate (matches the axios mutation). Test: keepalive 204, refetch rejects -> cache holds the new default and prop-in still shows it."
+        },
+        {
+          "id": "c8cq2za",
+          "title": "Stop polling a pipeline after a 404",
+          "done": true,
+          "description": "After 'This pipeline no longer exists.' the detail page and editor keep polling every 15 s (+1 retry); Run/Save stay enabled and fail with a toast.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. usePipeline: refetchInterval false and no retry after a 404 (a final answer, like useDirectories); detail page and editor get a 'deleted' computed (404 with cached data) disabling Run, Save and the defaults autosave; notice and data stay; mutation invalidations still refetch. Test: fake timers, 404 on a poll, no further getPipeline over 60 s, buttons disabled, notice shown."
+        },
+        {
+          "id": "bwfaf71",
+          "title": "Prettier fails on PipelineEditorView sortedKeys",
+          "done": true,
+          "description": "PipelineEditorView.vue ~94 (sortedKeys, from 2e347cb) fails the Prettier check; make verify does not run Prettier, so it was not caught.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. Format PipelineEditorView.vue and __tests__/folderPicker.spec.ts with Prettier; add npm 'format:check' (prettier --check src/); Makefile ui-test runs it so verify and CI get it; testing.md ui-test row updated. Proof: make ui-test passes and fails on an unformatted file."
+        },
+        {
+          "id": "yjc81tw",
+          "title": "Pending default save still sent after a 404",
+          "done": true,
+          "description": "[next-iteration 2026-12-01]\nCap reached (four follow-up rounds this run); not built. Scope: a debounced default change already pending when the 404 lands is still sent on flush (PipelineDetailView.vue ~162/169: defaults.flush() on leave/unmount is not gated by deleted) -> one failed PATCH and a toast. Gate the flush on !deleted (drop the pending batch), with a test. Optionally disable the inputs while deleted.\n\n[next-iteration 2026-12-01]\nAnswer: \"fix the follow ups as well up to finishing the sprint; dont ask me\"\nDecided: build. Gate the leave/unmount/pagehide flush on !deleted and drop the pending batch, with a test.\n\n[next-iteration 2026-12-01]\nBuilt: 583a1a3 (useDebouncedSave.discard(); the detail page discards pending and queued batches once the pipeline is deleted, covering debounce, leave, unmount and pagehide). Review: pass. Known: a batch already in flight when the 404 lands still fails and toasts; a discarded edit reverts the field to the stored value."
+        }
+      ]
+    },
+    {
+      "id": "p851s7z",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Folder picker dialog for Folder properties",
+      "status": "done",
+      "description": "Folder-type properties in the Run form get a browse control next to the path input that opens a dialog listing the server's folders, so the user can navigate and select one instead of typing the path. The selected folder fills the input. Needs a backend endpoint to list directories.\n\n[qualify-sprint 2026-11-30]\nSize: medium\nScope: Library libs/fsbrowse (no domain imports): list subdirectories of a path confined to configured roots with os.Root, sorted by name, dot-folders hidden unless asked, symlinked dirs shown (os.Root refuses escapes). Config: Files.Roots []string in app/cmd/config.go and zarf/config.yaml, default the user's home dir (container sample: /data). Endpoint GET /fs/directories?path=&hidden= -> {path, parent, entries:[{name,path}]}; empty path returns the roots; 404 missing path, 422 outside roots or not a directory, 400 malformed query. Thin handler in app/router/handlers, mount, OpenAPI spec, contract test, libs/client + test. UI: FolderPickerDialog.vue opened by a browse button next to Folder (`path` type) inputs in the Run form; starts at the input's current value (falls back to roots); navigate up/down; Select fills the input (which then auto-saves per #51). Docs: api.md, features.md, web-ui.md, server-lifecycle.md (config key).\nAcceptance: fsbrowse tests on a temp dir (sorting, hidden, `..`/symlink escape refused); contract tests for 200/404/422/400; dialog spec (navigate, select fills input); `make verify` green.\nDepends on: wmncj0y (#50 moves the form)\nBreaking changes: not allowed (none expected; additive endpoint and optional config key)\nDecided: listing is confined to configured roots, default home dir (the app has no auth and the container is exposed; listing / would advertise the whole filesystem). Would have been your call; taken per your instruction.\nDecided: dot-folders hidden by default with a ?hidden=true toggle (cheap, avoids clutter).\nDecided: folders only, no files (the task says folders).\nDecided: symlinked dirs shown and followed within roots (os.Root confinement makes it safe).\nDecided: code lives in libs/fsbrowse with a thin app handler (no business words, per the project's library rule).\nDecided: the picker is not added to the graph editor's NodeSettingsForm path inputs (not asked; possible follow-up).\nAnswer: \"dont ask me make sensible gueses\"\n\n[next-iteration 2026-11-30]\nBuilt: a74e6ba (libs/fsbrowse), d5e5acd (GET /fs/directories, Files.Roots config, client, docs), e76c9f7 (FolderPickerDialog + browse button for path properties in the Run form), d74e638 (review fix: paths through a file/loops/too-long names answer 422 not 500; per-component symlink resolver so nothing outside the roots can be probed; docs say hidden=false is a display filter, not access control). Review: second review matched the task clause by clause; it found two new edge-case 500s, recorded as follow-ups below rather than deferring the task.\nDecided: os.Root refuses absolute symlinks even inside the root, so the lib resolves links itself and reads through os.Root on the resolved root; links leaving and re-entering a root are refused (following them would reopen the oracle); link limit 40 (Linux). Unreadable folder answers 422 (ErrNotReadable). hidden accepts only true/false; sorting ignores case; nested roots match the outermost; missing roots are left out of the roots list. Picker falls back to the nearest existing parent on 404 and to the roots on 422. Selecting a folder saves it as the default at once (like a toggle).\n\n[next-iteration 2026-11-30]\nFollow-up round 1: building j89a269, zmyd9za, 984twh6 and the doc part of z0vc8ye (easy group); qqtds5v not needed; the default/off-switch/volume questions are left for the user in their own subtask.\n\n[next-iteration 2026-11-30]\nFollow-up round 1 built: e4c22d6 (NUL byte and os.Root escape errors -> 422), c03049b (query_path in the 500 log), e5474eb (picker opens the parent on 'not a folder'), 9ae5b94 (no-auth warning above Files.Roots in the three config samples and server-lifecycle.md). Review: pass (two over-long comment/doc lines noted; Prettier and lint pass, no follow-up).\nNeeds you: see the open subtask 'Folder browsing default, off switch and container volume'.\n\n[next-iteration 2026-12-01]\nFollow-up 4jte8ap built and reviewed (6a6b308, 06da154).",
+      "subtasks": [
+        {
+          "id": "j89a269",
+          "title": "fsbrowse: client input still reaching 500",
+          "done": true,
+          "description": "A NUL byte in ?path= reaches os.Lstat and EINVAL falls to classify's default -> 500 (fsbrowse.go ~243, ~321-331). A folder swapped for an escaping symlink between follow and os.Root.Stat/Open gives os.Root's 'path escapes from parent' error -> 500; map to ErrOutsideRoots. Add tests.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. NUL byte in path -> ErrOutsideRoots (422 on /path, like a relative path), right after the empty-path check; update ErrOutsideRoots doc. In readSubfolders, an r.Stat/r.Open error classify does not recognise and carrying no syscall.Errno -> ErrOutsideRoots (os.Root's escape error is unexported; text matching is brittle); real I/O errors stay 500. Tests: List(root+'/a\\x00b') -> ErrOutsideRoots; table test of the mapping helper (plain error -> ErrOutsideRoots, EIO -> generic)."
+        },
+        {
+          "id": "qqtds5v",
+          "title": "Unreadable folder: 422 or 403",
+          "done": true,
+          "description": "ErrNotReadable answers 422 (folders.go ~73); 403 is the more usual status.\n\n[next-iteration 2026-11-30]\nNot needed (expert): 422 is documented and groups every 'this path cannot be listed' refusal under one /path error; the picker relies on it to fall back to the roots; 403 would suggest an authorisation the client could obtain, and the app has no auth."
+        },
+        {
+          "id": "zmyd9za",
+          "title": "Folders 500 log line lacks the queried path",
+          "done": true,
+          "description": "folders.go ~78 logs r.URL.Path but not the queried path.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. FoldersHandler.writeError adds slog.String(\"query_path\", path) to the 500 log line, keeping r.URL.Path. Check: go vet + gates."
+        },
+        {
+          "id": "984twh6",
+          "title": "Picker opens at roots when the start value is a file",
+          "done": true,
+          "description": "If the input value is a file inside a root, the picker jumps to the roots list instead of the file's parent folder.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. FolderPickerDialog error watcher: a 422 whose field detail is 'not a folder' goes to parentOf(current) instead of the roots; other 422s still go to roots. Test: mocked 422 'not a folder' for /data/x.mkv, next request is /data."
+        },
+        {
+          "id": "z0vc8ye",
+          "title": "Warn about dot-folders and the home-folder default in config samples",
+          "done": true,
+          "description": "No auth; the default root is the whole home folder and hidden=false is not access control (~/.ssh lists by direct path). Consider a warning next to Files.Roots in the config samples, or a narrower default for packaged installs. Also Files.Roots: [] is treated as unset (cannot disable browsing; no env var), and the Dockerfile declares no /data volume for the container sample.\n\n[next-iteration 2026-11-30]\nDecided (expert): build the doc-only part: warning comment above Files.Roots in zarf/config.yaml and zarf/packaging/config.yaml (no auth: anyone reaching the port can list every folder under the roots, dot-folders by direct path; narrow Roots on shared networks), and the same sentence next to Files.Roots in docs/agents/server-lifecycle.md. The default/disable/volume questions moved to their own subtask for the user."
+        },
+        {
+          "id": "4jte8ap",
+          "title": "Folder browsing default, off switch and container volume",
+          "done": true,
+          "description": "[next-iteration 2026-11-30]\nNeeds you: the expert could not decide these (security-posture default, new product behaviour, deployment change):\n(a) Keep the whole home folder as the default root (now with a warning in the config samples), or default packaged installs to no browsing / a narrower root?\n(b) Should Files.Roots: [] (or an env var / flag) switch folder browsing off? Today an empty list means 'unset' and falls back to the home folder.\n(c) Should the Dockerfile declare VOLUME /data to match the container sample's root?\n\n[next-iteration 2026-12-01]\nAnswer: \"fix the follow ups as well up to finishing the sprint; dont ask me\"\nDecided (a): keep the home folder as the default root; this is a local single-user tool and the config samples already warn about no auth.\nDecided (b): add Files.Disabled (bool, default false). When true the server has no roots: the root listing is empty and every path answers as outside the roots; the picker says folder browsing is off and typing a path still works. Files.Roots: [] keeps meaning unset (home folder) so existing configs do not change.\nDecided (c): declare VOLUME /data in the Dockerfile, matching the existing VOLUME /var/lib/videoconv and the container sample's root.\n\n[next-iteration 2026-12-01]\nBuilt: 6a6b308 (Files.Disabled / VIDEOCONV_FILES_DISABLED, picker message when no roots, VOLUME /data, docs and samples), 06da154 (review fix: /data created and owned by the videoconv user). Review: pass after fix."
+        }
+      ]
+    },
+    {
+      "id": "53dc06c",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Preview button showing a pipeline's input and output files",
+      "status": "done",
+      "plan": "/tmp/delivery-cWma/53-preview-plan.md",
+      "description": "Next to Run, add a Preview button that opens a split view. Left: the input, i.e. what the pipeline identified (e.g. files matched in a folder by a regex); clicking a file shows its details (tracks: audio/video/subtitles, bitrate, codec, etc). Right: the output, i.e. the files the pipeline would generate, with the same metadata on click. Implementation: Preview creates a pipeline execution in a preview (dry-run) mode that produces no files; the execution's details store the input and output information, and the view reads it from there.\n\n[qualify-sprint 2026-11-30]\nSize: complex\nScope: Built as three subtasks (a, b, c), in order.\n(a) Preview mode in internal/pipelines: a catalogue mode where sources record their input items and sinks record the planned output instead of writing; libs/flowgraph unchanged. Add the module's own metadata type on the `video` item (tracks: audio/video/subtitle, codec, bitrate, container, etc.); mocks fill plausible values; output metadata is predicted from node settings/profile. New pipeline_previews table (AutoMigrate) keyed by run id, owned by pipelines; keep the last 5 previews per pipeline and delete them with the pipeline.\n(b) Job + API: hidden job `pipeline-preview` (same pattern as PipelineJob; one waiting/running preview per pipeline, does not take the real-run lock); add Preview(ctx, runID, pipelineID, props, log) to jobs.PipelineExecutor, threading the run id from tempo (verify tempo exposes the task id); POST /pipelines/{id}/previews (uses the same property values as Run, i.e. #51 defaults plus form values) returns the run; GET /pipelines/{id}/previews/{runId} returns {status, inputs[], outputs[]} once complete, 404 before/unknown. Spec, handlers, libs/client, types.ts, docs (api, database incl. previews using history slots, architecture, features).\n(c) UI: Preview button next to Run in the detail page Run tab; a split view (dialog or panel) with input files left, output files right; clicking a file shows its metadata details; polls until the preview run completes.\nAcceptance: previewing a mock pipeline writes nothing (recorder records no writes), stores inputs and outputs with metadata; store tests pass; PipelineRuns and #59 lastRun exclude previews; a preview runs alongside a real run; contract + client tests; webui spec renders both sides and file details against the mock pipeline; `make verify` green.\nDepends on: wmncj0y (#50 Run tab), 5cbekxe (#51 property values)\nBreaking changes: not allowed (none expected; internal interface extension, additive table and routes)\nDecided: store preview details in a new pipelines-owned table keyed by run id, pruned by pipelines itself (owner of the data; tying cleanup to job history trim would make jobs call back into pipelines).\nDecided: dry-run via a preview mode of the module's node catalogue, not a DryRun flag in flowgraph (keeps the library agnostic; side effects stay with their owner).\nDecided: output metadata is predicted from node settings, not probed from a real transcode (the task says no files are produced).\nDecided: previews run as a separate hidden `pipeline-preview` job and do not appear in Runs or the pipeline status (existing per-job filters handle it). Would have been your call; taken per your instruction.\nDecided: ship now on mock item metadata; real ffprobe data comes with the media-library work (moving internal/ffprobe to libs/ or injecting it through an interface). Would have been your call; taken per your instruction.\nAnswer: \"dont ask me make sensible gueses\"\n\n[next-iteration 2026-11-30]\nPlan: /tmp/delivery-cWma/53-preview-plan.md (steps a, b, c as the subtasks).\nDecided (qualified): tempo does not expose the task id to handlers, so the preview job carries a nonce in its params and finds its own run id from the runner (TODO.md: have tempo expose it); GET answers 404 when the run never reached the executor and 200 with status failed plus partial results for a failed preview; at most 1000 inputs/outputs/errors stored with totals and a truncated flag; previews stay visible on the Jobs page but out of the pipeline's Runs and status; no list endpoint; a Cancel button in the preview dialog; previews share tempo's 100-run history (documented).\n\n[next-iteration 2026-11-30]\nBuilt: (a) 67d3da8, 2b09133 (catalogue preview mode with mocked/predicted media; pipeline_previews table, last 5 per pipeline, deleted with the pipeline); (b) 16a9174, cdce9e2, 916f622 (hidden pipeline-preview job, run id via nonce, POST/GET previews, client, UI API); (c) cec392d, 6460c76, bbd6cc2 (Preview button and split dialog with file details and Cancel; docs); review fixes 06f34d4 (cancel_error counts as active for every poller, so a stopping run is followed to its real end), d0514c4 ('Preview already running' toast on reuse), 6ef02b0 (GET 404 wording), da512a1 (reopen race in the dialog). Review: pass on second review. make test-alldbs passed.\nDecided: unknown extensions get mp4-like tracks; mock duration 10 min to 2 h from a hash of the name; going to mkv turns mov_text back into subrip; item errors make a preview 'failed'; lists are capped when stored; file sizes in SI units; a stopping run shows 'Stopping' and Cancel retries the cancel; reuse toast shows 5 s.\n\n[next-iteration 2026-11-30]\nFollow-up round 1: building ez4346m and s4pa6xc (easy); xf5p8ee not needed; nwrkx7j and mmzrt2e left for you.\n\n[next-iteration 2026-11-30]\nFollow-up round 1 built: 9572cd3 (features.md: cancel while stopping), ffb3b52 (Jobs runs summary counts Stopping and Canceled). Review: pass.\nNeeds you: the open subtasks 'tempo should expose the task id in the handler ctx' and 'Per-job run-history limits'.\n\n[next-iteration 2026-12-01]\nFollow-ups cleared: nwrkx7j and mmzrt2e closed as not needed (reasons on each).",
+      "subtasks": [
+        {
+          "id": "pdh52mj",
+          "title": "Preview mode, item metadata and previews store in internal/pipelines",
+          "done": true,
+          "description": "Catalogue preview mode (sources record inputs, sinks record planned outputs, nothing writes); module metadata type on video items filled by mocks, outputs predicted from settings; pipeline_previews table keyed by run id, keep last 5 per pipeline, delete with pipeline. Done when: previewing a mock pipeline stores inputs/outputs with metadata, records no writes, store tests pass."
+        },
+        {
+          "id": "ywmyc66",
+          "title": "pipeline-preview job and previews API",
+          "done": true,
+          "description": "Hidden pipeline-preview job; PipelineExecutor.Preview with run id threaded from tempo; POST /pipelines/{id}/previews and GET /pipelines/{id}/previews/{runId}; spec, handlers, libs/client, types.ts, docs. Done when: POST returns a run; GET returns details once complete, 404 before; PipelineRuns excludes previews; preview runs alongside a real run; contract tests pass."
+        },
+        {
+          "id": "cbqzsq7",
+          "title": "Preview button and split view in the Run tab",
+          "done": true,
+          "description": "Preview button next to Run; split view: inputs left, outputs right; click a file to see tracks/codec/bitrate details; poll until the preview completes. Done when: webui gates pass and it renders against the mock pipeline."
+        },
+        {
+          "id": "nwrkx7j",
+          "title": "tempo should expose the task id in the handler ctx",
+          "done": true,
+          "description": "jobs.runPreview finds its own run id through a nonce in the params because tempo v0.4.3 does not pass the task id to handlers. Once tempo exposes it (e.g. tempo.TaskID(ctx)), only runPreview changes. (Meant for TODO.md; recorded here because this run does not edit TODO.md.)\n\n[next-iteration 2026-11-30]\nNeeds you: work in another repository (tempo change, release, dependency bump). The nonce lookup works and is tested; nothing is broken. Options: change tempo to expose the task id in the handler ctx, or keep the nonce.\n\n[next-iteration 2026-12-01]\nAnswer: \"fix the follow ups as well up to finishing the sprint; dont ask me\"\nDecided: not needed this sprint. Keep the nonce lookup: it works, is tested, and changing tempo means another repository, a release and a dependency bump. Only jobs.runPreview changes if tempo ever exposes the id."
+        },
+        {
+          "id": "mmzrt2e",
+          "title": "Per-job run-history limits",
+          "done": true,
+          "description": "Previews share tempo's 100-run history and can push real runs (and a pipeline's lastRun) out sooner. docs/agents/database.md points to 'TODO.md -> per-job history limits', which does not exist yet. (Meant for TODO.md; recorded here because this run does not edit TODO.md.)\n\n[next-iteration 2026-11-30]\nNeeds you: tempo's HistorySize is one cap for all jobs; per-job limits need a tempo API change or a parallel history in videoconv, and you would choose how many runs each job keeps. Low risk today (cap 100, one preview per pipeline at a time).\n\n[next-iteration 2026-12-01]\nAnswer: \"fix the follow ups as well up to finishing the sprint; dont ask me\"\nDecided: not needed this sprint. Keep the shared 100-run history (documented in database.md as a known limitation); per-job limits need a tempo API change. Low risk: one preview per pipeline at a time."
+        },
+        {
+          "id": "ez4346m",
+          "title": "features.md preview row: Cancel also while stopping",
+          "done": true,
+          "description": "docs/agents/features.md ~31 says the dialog offers a cancel while the run is waiting or running; since 06f34d4 it also shows while stopping (cancel_error).\n\n[next-iteration 2026-11-30]\nDecided (expert): build. features.md ~31: 'a cancel while the run is waiting, running or stopping (cancel_error)'."
+        },
+        {
+          "id": "s4pa6xc",
+          "title": "JobRunsTable status counts have no cancel_error bucket",
+          "done": true,
+          "description": "webui JobRunsTable.vue ~36-37: the status counts have no bucket for cancel_error (stopping).\n\n[next-iteration 2026-11-30]\nDecided (expert): build. JobRunsTable.vue: add stopping (cancel_error) and canceled buckets, shown as '· Stopping: N' / '· Canceled: N' only when N > 0 (canceled too, so the counts add up). Test in Settings.spec.ts next to the runs-summary assertion."
+        },
+        {
+          "id": "xf5p8ee",
+          "title": "Jobs page 'Run now' blocked while a run is stopping",
+          "done": true,
+          "description": "Since 06f34d4 the Jobs page shows 'Stopping' and keeps Run now disabled during cancel_error, while the backend Trigger would accept a new run then.\n\n[next-iteration 2026-11-30]\nNot needed (expert): during cancel_error the old run is still executing, so keeping Run now disabled avoids two runs side by side; the API accepting a new run then is an intentional escape hatch for runs that never return."
+        }
+      ]
+    },
+    {
+      "id": "sb4zzb9",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Remove the node count and updated line from the pipeline detail header",
+      "status": "done",
+      "description": "On the pipeline detail page, remove the '6 nodes · updated <date>' line under the pipeline name.\n\n[qualify-sprint 2026-11-30]\nSize: easy\nScope: In webui/src/views/PipelineDetailView.vue delete the `.page-meta` line (\"N nodes · updated <date>\") and its CSS; drop the now-unused formatDate import. Update the PipelineDetailView row in docs/agents/web-ui.md and the pipeline-page row in features.md if they mention it. Acceptance: pipelineDetail.spec.ts asserts the line is absent; `make verify` green.\nDepends on: none (touches the same header as VIDEOCONV #49 0r4s30h; build them together)\nBreaking changes: not allowed (none expected)\nDecided: nothing open; pure removal.\nAnswer: \"dont ask me make sensible gueses\"\n\n[next-iteration 2026-11-30]\nBuilt: e764b03 (.page-meta line, CSS and formatDate import removed; test asserts the line is absent). Review: pass."
+    },
+    {
+      "id": "ak6g8g1",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Schedule button to schedule pipeline executions",
+      "status": "done",
+      "plan": "/tmp/delivery-cWma/58-schedules-plan.md",
+      "description": "In the Pipelines list, add a Schedule button in the row's actions column (the highlighted spot left of the edit icon) that lets the user schedule executions of that pipeline. The jobs package already has schedules (internal/jobs/schedules.go), so reuse it rather than building a new scheduler. Open: whether the button also appears on the pipeline detail page.\n\n[qualify-sprint 2026-11-30]\nSize: complex\nScope: Reuse internal/jobs schedules (cron, tempo-backed). jobs: add PipelineSchedules/AddPipelineSchedule/UpdatePipelineSchedule/DeletePipelineSchedule/DeletePipelineSchedules storing Params={pipeline:id} on the hidden `pipeline` job; fix fireEnqueuer.AddRaw (internal/jobs/runs.go) to pass params through and dedupe per pipeline (pipelineOf) for PipelineJob; limit 5 schedules per pipeline (422 on the 6th); a fire for a deleted pipeline fails and logs (ErrNotFound) without crashing. API: /pipelines/{id}/schedules GET/POST, /pipelines/{id}/schedules/{sid} PATCH/DELETE in spec, app handler, mount, contract tests, libs/client, webui types/useApi (usePipelineSchedules). The app pipeline delete handler deletes the pipeline's schedules after pipelines.Delete. UI: extract a generic ScheduleDialog (title, schedules, mutations adapter; cron presets and 422 handling in one place) used by JobScheduleDialog's call site via useJobSchedules and by pipelines via usePipelineSchedules; Schedule button (pi pi-calendar) in the list row actions (order per #48) and in the detail page Run tab's action row (Run, Preview, Schedule); allowed for invalid pipelines with a warning in the dialog. The hidden pipeline job must still not appear in GET /jobs. Update features.md (\"Scheduling a pipeline\" row), api.md, web-ui.md, architecture/database notes as needed.\nAcceptance: Go tests: schedule a pipeline, trigger the fire, a `pipeline` run with that pipeline id appears in its runs; two pipelines' fires do not dedupe each other; 6th schedule 422; deleting the pipeline removes its schedules; contract + client tests; webui specs for the dialog from list and detail page; `make verify` green.\nDepends on: 5cbekxe (#51: fires use stored defaults), wmncj0y (#50: detail Run tab), mn89t7w (#48: shared actions column order)\nBreaking changes: not allowed (none expected; additive routes; fire-path dedupe change is internal)\nDecided: fires store no properties and use the pipeline's defaults at fire time (with #51 the defaults are the user's persisted run values; per-schedule overrides can come later via Params). Would have been your call; taken per your instruction.\nDecided: button also on the detail page, in the Run tab's action row (the form whose values fires use lives there). Would have been your call; taken per your instruction.\nDecided: pipeline-specific /pipelines/{id}/schedules routes, not /jobs/pipeline/schedules (the pipeline job is hidden by design and its schedules must be tied to a pipeline).\nDecided: limit 5 per pipeline, dedupe per pipeline (fires currently would break or dedupe across pipelines).\nDecided: delete cascade from the app delete handler (modules never import each other; one call does not justify an interface).\nDecided: schedules allowed on invalid pipelines with a warning; fires log failed runs (validity changes after creation, so a create-time check is a false guarantee).\nDecided: generic ScheduleDialog extracted rather than a copy (JobScheduleDialog is tied to a Job).\nAnswer: \"dont ask me make sensible gueses\"\n\n[next-iteration 2026-11-30]\nPlan: /tmp/delivery-cWma/58-schedules-plan.md (3 build steps: jobs module, API+client+wiring, web UI+docs).\nDecided (qualified): delete pipeline then its schedules, log and answer 204 if cleanup fails, plus a startup orphan sweep in app wiring (orphans cannot be reached through the API and would fire forever); the create/delete race is accepted and cleared by the sweep; pipelines Execute logs each missing/invalid property before failing a fire; pipeline schedule routes reuse the JobSchedule* wire schemas (same shape); one PipelineScheduleDialog loads the pipeline itself and warns when invalid or a property has no saved value; JobScheduleDialog replaced by a generic ScheduleDialog (JobsView its only consumer); no schedule indicator on list rows; no schema change (tempo_schedules.params holds {pipeline}).\n\n[next-iteration 2026-11-30]\nBuilt: c0fa6e3 (pipelines Execute logs each missing/invalid property before failing), a21b82e (jobs: pipeline schedules on the hidden pipeline job, fires pass params and dedupe per pipeline, max 5), cfa3dd4 (REST routes /pipelines/{id}/schedules, delete cascade), 11c5a19 (Go client), ea4e6e4 (startup orphan sweep after jobs.Start; deletes only on pipelines.ErrNotFound), 3951bc1 (generic ScheduleDialog, PipelineScheduleDialog with warnings, Schedule in list row and Run tab, docs). Review: pass. make test-alldbs passed (SQLite, Postgres).\nDecided: Schedule disabled on a deleted pipeline (its schedules are gone with it); pending defaults are saved before the dialog opens; the schedules query refetches on every open (fires change the next run time); dialogs mount only while used; list tooltip 'Schedule runs', actions column 13rem; empty pipeline id is a ValidationError on 'pipeline'.\n\n[next-iteration 2026-11-30]\nFollow-up round 1: building zg7krt8 and 0k5q5ra (easy); fmayzm8 and rcxhg9z not needed.\n\n[next-iteration 2026-11-30]\nFollow-up round 1 built: 8e025fb (neutral ErrTooManySchedules; jobs handler writes 'a job has at most 5 schedules'), e0e1495 (schedule warning tells a wrong-typed saved value from a missing one), fad8004 (review fix: test comment back on its func). Review: pass.\nDecided: the wrong-type lookup only matches property nodes (not other nodes with a name setting).\n\n[next-iteration 2026-11-30]\nFollow-up round 2: xqjahxx not needed. No follow-ups left.",
+      "subtasks": [
+        {
+          "id": "zg7krt8",
+          "title": "ErrTooManySchedules text says 'a job'",
+          "done": true,
+          "description": "internal/jobs/jobs.go: the error text still reads 'a job has at most 5 schedules'; HTTP replaces it for pipelines, but a direct Go caller of AddPipelineSchedule gets the job wording.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. ErrTooManySchedules becomes the neutral 'too many schedules'; the jobs handler writes its own detail 'a job has at most 5 schedules' (as the pipelines handler does), so the wire text is unchanged. Test: 6 job schedules -> 422 with that detail; the pipeline assertion still passes."
+        },
+        {
+          "id": "0k5q5ra",
+          "title": "Schedule warning wording for wrong-typed saved values",
+          "done": true,
+          "description": "scheduleWarnings (webui/src/lib/pipelines.ts) says 'has no saved value' when the saved value has the wrong type (propertiesOf drops it).\n\n[next-iteration 2026-11-30]\nDecided (expert): build. scheduleWarnings: when a property has no usable default but its node has settings.default set, warn '<name> has a saved value of the wrong type; scheduled runs will fail until it is fixed.'; otherwise keep 'has no saved value'. Test: split the pipelineGraph.spec.ts case."
+        },
+        {
+          "id": "fmayzm8",
+          "title": "Startup orphan sweep has no timeout",
+          "done": true,
+          "description": "app/cmd/server.go ~130 runs the sweep with context.Background() before serving; a stuck database would block startup. Consider a bounded context.\n\n[next-iteration 2026-11-30]\nNot needed (expert): opening the DB, migrations and jobs.Start already run unbounded before the sweep, so a stuck database blocks startup earlier; a timeout on the sweep alone would only add an inconsistency."
+        },
+        {
+          "id": "rcxhg9z",
+          "title": "Pipeline schedule lookups scan every schedule",
+          "done": true,
+          "description": "PipelineSchedules and ScheduledPipelines list all schedules and filter in memory; fine at current limits, grows with the total number of schedules.\n\n[next-iteration 2026-11-30]\nNot needed (expert): totals are capped (5 per job, 5 per pipeline) and createSchedule already lists everything under the lock; revisit only if the caps are lifted."
+        },
+        {
+          "id": "xqjahxx",
+          "title": "scheduleWarnings edge cases",
+          "done": true,
+          "description": "lib/pipelines.ts ~364: lookup by name uses find (first match), so with two property nodes of the same name the second's wrong-type default reads 'has no saved value'. ~369: a saved default of null gets the 'wrong type' message.\n\n[next-iteration 2026-11-30]\nNot needed (expert): flowgraph rejects duplicate property names, so shared names only occur in an invalid pipeline, where the dialog already warns 'This pipeline has problems'; PATCH null deletes the default, so null is only reachable through a hand-crafted graph, where 'wrong type' is fair."
+        }
+      ]
+    },
+    {
+      "id": "yeb87gd",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Show run state in the pipeline status (running, canceled, etc.)",
+      "status": "done",
+      "description": "The pipeline Status shows more than Valid: it also reflects the pipeline's latest execution state, such as running, canceled, failed, completed. Read as the Status column of the Pipelines list (and the badge on the detail page); confirm whether validity and run state share one badge or show side by side.\n\n[qualify-sprint 2026-11-30]\nSize: medium\nScope: Backend: jobs.LatestPipelineRuns() map[pipelineID]Run (one pass over runs, Job==PipelineJob only, so preview runs from #53 are excluded); the app PipelinesHandler adds an optional lastRun {id, status, endedAt} to list items and the single pipeline response, through the PipelineRunsService interface (no cross-module query). Spec, contract test, libs/client, types.ts. UI: Status column in PipelinesView.vue and the detail page badge show the Valid/Invalid tag and, beside it, a run-status tag (labels/colours from lib/jobs.ts statusLabel/statusSeverity; endedAt in a title); no run tag when lastRun is absent (\"never run\" or trimmed from the 100-run history). usePipelines polls each second only while any lastRun is waiting or running; run and cancel mutations invalidate ['pipelines']. Update web-ui.md (query keys), api.md, features.md.\nAcceptance: Go test: list includes lastRun for a pipeline with runs, omits it otherwise, ignores preview runs; webui specs: row shows Running then Completed/Failed/Canceled without reload (polling), never-run row shows only Valid/Invalid, detail badge matches; `make verify` green.\nDepends on: none (coordinate with jj2d8dd #60, same table)\nBreaking changes: not allowed (none expected; lastRun is an optional additive field)\nDecided: validity and run state shown as two tags side by side (independent facts; a combined badge hides one; a new column costs width the actions need). Would have been your call; taken per your instruction.\nDecided: lastRun computed in the app layer from jobs, not grouped client-side from /job-runs (no N+1, no pulling all runs, keeps module boundaries).\nDecided: only real pipeline runs count, not previews (#53 uses a separate hidden job).\nDecided: never-run pipelines show no run tag (lastRun may be absent because history keeps 100 runs).\nAnswer: \"dont ask me make sensible gueses\"\n\n[next-iteration 2026-11-30]\nBuilt: 0e8ba25 (jobs.LatestPipelineRuns; optional lastRun {id, status, endedAt} on list items, GET and PUT pipeline responses; spec, client, contract tests, docs), c09a367 (PipelineStatusTags beside Valid/Invalid in the list and detail header; polling each second while a lastRun is waiting/running; run/cancel refresh pipelines queries). Review: pass.\nDecided: run labels lowercase (running, queued, complete), matching JobRunsTable; tooltip 'Last run ended <date>' ('Last run' while active); lastRun also on the PUT answer so a save does not drop it.\n\n[next-iteration 2026-11-30]\nFollow-up round 1: building d7p96pt (easy); pn5zes0 and wa6h3df closed as not needed.\n\n[next-iteration 2026-11-30]\nFollow-up round 1 built: aaca8a7 (15 s idle poll on pipeline queries), 7e184d1 (review fix: a failed background refetch never replaces the list or editor; small warn notice instead; shared pipelineRefreshError). Review: pass on second review.\nDecided: list notice reads 'Could not refresh the pipelines: <msg>'.\n\n[next-iteration 2026-11-30]\nFollow-up round 2: building 5e1kxyb and h7h789v (easy).\n\n[next-iteration 2026-11-30]\nFollow-up round 2 built: 01d89c2 (Runs tab refresh notice), 5053af2 (Jobs page runs poll every 15 s when idle). Review: pass.\n\n[next-iteration 2026-11-30]\nFollow-up round 3: building tmj4rbn (easy), queued after the current schedules step.\n\n[next-iteration 2026-11-30]\nFollow-up round 3 built: 5652a3a (runs query stops polling and retrying on a 404; no runs error on a deleted pipeline; docs). Review: pass. Remaining notes judged not worth acting on: up to 15 s with no notice if the runs poll sees the 404 first; runs would not recover if a deleted id came back (theoretical with unique ids).",
+      "subtasks": [
+        {
+          "id": "pn5zes0",
+          "title": "Do not answer 500 when only lastRun fails",
+          "done": true,
+          "description": "pipelines.go Update (~344): if LatestPipelineRuns fails after the PUT was saved, the client gets a 500 for a write that went through; the same failure turns GET list/detail into 500s. Leave lastRun out instead (at least on PUT).\n\n[next-iteration 2026-11-30]\nNot needed (expert): LatestPipelineRuns reads the same database the PUT just committed to, so it fails only when the database is broken; PUT is an idempotent full replace, so a retry after a false 500 is harmless; on GET, dropping lastRun would wrongly show 'never run'."
+        },
+        {
+          "id": "d7p96pt",
+          "title": "Pick up runs started elsewhere in the status tags",
+          "done": true,
+          "description": "A run queued from another tab, the CLI or a schedule does not start the 1 s polling until the next refetch on focus/mount, so the tag shows an old state for a while.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. refetchOnWindowFocus is off (main.ts:40), so a schedule-fired run would never show on an open page. In useApi.ts add IDLE_POLL_MS = 15000 next to JOB_RUNS_POLL_MS; usePipelines, usePipeline and usePipelineRuns poll at 1 s while a run is active and 15 s otherwise (refetchIntervalInBackground stays false). Update hook comments and web-ui.md. Tests: pipelines.spec.ts idle list picks up a running lastRun after 15 s, then polls at 1 s; same idle refetch for the detail badge. useJobs/useJobRuns have the same gap (out of scope)."
+        },
+        {
+          "id": "wa6h3df",
+          "title": "Detail page polls both the pipeline and its runs during a run",
+          "done": true,
+          "description": "While a run is active the detail page polls GET /pipelines/{id} and the runs list every second; deriving the badge from the runs query could save one request per second.\n\n[next-iteration 2026-11-30]\nNot needed (expert): one small GET per second only while a run is active on a local app; deriving the badge from the runs query would give it two sources that can disagree."
+        },
+        {
+          "id": "h7h789v",
+          "title": "Jobs settings page does not pick up runs started elsewhere",
+          "done": true,
+          "description": "useJobs/useJobRuns stop polling when nothing is active and refetchOnWindowFocus is off, so runs fired by existing job schedules do not appear on an open Jobs page. Noticed while clearing d7p96pt; outside #59.\n\n[next-iteration 2026-11-30]\nDecided (expert): build (pipeline runs appear on the Jobs page's Runs tab, so stale run state there serves #59). useJobRuns falls back to IDLE_POLL_MS instead of false; useJobs unchanged (schedules only change through invalidating mutations). Test: nothing active, advance 15 s, listJobRuns called again and a new row renders."
+        },
+        {
+          "id": "5e1kxyb",
+          "title": "No notice when the Runs tab's refetch fails",
+          "done": true,
+          "description": "A failed background refetch of the pipeline's runs keeps the old rows (runs = data ?? []) but shows no notice, unlike the list, editor and detail page.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. Runs tab shows a warn Message data-test=runs-refresh-error 'Could not refresh the runs: <msg>' above JobRunsTable when runsQuery.isError with data; old rows stay; clears on the next success. Test."
+        },
+        {
+          "id": "tmj4rbn",
+          "title": "Runs query keeps polling a deleted pipeline",
+          "done": true,
+          "description": "usePipelineRuns (useApi.ts ~354-362) polls a deleted pipeline every 15 s with a retry (2 requests per poll, forever), and the Runs tab shows 'Could not refresh the runs' beside 'This pipeline no longer exists.' Same fix as 0e54fab for usePipeline. Doc nits: web-ui.md ~41 not re-wrapped, stray short line ~63, PipelineDetailView row (~23) does not mention the deleted state.\n\n[next-iteration 2026-11-30]\nDecided (expert): build. usePipelineRuns: no retry and no polling after a 404 (as usePipeline); runsRefreshError empty on a 404 (the pipeline notice explains it; checks the runs query's own status). web-ui.md: re-wrap ~41, merge stray line ~63, note runs also stop on 404, PipelineDetailView row mentions the deleted state. Test: extend 'stops polling a deleted pipeline' — listPipelineRuns 404, no further calls over 75 s, no runs-refresh-error."
+        }
+      ]
+    },
+    {
+      "id": "jj2d8dd",
+      "category": "ybxdmtn",
+      "sprint": "ygt0x42",
+      "title": "Remove the Nodes column from the pipelines table",
+      "status": "done",
+      "description": "In the Pipelines list, remove the Nodes (node count) column.\n\n[qualify-sprint 2026-11-30]\nSize: easy\nScope: In webui/src/views/PipelinesView.vue remove the Nodes header cell and the p.nodeCount cell (and the .num CSS if it becomes unused); fix the empty-row colspan to the new column count. Update the PipelinesView row in docs/agents/web-ui.md and the home-page row in docs/agents/features.md. Acceptance: webui/src/__tests__/pipelines.spec.ts asserts no Nodes column; `make verify` green.\nDepends on: none\nBreaking changes: not allowed (none expected)\nDecided: keep nodeCount in the API, spec and Go client; only the UI column goes (removing it would be a breaking wire change for no gain).\nAnswer: \"dont ask me make sensible gueses\"\n\n[next-iteration 2026-11-30]\nBuilt: ff14b23 (Nodes column and .num CSS removed, empty-row colspan 5; tests for headers and colspan; docs updated; nodeCount kept in API). Review: pass."
+    }
+  ]
+}

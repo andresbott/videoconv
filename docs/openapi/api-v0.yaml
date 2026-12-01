@@ -1,0 +1,1807 @@
+openapi: 3.1.0
+info:
+  title: videoconv /api/v0 API
+  version: 0.1.0
+  contact:
+    name: Andres Bott
+    url: https://github.com/AndresBott/videoconv
+  description: >
+    API of videoconv: build information and the background jobs that will run
+    the video conversions.
+
+
+    This document is written by hand (design-first) and is the contract of
+    `app/router/api_v0.go`. The tests in `app/router/openapi_test.go` fail when
+    a route is missing on either side, or when a response body does not match
+    its schema.
+
+
+    Errors are RFC 9457 problem details (`application/problem+json`). With
+    `Env.Production: true` the body is masked: only `type`, `title`, `status`
+    and `instance` are returned, without the internal `detail`.
+
+
+    The API has no authentication: videoconv is a single-user app, meant to
+    run behind your own network boundary.
+
+
+    Jobs are background work the server defines (`GET /jobs`). A job has at
+    most one waiting or running run at a time. Run and schedule ids are UUID
+    strings.
+
+
+    Profiles are the conversion presets the transcode job will use: codec,
+    encoder, container and quality. Profile ids are UUID strings.
+servers:
+  - url: /api/v0
+    description: >
+      Every path below is mount-relative. The base is modelled exclusively
+      through this `servers` entry, so bumping the version prefix stays a
+      one-line change, with no path or operationId edits.
+tags:
+  - name: info
+    description: Build and runtime information about the server.
+  - name: jobs
+    description: >
+      Background jobs: start a run, follow its progress
+      and log, cancel it, and run a job on cron schedules. Backed by the
+      `internal/jobs` module.
+  - name: profiles
+    description: >
+      Conversion profiles: named presets of codec, encoder, container and
+      quality. Backed by the `internal/profiles` module.
+  - name: pipelines
+    description: >
+      Experimental. Pipelines: named graphs of nodes (sources, transforms,
+      sinks and properties) stored as one JSON document, and the catalogue of
+      node types a graph can use. Backed by the `internal/pipelines` module.
+  - name: files
+    description: >
+      The server's file system, read only and confined to the folders set in
+      the config (`Files.Roots`, by default the home folder of the user
+      running the server). Backed by the `libs/fsbrowse` library.
+paths:
+  /info:
+    get:
+      operationId: getInfo
+      tags: [info]
+      summary: Get build information
+      description: >
+        Reports the build information baked into the binary at release time
+        (via `-ldflags`) and the Go version it was compiled with.
+      responses:
+        '200':
+          description: Build information.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Info'
+
+  /jobs:
+    get:
+      operationId: listJobs
+      tags: [jobs]
+      summary: List jobs
+      description: >
+        Returns every job the server defines, each with its schedules.
+      responses:
+        '200':
+          description: The jobs.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobList'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /jobs/{jobName}/runs:
+    parameters:
+      - $ref: '#/components/parameters/JobName'
+    post:
+      operationId: runJob
+      tags: [jobs]
+      summary: Run a job
+      description: >
+        Queues a run of the job. While a run of the job is waiting or running,
+        no second one is queued: the answer is `200` with that run instead of
+        `202` with a new one.
+      responses:
+        '202':
+          description: The queued run.
+          headers:
+            Location:
+              description: URL of the run.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobRun'
+        '200':
+          description: The run of the job already waiting or running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobRun'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/QueueFull'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /jobs/{jobName}/schedules:
+    parameters:
+      - $ref: '#/components/parameters/JobName'
+    post:
+      operationId: createJobSchedule
+      tags: [jobs]
+      summary: Schedule a job
+      description: >
+        Adds a cron schedule that runs the job. A job has at most 5 schedules.
+        A fire while a run of the job is still waiting or running is skipped.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobScheduleInput'
+      responses:
+        '201':
+          description: The created schedule.
+          headers:
+            Location:
+              description: URL of the created schedule.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobSchedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /jobs/{jobName}/schedules/{scheduleId}:
+    parameters:
+      - $ref: '#/components/parameters/JobName'
+      - $ref: '#/components/parameters/ScheduleId'
+    patch:
+      operationId: updateJobSchedule
+      tags: [jobs]
+      summary: Change a job schedule
+      description: >
+        Changes the cron expression or pauses and resumes a schedule; absent
+        fields are left as they are.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobSchedulePatch'
+      responses:
+        '200':
+          description: The changed schedule.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobSchedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/Internal'
+    delete:
+      operationId: deleteJobSchedule
+      tags: [jobs]
+      summary: Delete a job schedule
+      description: Deletes the schedule; runs it already queued are not affected.
+      responses:
+        '204':
+          description: The schedule was deleted.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /job-runs:
+    get:
+      operationId: listJobRuns
+      tags: [jobs]
+      summary: List job runs
+      description: >
+        Returns the runs of every job, newest first: the waiting and running
+        ones and the recent history. The server keeps a bounded history of
+        finished runs, so old runs and their logs disappear.
+      responses:
+        '200':
+          description: The runs.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobRunList'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /job-runs/{runId}:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    get:
+      operationId: getJobRun
+      tags: [jobs]
+      summary: Get a job run
+      description: Returns one run, with its progress while it runs.
+      responses:
+        '200':
+          description: The run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobRun'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /job-runs/{runId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    post:
+      operationId: cancelJobRun
+      tags: [jobs]
+      summary: Cancel a job run
+      description: >
+        Cancels a waiting run, or stops a running one and waits for it to end.
+        A run that already ended is left as it is: the answer is `204` too.
+      responses:
+        '204':
+          description: The run is not waiting or running any more.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /job-runs/{runId}/log:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    get:
+      operationId: getJobRunLog
+      tags: [jobs]
+      summary: Get a job run's log
+      description: >
+        Returns the last lines of the run's log as plain text, one
+        `<RFC 3339 time> <LEVEL> <message>` line each, empty before the run
+        starts.
+      parameters:
+        - name: tail
+          in: query
+          required: false
+          description: How many of the last lines to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 1000
+      responses:
+        '200':
+          description: The log.
+          content:
+            text/plain:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /profiles:
+    get:
+      operationId: listProfiles
+      tags: [profiles]
+      summary: List profiles
+      description: Returns every conversion profile, ordered by name.
+      responses:
+        '200':
+          description: The profiles.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileList'
+        '500':
+          $ref: '#/components/responses/Internal'
+    post:
+      operationId: createProfile
+      tags: [profiles]
+      summary: Create a profile
+      description: >
+        Adds a conversion profile. Only the numbers of the chosen quality mode
+        may be set; names are unique.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfileInput'
+      responses:
+        '201':
+          description: The created profile.
+          headers:
+            Location:
+              description: URL of the created profile.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /profiles/{profileId}:
+    parameters:
+      - $ref: '#/components/parameters/ProfileId'
+    get:
+      operationId: getProfile
+      tags: [profiles]
+      summary: Get a profile
+      description: Returns one conversion profile.
+      responses:
+        '200':
+          description: The profile.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+    put:
+      operationId: updateProfile
+      tags: [profiles]
+      summary: Replace a profile
+      description: >
+        Replaces every setting of the profile; numbers of quality modes other
+        than the chosen one are cleared.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfileInput'
+      responses:
+        '200':
+          description: The changed profile.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/Internal'
+    delete:
+      operationId: deleteProfile
+      tags: [profiles]
+      summary: Delete a profile
+      description: Deletes the profile.
+      responses:
+        '204':
+          description: The profile was deleted.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /pipelines:
+    get:
+      operationId: listPipelines
+      tags: [pipelines]
+      summary: List pipelines
+      description: Returns every pipeline, ordered by name then id, without its graph.
+      responses:
+        '200':
+          description: The pipelines.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineList'
+        '500':
+          $ref: '#/components/responses/Internal'
+    post:
+      operationId: createPipeline
+      tags: [pipelines]
+      summary: Create a pipeline
+      description: >
+        Adds a pipeline. A missing `graph` means an empty graph. A well-formed
+        graph is always saved; the rules it breaks are reported as `problems`
+        and make `valid` false. Names are unique.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineCreate'
+      responses:
+        '201':
+          description: The created pipeline.
+          headers:
+            Location:
+              description: URL of the created pipeline.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pipeline'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /pipelines/{pipelineId}:
+    parameters:
+      - $ref: '#/components/parameters/PipelineId'
+    get:
+      operationId: getPipeline
+      tags: [pipelines]
+      summary: Get a pipeline
+      description: Returns one pipeline with its graph; `valid` and `problems` are computed on every read.
+      responses:
+        '200':
+          description: The pipeline.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pipeline'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+    put:
+      operationId: updatePipeline
+      tags: [pipelines]
+      summary: Replace a pipeline
+      description: >
+        Replaces the name, description and graph. A `422` is only for the name,
+        the description length and the shape of the document (version, empty
+        or duplicate ids, an edge naming a missing node); any other broken rule
+        is a problem of a saved pipeline.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineUpdate'
+      responses:
+        '200':
+          description: The changed pipeline.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pipeline'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/Internal'
+    delete:
+      operationId: deletePipeline
+      tags: [pipelines]
+      summary: Delete a pipeline
+      description: >
+        Deletes the pipeline and its schedules. Runs already queued are not
+        affected.
+      responses:
+        '204':
+          description: The pipeline was deleted.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /pipelines/{pipelineId}/runs:
+    parameters:
+      - $ref: '#/components/parameters/PipelineId'
+    post:
+      operationId: runPipeline
+      tags: [pipelines]
+      summary: Run a pipeline
+      description: >
+        Queues a run of the pipeline with the given property values, as a run
+        of the hidden job `pipeline`: its status, log and cancel are those of
+        `/job-runs`. A property without a value uses the property's default;
+        `{"properties": {}}` runs with the stored defaults. A property with
+        neither a value (a `null` is none) nor a default, or with a value of
+        the wrong type for it, is a `422` with one error per such property,
+        pointer `/properties/<name>`, and nothing is queued; values for names
+        no property has are ignored. While a run of the pipeline is waiting
+        or running, no second one is queued: the answer is `200` with that
+        run. A pipeline with problems is a `422`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineRunInput'
+      responses:
+        '202':
+          description: The queued run.
+          headers:
+            Location:
+              description: URL of the run under `/job-runs`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobRun'
+        '200':
+          description: The run of the pipeline already waiting or running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobRun'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/QueueFull'
+        '500':
+          $ref: '#/components/responses/Internal'
+    get:
+      operationId: listPipelineRuns
+      tags: [pipelines]
+      summary: List a pipeline's runs
+      description: The runs of the pipeline the job history still holds, newest first.
+      responses:
+        '200':
+          description: The runs.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobRunList'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /pipelines/{pipelineId}/previews:
+    parameters:
+      - $ref: '#/components/parameters/PipelineId'
+    post:
+      operationId: previewPipeline
+      tags: [pipelines]
+      summary: Preview a pipeline
+      description: >
+        Queues a preview (a dry run) of the pipeline with the given property
+        values, as a run of the hidden job `pipeline-preview`: its status, log
+        and cancel are those of `/job-runs`. A preview writes nothing; it finds
+        the pipeline's input files and the files it would write, with their
+        predicted media, and keeps them for
+        `GET /pipelines/{pipelineId}/previews/{runId}` once the run ends. The
+        property values and the `422`s are those of
+        `POST /pipelines/{pipelineId}/runs`. While a preview of the pipeline is
+        waiting or running, no second one is queued: the answer is `200` with
+        that run. A real run of the pipeline does not count: the two run side
+        by side, and a preview is never one of the pipeline's runs nor its
+        `lastRun`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineRunInput'
+      responses:
+        '202':
+          description: The queued preview run.
+          headers:
+            Location:
+              description: URL of the run under `/job-runs`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobRun'
+        '200':
+          description: The preview run of the pipeline already waiting or running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobRun'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/QueueFull'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /pipelines/{pipelineId}/previews/{runId}:
+    parameters:
+      - $ref: '#/components/parameters/PipelineId'
+      - $ref: '#/components/parameters/RunId'
+    get:
+      operationId: getPipelinePreview
+      tags: [pipelines]
+      summary: Get a pipeline preview
+      description: >
+        What the preview run `runId` found: the input files and the files the
+        pipeline would write, with their media. A failed or canceled preview
+        answers `200` too, with what it found until it stopped. A pipeline
+        keeps its last 5 previews. `404` until the preview has been stored (at
+        the end of the preview, so a `200` may come while its run still shows
+        `running`; once the run has ended, a `404` is final), for an unknown
+        run, a run of another pipeline, a run that ended before the preview
+        started (e.g. canceled while waiting) and a preview dropped for newer
+        ones.
+      responses:
+        '200':
+          description: The preview.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelinePreview'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /pipelines/{pipelineId}/defaults:
+    parameters:
+      - $ref: '#/components/parameters/PipelineId'
+    patch:
+      operationId: setPipelineDefaults
+      tags: [pipelines]
+      summary: Set property defaults
+      description: >
+        Stores the given values as the defaults of the named property nodes
+        (every property node with that name); a `null` removes the default.
+        Properties not named are left as they are, and the pipeline's
+        `updatedAt` does not change. Allowed on a pipeline with problems. An
+        unknown property name or a value that does not match the property's
+        type is a `422` on `/properties/{name}`, and nothing is stored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineDefaultsInput'
+      responses:
+        '204':
+          description: The defaults were stored.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /pipelines/{pipelineId}/schedules:
+    parameters:
+      - $ref: '#/components/parameters/PipelineId'
+    get:
+      operationId: listPipelineSchedules
+      tags: [pipelines]
+      summary: List a pipeline's schedules
+      description: The cron schedules that run the pipeline, oldest first.
+      responses:
+        '200':
+          description: The schedules.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineScheduleList'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+    post:
+      operationId: createPipelineSchedule
+      tags: [pipelines]
+      summary: Schedule a pipeline
+      description: >
+        Adds a cron schedule that runs the pipeline. A pipeline has at most 5
+        schedules. A fire runs the pipeline with its stored property defaults,
+        as a run of the hidden job `pipeline`; a fire while a run of the
+        pipeline is still waiting or running is skipped. When the pipeline has
+        problems, or a property has no default or one of the wrong type, the
+        fired run fails, with the reason in its log.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobScheduleInput'
+      responses:
+        '201':
+          description: The created schedule.
+          headers:
+            Location:
+              description: URL of the created schedule.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobSchedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /pipelines/{pipelineId}/schedules/{scheduleId}:
+    parameters:
+      - $ref: '#/components/parameters/PipelineId'
+      - $ref: '#/components/parameters/ScheduleId'
+    patch:
+      operationId: updatePipelineSchedule
+      tags: [pipelines]
+      summary: Change a pipeline schedule
+      description: >
+        Changes the cron expression or pauses and resumes one of the
+        pipeline's schedules; absent fields are left as they are. A schedule
+        of another pipeline is a `404`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobSchedulePatch'
+      responses:
+        '200':
+          description: The changed schedule.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobSchedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/Internal'
+    delete:
+      operationId: deletePipelineSchedule
+      tags: [pipelines]
+      summary: Delete a pipeline schedule
+      description: >
+        Deletes one of the pipeline's schedules; runs it already queued are
+        not affected. A schedule of another pipeline is a `404`.
+      responses:
+        '204':
+          description: The schedule was deleted.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /pipeline-node-types:
+    get:
+      operationId: listPipelineNodeTypes
+      tags: [pipelines]
+      summary: List the node types
+      description: >
+        The catalogue of node types a pipeline graph can use, with their ports
+        and settings. The mock nodes ship today; pipelines built from them
+        carry no compatibility promise.
+      responses:
+        '200':
+          description: The node types.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeTypeList'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /fs/directories:
+    get:
+      operationId: listDirectories
+      tags: [files]
+      summary: List the subfolders of a server folder
+      description: >
+        Lists the subfolders of `path`, sorted by name (case-insensitive),
+        never files. Without `path` (or with an empty one) it lists the
+        configured roots that exist. Only folders inside a root can be listed,
+        symlinks resolved: a symlinked folder is listed and followed while it
+        stays inside its root. Folders whose name starts with a dot are left
+        out of the listing unless `hidden` is true; this is a filter, not
+        access control: a dot-folder inside a root asked for by `path` is
+        listed.
+      parameters:
+        - name: path
+          in: query
+          required: false
+          description: The absolute path of the folder to list; empty lists the roots.
+          schema:
+            type: string
+        - name: hidden
+          in: query
+          required: false
+          description: Include the folders whose name starts with a dot.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: The folder's subfolders, or the roots.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirectoryListing'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          description: >
+            `path` is relative, outside every root, led outside its root by a
+            symlink (whether the target exists or not), names no folder (a
+            file, a path through a file, a symlink loop, a name too long), or
+            is not readable by the server; `errors` points at `/path`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ValidationProblem'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+components:
+  parameters:
+    JobName:
+      name: jobName
+      in: path
+      required: true
+      description: Name of the job (`Job.name`).
+      schema:
+        type: string
+        maxLength: 64
+        examples: [example]
+    ScheduleId:
+      name: scheduleId
+      in: path
+      required: true
+      description: Id of the schedule.
+      schema:
+        type: string
+        maxLength: 64
+    RunId:
+      name: runId
+      in: path
+      required: true
+      description: Id of the run.
+      schema:
+        type: string
+        maxLength: 64
+
+    ProfileId:
+      name: profileId
+      in: path
+      required: true
+      description: Id of the profile.
+      schema:
+        type: string
+        maxLength: 64
+
+    PipelineId:
+      name: pipelineId
+      in: path
+      required: true
+      description: Id of the pipeline.
+      schema:
+        type: string
+        maxLength: 64
+
+  schemas:
+    Info:
+      type: object
+      additionalProperties: false
+      required: [version, buildTime, commit, goVersion]
+      properties:
+        version:
+          type: string
+          description: Release version, `dev-build` for local builds.
+          examples: [v1.2.3]
+        buildTime:
+          type: string
+          description: Build date, `unknown` for local builds.
+        commit:
+          type: string
+          description: Git commit sha of the build, `undefined` for local builds.
+        goVersion:
+          type: string
+          description: Go version the binary was compiled with.
+          examples: [go1.27.1]
+
+    Job:
+      type: object
+      additionalProperties: false
+      required: [name, title, description, schedules]
+      properties:
+        name:
+          type: string
+          description: Stable id of the job, used in its paths.
+          examples: [example]
+        title:
+          type: string
+          examples: [Example job]
+        description:
+          type: string
+        schedules:
+          type: array
+          description: The schedules of the job, oldest first.
+          items:
+            $ref: '#/components/schemas/JobSchedule'
+
+    JobList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Job'
+
+    JobSchedule:
+      type: object
+      additionalProperties: false
+      required: [id, cron, enabled, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        cron:
+          type: string
+          description: >
+            The cron expression in its stored 6-field form (seconds first): a
+            5-field `0 3 * * *` is stored as `0 0 3 * * *`.
+          examples: ['0 0 3 * * *']
+        enabled:
+          type: boolean
+          description: A disabled schedule is kept but does not fire.
+        nextRunAt:
+          type: string
+          format: date-time
+          description: When it fires next; absent while it is disabled.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    JobScheduleInput:
+      type: object
+      additionalProperties: false
+      required: [cron]
+      properties:
+        cron:
+          type: string
+          description: >
+            A 5-field Unix (`min hour dom month dow`) or 6-field Quartz (seconds
+            first) cron expression, in the server's time zone. It may fire at
+            most once a minute: the seconds field of a 6-field expression must be
+            one number.
+          minLength: 1
+          maxLength: 100
+          examples: ['0 3 * * *']
+        enabled:
+          type: boolean
+          default: true
+
+    JobSchedulePatch:
+      type: object
+      additionalProperties: false
+      description: >
+        Every field is optional; an absent one is left as it is. A `null` field
+        counts as absent.
+      properties:
+        cron:
+          type: string
+          description: As in `JobScheduleInput.cron`.
+          minLength: 1
+          maxLength: 100
+        enabled:
+          type: boolean
+
+    JobRun:
+      type: object
+      additionalProperties: false
+      required: [id, job, status, queuedAt]
+      properties:
+        id:
+          type: string
+        job:
+          type: string
+          description: >
+            Name of the job (`Job.name`), `pipeline` for a pipeline run or
+            `pipeline-preview` for a pipeline preview, hidden jobs that `/jobs`
+            does not list.
+        pipelineId:
+          type: string
+          description: >
+            The pipeline a `pipeline` or `pipeline-preview` run runs; absent
+            for the other jobs.
+        status:
+          type: string
+          description: >
+            `cancel_error` is a run that did not stop in time after a cancel; it
+            ends with the status its own return gives.
+          enum: [waiting, running, complete, failed, panicked, canceled, cancel_error]
+        queuedAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+          description: Absent until the run starts.
+        endedAt:
+          type: string
+          format: date-time
+          description: Absent until the run ends.
+        progress:
+          $ref: '#/components/schemas/JobProgress'
+
+    JobProgress:
+      type: object
+      additionalProperties: false
+      description: The latest progress of a running run; absent on the others.
+      required: [done, total]
+      properties:
+        done:
+          type: integer
+          minimum: 0
+        total:
+          type: integer
+          minimum: 0
+          description: Units of work of the current step; `0` when it has no known size.
+        stage:
+          type: string
+          description: What the run is doing now.
+
+    JobRunList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/JobRun'
+
+    Bitrate:
+      type: integer
+      description: Bits per second.
+      minimum: 1
+      maximum: 1000000000
+      examples: [1500000]
+
+    ProfileInput:
+      type: object
+      additionalProperties: false
+      description: >
+        The settings of a profile. `h265Profile` defaults to `auto`.
+      required: [name, videoCodec, encoder, container, qualityMode, copySubtitles]
+      properties:
+        name:
+          type: string
+          description: Unique; surrounding spaces are trimmed.
+          minLength: 1
+          maxLength: 64
+          examples: ['H.265 VAAPI']
+        videoCodec:
+          type: string
+          enum: [h265]
+        encoder:
+          type: string
+          enum: [software, vaapi, nvenc]
+          description: "`software` is libx265."
+        container:
+          type: string
+          enum: [mkv, mp4]
+        qualityMode:
+          type: string
+          enum: [bitrate_by_height, fixed_bitrate, quality_level]
+          description: >
+            `bitrate_by_height` picks `bitrateSmall` (source below 720 lines),
+            `bitrateMedium` (720 to 1079) or `bitrateHigh` (1080 and up);
+            `fixed_bitrate` uses `bitrate`; `quality_level` uses `qualityLevel`
+            (CRF/QP). Only the chosen mode's numbers may be set.
+        bitrateSmall:
+          $ref: '#/components/schemas/Bitrate'
+        bitrateMedium:
+          $ref: '#/components/schemas/Bitrate'
+        bitrateHigh:
+          $ref: '#/components/schemas/Bitrate'
+        bitrate:
+          $ref: '#/components/schemas/Bitrate'
+        qualityLevel:
+          type: integer
+          minimum: 0
+          maximum: 51
+        maxHeight:
+          type: integer
+          minimum: 144
+          maximum: 4320
+          description: Taller sources are downscaled; absent keeps the source size.
+        h265Profile:
+          type: string
+          enum: [auto, main, main10]
+          description: "`main` forces 8-bit, `main10` 10-bit output; `auto` lets ffmpeg choose."
+        copySubtitles:
+          type: boolean
+          description: "Must be false with container mp4."
+
+    Profile:
+      type: object
+      additionalProperties: false
+      required: [id, name, videoCodec, encoder, container, qualityMode, h265Profile, copySubtitles, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+          description: Unique; surrounding spaces are trimmed.
+          minLength: 1
+          maxLength: 64
+          examples: ['H.265 VAAPI']
+        videoCodec:
+          type: string
+          enum: [h265]
+        encoder:
+          type: string
+          enum: [software, vaapi, nvenc]
+          description: "`software` is libx265."
+        container:
+          type: string
+          enum: [mkv, mp4]
+        qualityMode:
+          type: string
+          enum: [bitrate_by_height, fixed_bitrate, quality_level]
+          description: >
+            `bitrate_by_height` picks `bitrateSmall` (source below 720 lines),
+            `bitrateMedium` (720 to 1079) or `bitrateHigh` (1080 and up);
+            `fixed_bitrate` uses `bitrate`; `quality_level` uses `qualityLevel`
+            (CRF/QP). Only the chosen mode's numbers may be set.
+        bitrateSmall:
+          $ref: '#/components/schemas/Bitrate'
+        bitrateMedium:
+          $ref: '#/components/schemas/Bitrate'
+        bitrateHigh:
+          $ref: '#/components/schemas/Bitrate'
+        bitrate:
+          $ref: '#/components/schemas/Bitrate'
+        qualityLevel:
+          type: integer
+          minimum: 0
+          maximum: 51
+        maxHeight:
+          type: integer
+          minimum: 144
+          maximum: 4320
+          description: Taller sources are downscaled; absent keeps the source size.
+        h265Profile:
+          type: string
+          enum: [auto, main, main10]
+          description: "`main` forces 8-bit, `main10` 10-bit output; `auto` lets ffmpeg choose."
+        copySubtitles:
+          type: boolean
+          description: "Must be false with container mp4."
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ProfileList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Profile'
+
+    PipelineCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: Unique; surrounding spaces are trimmed.
+          minLength: 1
+          maxLength: 64
+          examples: ['Reencode to mp4 and mkv']
+        description:
+          type: string
+          maxLength: 500
+        graph:
+          $ref: '#/components/schemas/Graph'
+
+    PipelineUpdate:
+      type: object
+      additionalProperties: false
+      required: [name, graph]
+      properties:
+        name:
+          type: string
+          description: Unique; surrounding spaces are trimmed.
+          minLength: 1
+          maxLength: 64
+        description:
+          type: string
+          maxLength: 500
+        graph:
+          $ref: '#/components/schemas/Graph'
+
+    Pipeline:
+      type: object
+      additionalProperties: false
+      required: [id, name, description, graph, valid, problems, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        graph:
+          $ref: '#/components/schemas/Graph'
+        valid:
+          type: boolean
+          description: True when the graph breaks no rule; computed on every read.
+        problems:
+          type: array
+          items:
+            $ref: '#/components/schemas/GraphProblem'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        lastRun:
+          $ref: '#/components/schemas/PipelineLastRun'
+
+    PipelineLastRun:
+      type: object
+      additionalProperties: false
+      description: >
+        The pipeline's latest run (the one queued last), from the runs the server
+        keeps; absent when the pipeline never ran or its runs left the history.
+        Follow it with `/job-runs/{runId}`.
+      required: [id, status]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          description: The run's status, as `JobRun.status`.
+          enum: [waiting, running, complete, failed, panicked, canceled, cancel_error]
+        endedAt:
+          type: string
+          format: date-time
+          description: Absent until the run ends.
+
+    PipelineSummary:
+      type: object
+      additionalProperties: false
+      required: [id, name, description, nodeCount, valid, updatedAt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        nodeCount:
+          type: integer
+          minimum: 0
+        valid:
+          type: boolean
+        updatedAt:
+          type: string
+          format: date-time
+        lastRun:
+          $ref: '#/components/schemas/PipelineLastRun'
+
+    PipelineList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PipelineSummary'
+
+    PipelineScheduleList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/JobSchedule'
+
+    Graph:
+      type: object
+      additionalProperties: false
+      description: The pipeline document. `version` must be 1.
+      required: [version, nodes, edges]
+      properties:
+        version:
+          type: integer
+          examples: [1]
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/GraphNode'
+        edges:
+          type: array
+          items:
+            $ref: '#/components/schemas/GraphEdge'
+
+    GraphNode:
+      type: object
+      additionalProperties: false
+      required: [id, type, position, settings, inputs]
+      properties:
+        id:
+          type: string
+          description: Unique in the graph.
+        type:
+          type: string
+          description: A node type id of the catalogue.
+          examples: ['mock.reencode']
+        position:
+          type: object
+          additionalProperties: false
+          required: [x, y]
+          properties:
+            x:
+              type: number
+            y:
+              type: number
+        settings:
+          type: object
+          additionalProperties: true
+          description: Setting values by setting name; their types depend on the setting kind.
+        inputs:
+          type: object
+          additionalProperties: true
+          description: Inline values of value inputs by port name.
+
+    GraphEdge:
+      type: object
+      additionalProperties: false
+      required: [id, from, to]
+      properties:
+        id:
+          type: string
+          description: Unique in the graph.
+        from:
+          $ref: '#/components/schemas/PortRef'
+        to:
+          $ref: '#/components/schemas/PortRef'
+
+    PortRef:
+      type: object
+      additionalProperties: false
+      required: [node, port]
+      properties:
+        node:
+          type: string
+          description: Id of a node of the graph.
+        port:
+          type: string
+
+    GraphProblem:
+      type: object
+      additionalProperties: false
+      description: A broken graph rule; the pipeline is still saved.
+      required: [pointer, detail]
+      properties:
+        pointer:
+          type: string
+          description: JSON pointer into the pipeline, e.g. `/graph/nodes/2/settings/quality`; `/graph` is the whole graph.
+        detail:
+          type: string
+
+    NodeType:
+      type: object
+      additionalProperties: false
+      required: [id, label, category, role, inputs, outputs, settings]
+      properties:
+        id:
+          type: string
+          examples: ['mock.reencode']
+        label:
+          type: string
+        category:
+          type: string
+        role:
+          type: string
+          enum: [source, transform, sink, property]
+        inputs:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodePort'
+        outputs:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodePort'
+        settings:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeSetting'
+
+    NodePort:
+      type: object
+      additionalProperties: false
+      required: [name, label, type, stream]
+      properties:
+        name:
+          type: string
+        label:
+          type: string
+        type:
+          type: string
+          description: Socket type, e.g. `file` for a stream or `text`, `number`, `bool`, `path` for a value.
+        stream:
+          type: boolean
+          description: True for a stream of items, false for a single value.
+
+    NodeSetting:
+      type: object
+      additionalProperties: false
+      required: [name, label, kind, required]
+      properties:
+        name:
+          type: string
+        label:
+          type: string
+        kind:
+          type: string
+          enum: [text, number, bool, path, select, textList, value]
+          description: >
+            `value` is a value of the node's own type: on a property node, the
+            type its `type` setting chooses (`text`, `number`, `bool` or `path`),
+            which is also the type of its `value` output.
+        options:
+          type: array
+          items:
+            type: string
+          description: The allowed values of a `select`.
+        default:
+          description: Default value; its type depends on `kind`.
+        required:
+          type: boolean
+
+    PipelineRunInput:
+      type: object
+      additionalProperties: false
+      properties:
+        properties:
+          type: object
+          description: >
+            Property values by property name; a missing one uses the
+            property's default. A `null` is no value and does not fall back to
+            the default.
+          additionalProperties: true
+
+    PipelineDefaultsInput:
+      type: object
+      additionalProperties: false
+      required: [properties]
+      properties:
+        properties:
+          type: object
+          description: >
+            New defaults by property name: a string for `text` and `path`, a
+            number for `number`, a boolean for `bool`, or `null` to remove the
+            default.
+          additionalProperties:
+            type: [string, number, boolean, 'null']
+
+    PipelinePreview:
+      type: object
+      additionalProperties: false
+      description: >
+        The result of a preview run. Each list holds at most 1000 entries;
+        `inputsTotal` and `outputsTotal` count what was found, and `truncated`
+        is true when any list was cut.
+      required: [runId, pipelineId, status, createdAt, inputs, outputs, inputsTotal, outputsTotal, truncated, errors]
+      properties:
+        runId:
+          type: string
+          description: The preview run under `/job-runs`.
+        pipelineId:
+          type: string
+        status:
+          type: string
+          description: How the preview ended.
+          enum: [complete, failed, canceled]
+        error:
+          type: string
+          description: Why a failed preview failed (at most 1000 characters); absent otherwise.
+        createdAt:
+          type: string
+          format: date-time
+          description: When the preview ended.
+        inputs:
+          type: array
+          description: The files the pipeline's sources found, in the order found.
+          items:
+            $ref: '#/components/schemas/PreviewFile'
+        outputs:
+          type: array
+          description: The files the pipeline would write, in the order planned.
+          items:
+            $ref: '#/components/schemas/PreviewFile'
+        inputsTotal:
+          type: integer
+          minimum: 0
+        outputsTotal:
+          type: integer
+          minimum: 0
+        truncated:
+          type: boolean
+        errors:
+          type: array
+          description: The items a node failed on.
+          items:
+            $ref: '#/components/schemas/PreviewItemError'
+
+    PreviewFile:
+      type: object
+      additionalProperties: false
+      required: [path, media]
+      properties:
+        path:
+          type: string
+        source:
+          type: string
+          description: The input an output comes from; absent on inputs.
+        media:
+          $ref: '#/components/schemas/MediaInfo'
+
+    MediaInfo:
+      type: object
+      additionalProperties: false
+      description: A video file's container, length and tracks; predicted for an output.
+      required: [container, durationSeconds, sizeBytes, bitRate, tracks]
+      properties:
+        container:
+          type: string
+          examples: [mkv]
+        durationSeconds:
+          type: number
+          minimum: 0
+        sizeBytes:
+          type: integer
+          minimum: 0
+        bitRate:
+          type: integer
+          minimum: 0
+          description: Bits per second, every track together.
+        tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/MediaTrack'
+
+    MediaTrack:
+      type: object
+      additionalProperties: false
+      description: One stream of a file; the fields that do not apply to its kind are absent.
+      required: [index, kind, codec]
+      properties:
+        index:
+          type: integer
+          minimum: 0
+        kind:
+          type: string
+          enum: [video, audio, subtitle]
+        codec:
+          type: string
+          examples: [hevc]
+        language:
+          type: string
+          examples: [eng]
+        title:
+          type: string
+        bitRate:
+          type: integer
+          minimum: 0
+          description: Bits per second.
+        width:
+          type: integer
+          minimum: 0
+        height:
+          type: integer
+          minimum: 0
+        frameRate:
+          type: number
+          minimum: 0
+        channels:
+          type: integer
+          minimum: 0
+        sampleRate:
+          type: integer
+          minimum: 0
+
+    PreviewItemError:
+      type: object
+      additionalProperties: false
+      description: A node failure on one item.
+      required: [source, item, node, message]
+      properties:
+        source:
+          type: string
+          description: The source node the item came from.
+        item:
+          type: integer
+          minimum: -1
+          description: The item's position in its source's stream; `-1` when the source itself failed.
+        node:
+          type: string
+          description: The node that failed.
+        message:
+          type: string
+
+    NodeTypeList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeType'
+
+    Problem:
+      type: object
+      description: RFC 9457 problem details.
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          description: Opaque URI identifying the problem type; its last path segment is a stable slug.
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+          description: Human readable explanation; omitted in production mode.
+        instance:
+          type: string
+          description: Path of the request that failed.
+        reference:
+          type: string
+          description: Correlation id of the request, when available.
+
+    DirectoryListing:
+      type: object
+      description: The subfolders of one folder, or the list of roots.
+      required: [path, parent, entries]
+      properties:
+        path:
+          type: string
+          description: The folder listed, cleaned; empty for the list of roots.
+        parent:
+          type: string
+          description: >
+            The folder above `path`; empty at a root and for the list of roots,
+            where going up means the list of roots.
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/DirectoryEntry'
+    DirectoryEntry:
+      type: object
+      required: [name, path]
+      properties:
+        name:
+          type: string
+          description: The folder's name; for a root, its whole path.
+        path:
+          type: string
+          description: The folder's absolute path, to list it next.
+    ValidationProblem:
+      description: A problem with the list of fields that failed validation.
+      allOf:
+        - $ref: '#/components/schemas/Problem'
+        - type: object
+          properties:
+            errors:
+              type: array
+              items:
+                type: object
+                required: [pointer, detail]
+                properties:
+                  pointer:
+                    type: string
+                    description: JSON pointer (RFC 6901) to the failing field, e.g. `/title`.
+                  detail:
+                    type: string
+
+  responses:
+    BadRequest:
+      description: >
+        The request is malformed: the body is not one JSON object of the
+        expected shape, or a query parameter is not of its declared type.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ValidationError:
+      description: >
+        The request is well-formed but breaks a business rule. `errors` points
+        at the field that broke it; the server currently stops at the first
+        one.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ValidationProblem'
+    NotFound:
+      description: The resource does not exist.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    QueueFull:
+      description: The server's job queue is full; try again later.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Internal:
+      description: Unexpected server error.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'

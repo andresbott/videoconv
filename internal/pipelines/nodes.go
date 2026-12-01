@@ -1,0 +1,217 @@
+package pipelines
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+
+	fg "github.com/AndresBott/videoconv/libs/flowgraph"
+)
+
+// streamFile is the stream type of video items.
+const streamFile = "file"
+
+// video is the item flowing through a pipeline: the file it comes from
+// (Source), the name and tags its output gets, and its media as predicted so
+// far.
+type video struct {
+	Name   string
+	Tags   []string
+	Ext    string
+	Source string
+	Media  Media
+}
+
+// NodeType is a node type over video items.
+type NodeType = fg.NodeType[video]
+
+// recorder collects the outputs of one run and rejects repeated paths.
+type recorder struct {
+	mu   sync.Mutex
+	seen map[string]bool
+	out  []string
+}
+
+func newRecorder() *recorder { return &recorder{seen: map[string]bool{}} }
+
+func (r *recorder) record(p string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.seen[p] {
+		return fmt.Errorf("output %s already written in this run", p)
+	}
+	r.seen[p] = true
+	r.out = append(r.out, p)
+	return nil
+}
+
+func (r *recorder) outputs() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.out)
+}
+
+// fileLog collects the files a preview finds or plans.
+type fileLog struct {
+	mu    sync.Mutex
+	files []PreviewFile
+}
+
+func (l *fileLog) add(f PreviewFile) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.files = append(l.files, f)
+}
+
+func (l *fileLog) list() []PreviewFile {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.files)
+}
+
+// execEnv is what the nodes of one run or preview share. In a run the sinks
+// record what they write in written; in a preview (preview true) nothing is
+// written: sources log their items in inputs and sinks log the files they
+// would write in planned, keeping the run's repeated-path check in seen.
+type execEnv struct {
+	preview bool
+	written *recorder
+	seen    *recorder
+	inputs  *fileLog
+	planned *fileLog
+}
+
+func newExecEnv(preview bool) *execEnv {
+	return &execEnv{preview: preview, written: newRecorder(), seen: newRecorder(), inputs: &fileLog{}, planned: &fileLog{}}
+}
+
+var fileIn = fg.Port{Name: "in", Label: "In", Type: streamFile, Stream: true}
+var fileOut = fg.Port{Name: "out", Label: "Out", Type: streamFile, Stream: true}
+
+// textList reads a textList setting, which may be []string or []any.
+func textList(v any) []string {
+	switch l := v.(type) {
+	case []string:
+		return l
+	case []any:
+		out := make([]string, 0, len(l))
+		for _, x := range l {
+			if s, ok := x.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func str(m map[string]any, k string) string {
+	s, _ := m[k].(string)
+	return s
+}
+
+func loadFolder(env *execEnv) NodeType {
+	return NodeType{
+		ID: "mock.load_folder", Label: "Load videos from folder", Category: "Sources", Role: fg.RoleSource,
+		Inputs:  []fg.Port{{Name: "folder", Label: "Folder", Type: string(fg.Path)}},
+		Outputs: []fg.Port{{Name: "files", Label: "Files", Type: streamFile, Stream: true}},
+		Settings: []fg.Setting{
+			{Name: "files", Label: "Files", Kind: fg.KindTextList, Default: []any{"movie.mkv"}},
+		},
+		Emit: func(_ context.Context, nc fg.NodeContext) ([]video, error) {
+			files := textList(nc.Settings["files"])
+			folder := str(nc.Values, "folder")
+			items := make([]video, 0, len(files))
+			for _, f := range files {
+				ext := path.Ext(f)
+				v := video{Name: strings.TrimSuffix(f, ext), Ext: ext, Source: path.Join(folder, f), Media: mockMedia(f)}
+				if env.preview {
+					env.inputs.add(PreviewFile{Path: v.Source, Media: v.Media})
+				}
+				items = append(items, v)
+			}
+			return items, nil
+		},
+	}
+}
+
+func reencode() NodeType {
+	return NodeType{
+		ID: "mock.reencode", Label: "Re-encode", Category: "Video", Role: fg.RoleTransform,
+		Inputs: []fg.Port{fileIn}, Outputs: []fg.Port{fileOut},
+		Settings: []fg.Setting{
+			{Name: "quality", Label: "Quality", Kind: fg.KindSelect, Options: []string{"high", "low"}, Default: "high"},
+			{Name: "tag", Label: "Tag", Kind: fg.KindText, Default: ""},
+		},
+		Process: func(_ context.Context, nc fg.NodeContext, v video) (video, error) {
+			tag := str(nc.Settings, "tag")
+			if tag == "" {
+				tag = str(nc.Settings, "quality")
+			}
+			v.Tags = append(slices.Clone(v.Tags), tag)
+			v.Media = v.Media.reencoded(str(nc.Settings, "quality"))
+			return v, nil
+		},
+	}
+}
+
+func container() NodeType {
+	return NodeType{
+		ID: "mock.container", Label: "Container", Category: "Video", Role: fg.RoleTransform,
+		Inputs: []fg.Port{fileIn}, Outputs: []fg.Port{fileOut},
+		Settings: []fg.Setting{
+			{Name: "container", Label: "Container", Kind: fg.KindSelect, Options: []string{"mp4", "mkv"}, Default: "mp4"},
+		},
+		Process: func(_ context.Context, nc fg.NodeContext, v video) (video, error) {
+			c := str(nc.Settings, "container")
+			v.Ext = "." + c
+			v.Media = v.Media.remuxed(c)
+			return v, nil
+		},
+	}
+}
+
+func saveFolder(env *execEnv) NodeType {
+	return NodeType{
+		ID: "mock.save_folder", Label: "Save to folder", Category: "Outputs", Role: fg.RoleSink,
+		Inputs: []fg.Port{fileIn, {Name: "folder", Label: "Folder", Type: string(fg.Path)}},
+		Settings: []fg.Setting{
+			{Name: "pattern", Label: "Pattern", Kind: fg.KindText, Default: "{name}{tags}.{ext}"},
+		},
+		Consume: func(_ context.Context, nc fg.NodeContext, v video) error {
+			tags := ""
+			if len(v.Tags) > 0 {
+				tags = "." + strings.Join(v.Tags, ".")
+			}
+			name := strings.NewReplacer(
+				"{name}", v.Name, "{tags}", tags, "{ext}", strings.TrimPrefix(v.Ext, "."),
+			).Replace(str(nc.Settings, "pattern"))
+			p := path.Join(str(nc.Values, "folder"), name)
+			if !env.preview {
+				return env.written.record(p)
+			}
+			if err := env.seen.record(p); err != nil {
+				return err
+			}
+			env.planned.add(PreviewFile{Path: p, Source: v.Source, Media: v.Media})
+			return nil
+		},
+	}
+}
+
+func catalogue(env *execEnv) []NodeType {
+	return []NodeType{
+		fg.PropertyNodeType[video](PropertyType, "Property", fg.Text),
+		loadFolder(env), reencode(), container(), saveFolder(env),
+	}
+}
+
+// PropertyType is the id of the property node type; its "type" setting chooses
+// the type of its value.
+const PropertyType = "property"
+
+// Catalogue returns the node types: the property type, then the mock types.
+func Catalogue() []NodeType { return catalogue(newExecEnv(false)) }

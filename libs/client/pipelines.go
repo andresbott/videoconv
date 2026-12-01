@@ -1,0 +1,383 @@
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+// PipelineInput is the writable part of a pipeline. POST may omit Graph (an
+// empty one is stored); PUT requires it.
+type PipelineInput struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Graph       *Graph `json:"graph,omitempty"`
+}
+
+// Pipeline is a stored pipeline with its graph and the problems found on read.
+type Pipeline struct {
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Graph       Graph          `json:"graph"`
+	Valid       bool           `json:"valid"`
+	Problems    []GraphProblem `json:"problems"`
+	CreatedAt   time.Time      `json:"createdAt"`
+	UpdatedAt   time.Time      `json:"updatedAt"`
+	// LastRun is the pipeline's latest run; nil when it never ran or its runs
+	// left the server's history.
+	LastRun *PipelineLastRun `json:"lastRun,omitempty"`
+}
+
+// PipelineSummary is a pipeline as listed, without its graph.
+type PipelineSummary struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	NodeCount   int       `json:"nodeCount"`
+	Valid       bool      `json:"valid"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+	// LastRun is the pipeline's latest run; nil when it never ran or its runs
+	// left the server's history.
+	LastRun *PipelineLastRun `json:"lastRun,omitempty"`
+}
+
+// PipelineLastRun is a pipeline's latest run, in short; follow it with JobRun.
+type PipelineLastRun struct {
+	ID string `json:"id"`
+	// Status is waiting, running, complete, failed, panicked, canceled or cancel_error.
+	Status string `json:"status"`
+	// EndedAt is nil until the run ends.
+	EndedAt *time.Time `json:"endedAt,omitempty"`
+}
+
+// PipelinePreview is what a preview run found: the input files and the files
+// the pipeline would write, with their media. Each list holds at most 1000
+// entries; InputsTotal and OutputsTotal count what was found, and Truncated
+// tells that a list was cut.
+type PipelinePreview struct {
+	RunID      string `json:"runId"`
+	PipelineID string `json:"pipelineId"`
+	// Status is complete, failed or canceled.
+	Status string `json:"status"`
+	// Error is why a failed preview failed; empty otherwise.
+	Error        string             `json:"error,omitempty"`
+	CreatedAt    time.Time          `json:"createdAt"`
+	Inputs       []PreviewFile      `json:"inputs"`
+	Outputs      []PreviewFile      `json:"outputs"`
+	InputsTotal  int                `json:"inputsTotal"`
+	OutputsTotal int                `json:"outputsTotal"`
+	Truncated    bool               `json:"truncated"`
+	Errors       []PreviewItemError `json:"errors"`
+}
+
+// PreviewFile is an input file a preview found, or a file it would write.
+type PreviewFile struct {
+	Path string `json:"path"`
+	// Source is the input an output comes from; empty on inputs.
+	Source string    `json:"source,omitempty"`
+	Media  MediaInfo `json:"media"`
+}
+
+// MediaInfo describes a video file; predicted for an output.
+type MediaInfo struct {
+	Container       string  `json:"container"`
+	DurationSeconds float64 `json:"durationSeconds"`
+	SizeBytes       int64   `json:"sizeBytes"`
+	// BitRate is in bits per second, every track together.
+	BitRate int64        `json:"bitRate"`
+	Tracks  []MediaTrack `json:"tracks"`
+}
+
+// MediaTrack is one stream of a file; the fields that do not apply to its
+// Kind (video, audio or subtitle) are zero.
+type MediaTrack struct {
+	Index    int    `json:"index"`
+	Kind     string `json:"kind"`
+	Codec    string `json:"codec"`
+	Language string `json:"language,omitempty"`
+	Title    string `json:"title,omitempty"`
+	// BitRate is in bits per second.
+	BitRate    int64   `json:"bitRate,omitempty"`
+	Width      int     `json:"width,omitempty"`
+	Height     int     `json:"height,omitempty"`
+	FrameRate  float64 `json:"frameRate,omitempty"`
+	Channels   int     `json:"channels,omitempty"`
+	SampleRate int     `json:"sampleRate,omitempty"`
+}
+
+// PreviewItemError is a node failure on one item of a preview; Item is -1
+// when the source itself failed.
+type PreviewItemError struct {
+	Source  string `json:"source"`
+	Item    int    `json:"item"`
+	Node    string `json:"node"`
+	Message string `json:"message"`
+}
+
+// Graph is the pipeline document; Version must be 1.
+type Graph struct {
+	Version int         `json:"version"`
+	Nodes   []GraphNode `json:"nodes"`
+	Edges   []GraphEdge `json:"edges"`
+}
+
+// GraphNode is one node of a graph. Nil Settings and Inputs are sent as {}.
+type GraphNode struct {
+	ID       string   `json:"id"`
+	Type     string   `json:"type"`
+	Position Position `json:"position"`
+	// Settings holds the setting values by name.
+	Settings map[string]any `json:"settings"`
+	// Inputs holds the inline values of value inputs by port name.
+	Inputs map[string]any `json:"inputs"`
+}
+
+// MarshalJSON sends nil Settings and Inputs as empty objects.
+func (n GraphNode) MarshalJSON() ([]byte, error) {
+	type plain GraphNode
+	if n.Settings == nil {
+		n.Settings = map[string]any{}
+	}
+	if n.Inputs == nil {
+		n.Inputs = map[string]any{}
+	}
+	return json.Marshal(plain(n))
+}
+
+// MarshalJSON sends nil Nodes and Edges as empty arrays.
+func (g Graph) MarshalJSON() ([]byte, error) {
+	type plain Graph
+	if g.Nodes == nil {
+		g.Nodes = []GraphNode{}
+	}
+	if g.Edges == nil {
+		g.Edges = []GraphEdge{}
+	}
+	return json.Marshal(plain(g))
+}
+
+// Position is where a node sits on the canvas.
+type Position struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+// GraphEdge wires an output port to an input port.
+type GraphEdge struct {
+	ID   string  `json:"id"`
+	From PortRef `json:"from"`
+	To   PortRef `json:"to"`
+}
+
+// PortRef names a port of a node.
+type PortRef struct {
+	Node string `json:"node"`
+	Port string `json:"port"`
+}
+
+// GraphProblem is a broken graph rule; the pipeline is still saved.
+type GraphProblem struct {
+	// Pointer is a JSON pointer into the pipeline; /graph is the whole graph.
+	Pointer string `json:"pointer"`
+	Detail  string `json:"detail"`
+}
+
+// NodeType is an entry of the node catalogue.
+type NodeType struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// Category groups the node in a palette.
+	Category string `json:"category"`
+	// Role is source, transform, sink or property.
+	Role     string        `json:"role"`
+	Inputs   []NodePort    `json:"inputs"`
+	Outputs  []NodePort    `json:"outputs"`
+	Settings []NodeSetting `json:"settings"`
+}
+
+// NodePort is an input or output of a node type.
+type NodePort struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	// Type is file for a stream, or text, number, bool, path for a value.
+	Type   string `json:"type"`
+	Stream bool   `json:"stream"`
+}
+
+// NodeSetting describes a setting of a node type.
+type NodeSetting struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	// Kind is text, number, bool, path, select or textList.
+	Kind string `json:"kind"`
+	// Options are the allowed values of a select.
+	Options []string `json:"options,omitempty"`
+	// Default depends on Kind; nil when there is none.
+	Default  any  `json:"default,omitempty"`
+	Required bool `json:"required"`
+}
+
+// Pipelines returns a summary of every pipeline, ordered by name.
+func (c *Client) Pipelines(ctx context.Context) ([]PipelineSummary, error) {
+	var out struct {
+		Items []PipelineSummary `json:"items"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/pipelines", nil, http.StatusOK, &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
+// Pipeline returns one pipeline; an unknown one is ErrNotFound.
+func (c *Client) Pipeline(ctx context.Context, id string) (Pipeline, error) {
+	var out Pipeline
+	err := c.do(ctx, http.MethodGet, pipelinePath(id), nil, http.StatusOK, &out)
+	return out, err
+}
+
+// CreatePipeline adds a pipeline; a broken name, description or document
+// shape (a duplicate name included) is ErrValidation. Graph rule problems are
+// not an error: they come back in Pipeline.Problems.
+func (c *Client) CreatePipeline(ctx context.Context, in PipelineInput) (Pipeline, error) {
+	var out Pipeline
+	err := c.do(ctx, http.MethodPost, "/pipelines", in, http.StatusCreated, &out)
+	return out, err
+}
+
+// UpdatePipeline replaces a pipeline; in.Graph is required. A missing
+// pipeline is ErrNotFound, a broken rule ErrValidation.
+func (c *Client) UpdatePipeline(ctx context.Context, id string, in PipelineInput) (Pipeline, error) {
+	var out Pipeline
+	err := c.do(ctx, http.MethodPut, pipelinePath(id), in, http.StatusOK, &out)
+	return out, err
+}
+
+// DeletePipeline deletes a pipeline; a missing one is ErrNotFound.
+func (c *Client) DeletePipeline(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, pipelinePath(id), nil, http.StatusNoContent, nil)
+}
+
+// PipelineNodeTypes returns the catalogue of node types.
+func (c *Client) PipelineNodeTypes(ctx context.Context) ([]NodeType, error) {
+	var out struct {
+		Items []NodeType `json:"items"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/pipeline-node-types", nil, http.StatusOK, &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
+// RunPipeline queues a run of the pipeline with property values by name; a
+// property left out uses its default. When a run of the pipeline is waiting
+// or running already, it returns that run with reused true. A missing
+// pipeline is ErrNotFound; one with problems, or a property with neither a
+// value nor a default or with a value of the wrong type, ErrValidation; a
+// full queue ErrQueueFull. Follow the run with JobRun and JobRunLog.
+func (c *Client) RunPipeline(ctx context.Context, id string, props map[string]any) (run JobRun, reused bool, err error) {
+	if props == nil {
+		props = map[string]any{}
+	}
+	body := struct {
+		Properties map[string]any `json:"properties"`
+	}{props}
+	status, err := c.call(ctx, http.MethodPost, pipelinePath(id)+"/runs", body, &run, http.StatusAccepted, http.StatusOK)
+	return run, status == http.StatusOK, err
+}
+
+// PreviewPipeline queues a preview (a dry run that writes nothing) of the
+// pipeline with property values by name, checked like RunPipeline's and with
+// its errors. When a preview of the pipeline is waiting or running already, it
+// returns that run with reused true; a real run of the pipeline does not
+// count. Follow the run with JobRun, then read the result with
+// PipelinePreview once it ended.
+func (c *Client) PreviewPipeline(ctx context.Context, id string, props map[string]any) (run JobRun, reused bool, err error) {
+	if props == nil {
+		props = map[string]any{}
+	}
+	body := struct {
+		Properties map[string]any `json:"properties"`
+	}{props}
+	status, err := c.call(ctx, http.MethodPost, pipelinePath(id)+"/previews", body, &run, http.StatusAccepted, http.StatusOK)
+	return run, status == http.StatusOK, err
+}
+
+// PipelinePreview returns what the preview run runID of the pipeline found.
+// It is ErrNotFound until the preview has been stored (at its end, possibly
+// before its run shows as ended), for an unknown run or one of another
+// pipeline, and for a run that ended before previewing anything.
+func (c *Client) PipelinePreview(ctx context.Context, id, runID string) (PipelinePreview, error) {
+	var out PipelinePreview
+	err := c.do(ctx, http.MethodGet, pipelinePath(id)+"/previews/"+url.PathEscape(runID), nil, http.StatusOK, &out)
+	return out, err
+}
+
+// SetPipelineDefaults stores values as the defaults of the named properties of
+// the pipeline; a nil value removes a property's default, a property left out
+// keeps its own. A missing pipeline is ErrNotFound; an unknown property name or
+// a value of the wrong type is ErrValidation, and then nothing is stored.
+func (c *Client) SetPipelineDefaults(ctx context.Context, id string, values map[string]any) error {
+	if values == nil {
+		values = map[string]any{}
+	}
+	body := struct {
+		Properties map[string]any `json:"properties"`
+	}{values}
+	return c.do(ctx, http.MethodPatch, pipelinePath(id)+"/defaults", body, http.StatusNoContent, nil)
+}
+
+// PipelineRuns returns the runs of the pipeline, newest first; a missing
+// pipeline is ErrNotFound.
+func (c *Client) PipelineRuns(ctx context.Context, id string) ([]JobRun, error) {
+	var out struct {
+		Items []JobRun `json:"items"`
+	}
+	if err := c.do(ctx, http.MethodGet, pipelinePath(id)+"/runs", nil, http.StatusOK, &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
+// PipelineSchedules returns the cron schedules of the pipeline, oldest first;
+// a missing pipeline is ErrNotFound.
+func (c *Client) PipelineSchedules(ctx context.Context, id string) ([]JobSchedule, error) {
+	var out struct {
+		Items []JobSchedule `json:"items"`
+	}
+	if err := c.do(ctx, http.MethodGet, pipelinePath(id)+"/schedules", nil, http.StatusOK, &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
+// CreatePipelineSchedule adds a schedule that runs the pipeline with its
+// stored defaults. A missing pipeline is ErrNotFound; a bad cron expression,
+// or one schedule too many, ErrValidation.
+func (c *Client) CreatePipelineSchedule(ctx context.Context, id string, in JobScheduleInput) (JobSchedule, error) {
+	var out JobSchedule
+	err := c.do(ctx, http.MethodPost, pipelinePath(id)+"/schedules", in, http.StatusCreated, &out)
+	return out, err
+}
+
+// UpdatePipelineSchedule changes one of the pipeline's schedules; a missing
+// pipeline or schedule, or one of another pipeline, is ErrNotFound.
+func (c *Client) UpdatePipelineSchedule(ctx context.Context, id, scheduleID string, p JobSchedulePatch) (JobSchedule, error) {
+	var out JobSchedule
+	err := c.do(ctx, http.MethodPatch, pipelineSchedulePath(id, scheduleID), p, http.StatusOK, &out)
+	return out, err
+}
+
+// DeletePipelineSchedule deletes one of the pipeline's schedules; a missing
+// pipeline or schedule, or one of another pipeline, is ErrNotFound.
+func (c *Client) DeletePipelineSchedule(ctx context.Context, id, scheduleID string) error {
+	return c.do(ctx, http.MethodDelete, pipelineSchedulePath(id, scheduleID), nil, http.StatusNoContent, nil)
+}
+
+func pipelinePath(id string) string { return "/pipelines/" + url.PathEscape(id) }
+
+func pipelineSchedulePath(id, scheduleID string) string {
+	return pipelinePath(id) + "/schedules/" + url.PathEscape(scheduleID)
+}

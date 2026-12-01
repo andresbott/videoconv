@@ -1,20 +1,50 @@
-# project specific
+# ---> Go
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+.directory
+
+# Test binary, build with `go test -c`
+*.test
+
+# IDE shenanigans
+*.iml
+.idea/
+
+# build output
+dist/
+
+# SPA: built by `make package-ui`, embedded by app/spa
+app/spa/files/ui/*
+!app/spa/files/ui/.gitkeep
+webui/node_modules/
+webui/dist/
+
+# project databases
+**/__tests__
+# ...but not the web UI's unit tests
+!webui/src/__tests__/
+**/testdbs_sqlite
+carbon.db
+zarf/appData/session
+zarf/appData/sqlite
+zarf/appData/job-logs
+data/
+!zarf/appData/session/.gitkeep
+
+# todo CLI write lock
+/.todo.json.lock
+
+# cover profile of `make test`, read by `make coverage`
+coverage.out
+
+# videoconv sample data and local files
 sample-data/in/*
 sample-data/out/*
 sample-data/tmp/*
 sample-data/fail/*
-
-# linux related
-.directory
-
-
-# User-specific stuff:
-.idea/
-*.iml
-videoconv.yaml
-sample
-templates
-
-dist
 target
-
+/templates
