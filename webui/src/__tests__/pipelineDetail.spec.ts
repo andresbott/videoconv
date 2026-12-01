@@ -468,6 +468,37 @@ describe('Pipeline page', () => {
             expect(api.runPipeline).toHaveBeenCalledWith('p1', { in: '/videos', count: 5 })
         })
 
+        it('keeps the form and says so when the pipeline is gone on a refetch', async () => {
+            vi.mocked(api.setPipelineDefaults).mockResolvedValue(undefined)
+            const w = await mountDetail()
+            expect(w.find('[data-test="refresh-error"]').exists()).toBe(false)
+            const input = w.find('[data-test="prop-in"]')
+            await input.setValue('/videos')
+            vi.mocked(api.getPipeline).mockRejectedValue(problem(404))
+            await wait(600)
+            expect(api.getPipeline).toHaveBeenCalledTimes(2)
+            expect(w.find('[data-test="refresh-error"]').text()).toBe(
+                'This pipeline no longer exists.'
+            )
+            expect(w.find('[data-test="run-form"]').exists()).toBe(true)
+            expect((input.element as HTMLInputElement).value).toBe('/videos')
+        })
+
+        it('says why a poll failed, and clears it on the next successful one', async () => {
+            const w = await mountDetail()
+            vi.mocked(api.getPipeline).mockRejectedValueOnce(
+                problem(500, { detail: 'database is locked' })
+            )
+            await wait(15000)
+            expect(w.find('[data-test="refresh-error"]').text()).toBe(
+                'Could not refresh this pipeline: database is locked'
+            )
+            expect(w.find('[data-test="prop-count"]').exists()).toBe(true)
+            await wait(15000)
+            expect(api.getPipeline).toHaveBeenCalledTimes(3)
+            expect(w.find('[data-test="refresh-error"]').exists()).toBe(false)
+        })
+
         it('shows the saved default after a reload', async () => {
             let stored = pipeline()
             vi.mocked(api.getPipeline).mockImplementation(async () => stored)

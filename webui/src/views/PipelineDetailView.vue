@@ -30,6 +30,7 @@ import { useQueryTab } from '@/composables/useQueryTab'
 import { apiErrorMessage, apiErrorStatus, fieldErrors } from '@/lib/apiError'
 import type { JobRun } from '@/lib/api/types'
 import {
+    pipelineRefreshError,
     propertiesOf,
     runErrorsByProperty,
     VALUE_TYPE_LABELS,
@@ -71,6 +72,13 @@ const loadError = computed(() => {
         ? 'This pipeline does not exist.'
         : apiErrorMessage(query.error.value)
 })
+
+// A refetch (a poll, or the one after saving a default) failed while a
+// pipeline is shown: say so above the tabs and keep the form. Cleared by the
+// next successful refetch.
+const refreshError = computed(() =>
+    query.isError.value && pipeline.value ? pipelineRefreshError(query.error.value) : ''
+)
 
 const properties = computed<PipelineProperty[]>(() =>
     pipeline.value ? propertiesOf(pipeline.value.graph, typesQuery.data.value ?? []) : []
@@ -120,8 +128,8 @@ const defaults = useDebouncedSave<string, DefaultValue>(
 // The form follows the server except for edits in progress: a field shows its
 // stored default unless its change is pending or still being saved. So a
 // default changed elsewhere shows up on the next refetch (every second while a
-// run is active, every 15 seconds otherwise), and a field whose save settled shows what the server holds
-// (after a failed save, the stored default again).
+// run is active, every 15 seconds otherwise), and a field whose save settled
+// shows what the server holds (after a failed save, the stored default again).
 watch(
     () => properties.value.map((p) => [p.name, p.default, defaults.busy(p.name)] as const),
     (fields) => {
@@ -304,6 +312,15 @@ async function cancel(runId: string) {
                 {{ pipeline.problems.length === 1 ? 'problem' : 'problems' }}; fix
                 {{ pipeline.problems.length === 1 ? 'it' : 'them' }} in the editor before running
                 it.
+            </Message>
+
+            <Message
+                v-if="refreshError"
+                severity="warn"
+                :closable="false"
+                data-test="refresh-error"
+            >
+                {{ refreshError }}
             </Message>
 
             <Tabs v-model:value="activeTab">
