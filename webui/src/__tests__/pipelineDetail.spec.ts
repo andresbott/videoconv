@@ -327,6 +327,7 @@ describe('Pipeline page', () => {
             expect(document.body.textContent).toContain('Preview: Example')
             expect(document.body.querySelector('[data-test="preview-inputs"]')).not.toBeNull()
             expect(activeTab(w)).toBe('tab-run')
+            expect(document.body.textContent).not.toContain('Preview already running')
         })
 
         it('opens the preview already in flight on a 200', async () => {
@@ -340,6 +341,11 @@ describe('Pipeline page', () => {
             await w.find('[data-test="preview-pipeline"]').trigger('click')
             await flushPromises()
             expect(document.body.textContent).toContain('Preparing preview…')
+            // the values sent were not used: say so
+            expect(document.body.textContent).toContain('Preview already running')
+            expect(document.body.textContent).toContain(
+                'Showing the preview still running; preview again when it ends to use the current values.'
+            )
         })
 
         it('asks for a property that has no value and no default', async () => {

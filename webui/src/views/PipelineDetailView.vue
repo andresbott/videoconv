@@ -268,7 +268,8 @@ async function run() {
 // --- Preview ---
 
 // A dry run with the form's values, shown in its dialog: the one just queued,
-// or on a 200 the preview already waiting or running. The dialog is mounted
+// or on a 200 the preview already in flight (with a toast, as it ran with the
+// values it was started with). The dialog is mounted
 // from its opening until it has closed, so the run stops polling then.
 const previewPipeline = usePreviewPipeline()
 const previewOf = ref<{ pipelineId: string; runId: string } | null>(null)
@@ -282,6 +283,14 @@ async function preview() {
     if (!started || !showsPipeline(started.pipelineId)) return
     previewOf.value = { pipelineId: started.pipelineId, runId: started.run.id }
     previewVisible.value = true
+    // The preview in flight ran with the values it was started with, not these.
+    if (started.reused)
+        toast.add({
+            severity: 'info',
+            summary: 'Preview already running',
+            detail: 'Showing the preview still running; preview again when it ends to use the current values.',
+            life: 5000
+        })
 }
 
 // --- Schedules ---
