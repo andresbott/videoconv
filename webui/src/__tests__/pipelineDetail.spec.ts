@@ -615,6 +615,25 @@ describe('Pipeline page', () => {
                 expect(api.runPipeline).toHaveBeenCalledWith('p1', { in: '/vid', count: 2 })
             })
 
+            it('keeps what the user is typing across an idle refetch', async () => {
+                const stored = server()
+                vi.mocked(api.getPipeline).mockImplementation(async () => {
+                    const g = graph()
+                    g.nodes[0].settings = { ...g.nodes[0].settings, default: stored.in }
+                    return pipeline({ graph: g })
+                })
+                const w = await mountDetail()
+                await wait(14700)
+                await w.find('[data-test="prop-in"]').setValue('/vid')
+                stored.in = '/elsewhere'
+                await wait(300)
+                expect(api.getPipeline).toHaveBeenCalledTimes(2)
+                expect(field(w).value).toBe('/vid')
+                await wait(300)
+                expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { in: '/vid' })
+                expect(field(w).value).toBe('/vid')
+            })
+
             it('shows the stored default again when a save fails', async () => {
                 vi.mocked(api.getPipeline).mockResolvedValue(pipeline())
                 const w = await mountDetail()
@@ -676,6 +695,22 @@ describe('Pipeline page → run status badge', () => {
         const calls = vi.mocked(api.getPipeline).mock.calls.length
         await vi.advanceTimersByTimeAsync(3000)
         expect(api.getPipeline).toHaveBeenCalledTimes(calls)
+    })
+
+    it('picks up a run started elsewhere on the idle poll, then follows it each second', async () => {
+        vi.mocked(api.getPipeline)
+            .mockResolvedValueOnce(pipeline())
+            .mockResolvedValue(pipeline({ lastRun: { id: 'r2', status: 'running' } }))
+        const w = await mountDetail()
+        expect(title(w).find('[data-test="last-run-status"]').exists()).toBe(false)
+
+        await vi.advanceTimersByTimeAsync(15000)
+        await flushPromises()
+        expect(title(w).find('[data-test="last-run-status"]').text()).toBe('running')
+
+        const calls = vi.mocked(api.getPipeline).mock.calls.length
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(api.getPipeline).toHaveBeenCalledTimes(calls + 1)
     })
 
     it('refetches the badge after a run without resetting the form', async () => {

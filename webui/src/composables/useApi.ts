@@ -38,6 +38,10 @@ import { hasActiveRuns, isActiveStatus } from '@/lib/jobs'
 
 // How often the runs are refetched while one is active, and a run's open log.
 const JOB_RUNS_POLL_MS = 1000
+// How often the pipelines and their runs are refetched while no run is active,
+// so a run started elsewhere (another tab, the CLI, a schedule) shows up:
+// refetchOnWindowFocus is off.
+const IDLE_POLL_MS = 15000
 const JOB_LOG_POLL_MS = 2000
 
 // Query keys in one place, so a mutation invalidates exactly what it changed.
@@ -180,8 +184,9 @@ export function useDeleteProfile() {
     })
 }
 
-// The pipelines (without their graphs), each with its last run; polled while
-// one of those runs is waiting or running, so the status follows it.
+// The pipelines (without their graphs), each with its last run; polled every
+// second while one of those runs is waiting or running, so the status follows
+// it, and every 15 seconds otherwise, so a run started elsewhere shows up.
 export function usePipelines() {
     return useQuery({
         queryKey: queryKeys.pipelines,
@@ -189,20 +194,20 @@ export function usePipelines() {
         refetchInterval: (query) =>
             (query.state.data ?? []).some((p) => isActiveStatus(p.lastRun?.status))
                 ? JOB_RUNS_POLL_MS
-                : false,
+                : IDLE_POLL_MS,
         refetchIntervalInBackground: false
     })
 }
 
-// One pipeline with its graph, problems and last run; polled while that run
-// is waiting or running.
+// One pipeline with its graph, problems and last run; polled every second
+// while that run is waiting or running, every 15 seconds otherwise.
 export function usePipeline(id: MaybeRefOrGetter<string>) {
     return useQuery({
         queryKey: computed(() => queryKeys.pipeline(toValue(id))),
         queryFn: () => getPipeline(toValue(id)),
         enabled: computed(() => toValue(id) !== ''),
         refetchInterval: (query) =>
-            isActiveStatus(query.state.data?.lastRun?.status) ? JOB_RUNS_POLL_MS : false,
+            isActiveStatus(query.state.data?.lastRun?.status) ? JOB_RUNS_POLL_MS : IDLE_POLL_MS,
         refetchIntervalInBackground: false
     })
 }
@@ -325,13 +330,15 @@ export function useDuplicatePipeline() {
     })
 }
 
-// A pipeline's runs, polled while one of them is waiting or running.
+// A pipeline's runs, polled every second while one of them is waiting or
+// running, every 15 seconds otherwise.
 export function usePipelineRuns(id: MaybeRefOrGetter<string>) {
     return useQuery({
         queryKey: computed(() => queryKeys.pipelineRuns(toValue(id))),
         queryFn: ({ signal }) => listPipelineRuns(toValue(id), signal),
         enabled: computed(() => toValue(id) !== ''),
-        refetchInterval: (query) => (hasActiveRuns(query.state.data) ? JOB_RUNS_POLL_MS : false),
+        refetchInterval: (query) =>
+            hasActiveRuns(query.state.data) ? JOB_RUNS_POLL_MS : IDLE_POLL_MS,
         refetchIntervalInBackground: false
     })
 }

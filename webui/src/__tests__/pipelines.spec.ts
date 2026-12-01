@@ -352,7 +352,7 @@ describe('Home → Pipelines → run status', () => {
         expect(status(w, 'a1').find('[data-test="last-run-status"]').exists()).toBe(false)
         expect(status(w, 'b2').find('[data-test="validity"]').text()).toBe('Invalid')
         expect(status(w, 'b2').find('[data-test="last-run-status"]').exists()).toBe(false)
-        // nothing to follow: no polling
+        // nothing to follow: no fast polling
         await vi.advanceTimersByTimeAsync(3000)
         expect(api.listPipelines).toHaveBeenCalledTimes(1)
     })
@@ -379,12 +379,28 @@ describe('Home → Pipelines → run status', () => {
             expect(tag.attributes('title')).toContain('Last run ended')
             expect(status(w, 'b2').find('[data-test="last-run-status"]').exists()).toBe(false)
 
-            // the run ended: polling stops
+            // the run ended: fast polling stops
             const calls = vi.mocked(api.listPipelines).mock.calls.length
             await vi.advanceTimersByTimeAsync(3000)
             expect(api.listPipelines).toHaveBeenCalledTimes(calls)
         }
     )
+
+    it('picks up a run started elsewhere on the idle poll, then follows it each second', async () => {
+        vi.mocked(api.listPipelines)
+            .mockResolvedValueOnce([good, bad])
+            .mockResolvedValue([{ ...good, lastRun: { id: 'r1', status: 'running' } }, bad])
+        const w = await mountWithApp(Host)
+        expect(status(w, 'a1').find('[data-test="last-run-status"]').exists()).toBe(false)
+
+        await vi.advanceTimersByTimeAsync(15000)
+        await flushPromises()
+        expect(status(w, 'a1').find('[data-test="last-run-status"]').text()).toBe('running')
+
+        const calls = vi.mocked(api.listPipelines).mock.calls.length
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(api.listPipelines).toHaveBeenCalledTimes(calls + 1)
+    })
 
     it('shows a queued run and refetches the list after a run', async () => {
         vi.mocked(api.listPipelines)

@@ -120,7 +120,7 @@ const defaults = useDebouncedSave<string, DefaultValue>(
 // The form follows the server except for edits in progress: a field shows its
 // stored default unless its change is pending or still being saved. So a
 // default changed elsewhere shows up on the next refetch (every second while a
-// run is active), and a field whose save settled shows what the server holds
+// run is active, every 15 seconds otherwise), and a field whose save settled shows what the server holds
 // (after a failed save, the stored default again).
 watch(
     () => properties.value.map((p) => [p.name, p.default, defaults.busy(p.name)] as const),
