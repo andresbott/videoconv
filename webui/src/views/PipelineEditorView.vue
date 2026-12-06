@@ -22,10 +22,15 @@ import NodeEditDialog from '@/components/pipelines/NodeEditDialog.vue'
 import PipelineInfoDialog from '@/components/pipelines/PipelineInfoDialog.vue'
 import PipelineNode from '@/components/pipelines/PipelineNode.vue'
 import ProblemsDialog from '@/components/pipelines/ProblemsDialog.vue'
-import { useNodeTypes, usePipeline, useUpdatePipeline } from '@/composables/useApi'
+import {
+    useNodeTypes,
+    usePipeline,
+    usePipelineValidation,
+    useUpdatePipeline
+} from '@/composables/useApi'
 import { apiErrorMessage, apiErrorStatus, fieldErrors } from '@/lib/apiError'
 import { APP_HEADER_CONTEXT_ID } from '@/lib/appHeader'
-import type { Graph, NodeType, Pipeline } from '@/lib/api/types'
+import type { Graph, GraphProblem, NodeType, Pipeline } from '@/lib/api/types'
 import {
     canConnect,
     fittingEdges,
@@ -41,7 +46,8 @@ import {
     type FlowEdge,
     type FlowNode,
     type ProblemTarget,
-    type XY
+    type XY,
+    withoutPositions
 } from '@/lib/pipelines'
 import { centreOf, isInView, midpoint, type Point } from '@/lib/viewport'
 
@@ -52,7 +58,9 @@ import { centreOf, isInView, midpoint, type Point } from '@/lib/viewport'
 // the saved version's problems open in a dialog from the Invalid button. A
 // node is edited in a dialog, opened by a double click on it or the panel's
 // Edit button. The canvas state lives here (nodes, edges); the server
-// alone decides validity, so problems change only on load and save.
+// alone decides validity: the saved version's problems come with it, and
+// while the graph has unsaved changes the server checks them 600 ms after the
+// last graph edit.
 
 // An edge on the canvas, with the classes that colour it.
 type CanvasEdge = FlowEdge & { class?: string }
@@ -76,6 +84,8 @@ const edges = ref<CanvasEdge[]>([])
 // The last version the server answered: its problems point into its graph.
 const saved = ref<Pipeline>()
 const savedSnapshot = ref('')
+// The saved graph without positions, comparable with graphKey.
+const savedGraphKey = ref('')
 const selectedId = ref<string>()
 const errors = ref<Record<string, string>>({})
 const saving = ref(false)
@@ -120,6 +130,11 @@ function snapshot(n: string, d: string, g: Graph) {
     return JSON.stringify({ name: n, description: d, graph: g }, sortedKeys)
 }
 
+// A graph as the server checks it: positions change nothing there.
+function graphKeyOf(g: Graph) {
+    return JSON.stringify(withoutPositions(g), sortedKeys)
+}
+
 // A pipeline's snapshot as the canvas would hold it, comparable with savedSnapshot.
 function snapshotOf(p: Pipeline) {
     const f = toFlow(p.graph)
@@ -142,7 +157,9 @@ function load(p: Pipeline) {
     saved.value = p
     selectedId.value = undefined
     errors.value = {}
-    savedSnapshot.value = snapshot(p.name, p.description, fromFlow(f.nodes, f.edges))
+    const g = fromFlow(f.nodes, f.edges)
+    savedSnapshot.value = snapshot(p.name, p.description, g)
+    savedGraphKey.value = graphKeyOf(g)
     decorateEdges()
 }
 
@@ -151,6 +168,7 @@ function load(p: Pipeline) {
 function reset() {
     saved.value = undefined
     savedSnapshot.value = ''
+    savedGraphKey.value = ''
     name.value = ''
     description.value = ''
     nodes.value = []
@@ -202,13 +220,73 @@ function applyInfo(n: string, d: string) {
     description.value = d
 }
 
+// --- Validating the unsaved changes ---
+
+// How long after the last graph edit the unsaved changes are checked, as the
+// pipeline page's Run form waits before saving.
+const VALIDATE_DELAY_MS = 600
+
+const graphKey = computed(() => graphKeyOf(fromFlow(nodes.value, edges.value)))
+
+// The graph differs from the saved one in more than node positions: a name or
+// description change, or a node move, needs no check.
+const graphChanged = computed(
+    () => saved.value !== undefined && graphKey.value !== savedGraphKey.value
+)
+
+// The graph to check, set VALIDATE_DELAY_MS after the last graph edit.
+const draftGraph = ref<Graph>()
+// The last answer for the unsaved changes, kept while the next check runs or
+// when it fails; cleared when nothing is left to check.
+const draftResult = ref<{ graph: Graph; valid: boolean; problems: GraphProblem[] }>()
+let validateTimer: ReturnType<typeof setTimeout> | undefined
+
+const validation = usePipelineValidation(draftGraph)
+
+watch([graphKey, savedGraphKey], () => {
+    clearTimeout(validateTimer)
+    validateTimer = undefined
+    if (!graphChanged.value) {
+        draftGraph.value = undefined
+        draftResult.value = undefined
+        return
+    }
+    validateTimer = setTimeout(() => {
+        validateTimer = undefined
+        draftGraph.value = fromFlow(nodes.value, edges.value)
+    }, VALIDATE_DELAY_MS)
+})
+
+// Only the answer for the current draftGraph: the query is keyed by it.
+watch(
+    () => validation.data.value,
+    (d) => {
+        if (d && graphChanged.value) draftResult.value = d
+    }
+)
+
+onBeforeUnmount(() => clearTimeout(validateTimer))
+
+// What the editor shows: the unsaved changes' last answer while the graph
+// has changes, the saved version's otherwise (and before the first answer).
+// Problem pointers index into `graph`, the graph they were computed on.
+const status = computed(() => {
+    const d = graphChanged.value ? draftResult.value : undefined
+    if (d) return { draft: true, valid: d.valid, problems: d.problems, graph: d.graph }
+    const p = saved.value
+    return p ? { draft: false, valid: p.valid, problems: p.problems, graph: p.graph } : undefined
+})
+
+// The saved version's problems are shown for a graph they do not cover.
+const problemsStale = computed(() => graphChanged.value && status.value?.draft === false)
+
 // --- Problems ---
 
 const problemsVisible = ref(false)
 
 const problemIndex = computed(() =>
-    saved.value
-        ? problemsByElement(saved.value.problems, saved.value.graph)
+    status.value
+        ? problemsByElement(status.value.problems, status.value.graph)
         : { nodes: {}, edges: {}, graph: [] }
 )
 
@@ -417,6 +495,7 @@ async function save() {
         saved.value = p
         if (name.value.trim() === p.name) name.value = p.name
         savedSnapshot.value = snapshot(p.name, p.description, input.graph)
+        savedGraphKey.value = graphKeyOf(input.graph)
         toast.add({
             severity: p.valid ? 'success' : 'warn',
             summary: 'Pipeline saved',
@@ -517,13 +596,17 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
                             data-test="unsaved"
                         />
                         <Button
-                            v-if="!saved.valid"
+                            v-if="status && !status.valid"
                             label="Invalid"
                             icon="pi pi-exclamation-circle"
                             severity="danger"
                             size="small"
                             aria-haspopup="dialog"
-                            title="Show the problems of the saved version"
+                            :title="
+                                status.draft
+                                    ? 'Show the problems of the unsaved changes'
+                                    : 'Show the problems of the saved version'
+                            "
                             data-test="pipeline-invalid"
                             @click="problemsVisible = true"
                         />
@@ -635,7 +718,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
                 :index="problemIndex"
                 :node-labels="nodeLabels"
                 :edge-labels="edgeLabels"
-                :stale="dirty"
+                :draft="status?.draft ?? false"
+                :stale="problemsStale"
                 @select="selectProblem"
             />
         </div>

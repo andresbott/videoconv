@@ -472,6 +472,22 @@ func TestOpenAPIResponseContract(t *testing.T) {
 					specPath: "/pipelines/{pipelineId}", wantStatus: http.StatusNotFound},
 				{name: "list node types", method: http.MethodGet, path: "/pipeline-node-types",
 					specPath: "/pipeline-node-types", wantStatus: http.StatusOK},
+				// pipeline validations
+				{name: "validate valid graph", method: http.MethodPost, path: "/pipeline-validations",
+					specPath: "/pipeline-validations", body: `{"graph":` + userExampleGraph + `}`, wantStatus: http.StatusOK},
+				{name: "validate graph with problems", method: http.MethodPost, path: "/pipeline-validations",
+					specPath: "/pipeline-validations", body: `{"graph":{"version":1,"nodes":[],"edges":[]}}`,
+					wantStatus: http.StatusOK},
+				{name: "validate malformed json", method: http.MethodPost, path: "/pipeline-validations",
+					specPath: "/pipeline-validations", body: `{"graph":`, wantStatus: http.StatusBadRequest},
+				{name: "validate unknown field", method: http.MethodPost, path: "/pipeline-validations",
+					specPath: "/pipeline-validations", body: `{"graph":{"version":1,"nodes":[],"edges":[]},"name":"x"}`,
+					wantStatus: http.StatusBadRequest},
+				{name: "validate ghost node", method: http.MethodPost, path: "/pipeline-validations",
+					specPath: "/pipeline-validations", body: `{"graph":` + ghostEdgeGraph + `}`,
+					wantStatus: http.StatusUnprocessableEntity},
+				{name: "validate without graph", method: http.MethodPost, path: "/pipeline-validations",
+					specPath: "/pipeline-validations", body: `{}`, wantStatus: http.StatusUnprocessableEntity},
 
 				// folders
 				{name: "list roots", method: http.MethodGet, path: "/fs/directories",
@@ -832,6 +848,8 @@ var pipelinesCases = []contractCase{
 	{method: http.MethodPatch, path: "/pipelines/x/schedules/s", specPath: "/pipelines/{pipelineId}/schedules/{scheduleId}",
 		body: `{"enabled":true}`},
 	{method: http.MethodDelete, path: "/pipelines/x/schedules/s", specPath: "/pipelines/{pipelineId}/schedules/{scheduleId}"},
+	{method: http.MethodPost, path: "/pipeline-validations", specPath: "/pipeline-validations",
+		body: `{"graph":{"version":1,"nodes":[],"edges":[]}}`},
 }
 
 // foldersCases are one request to every folders operation, for the 500 contract.
@@ -941,11 +959,15 @@ func (failingPipelines) GetPreview(context.Context, string, string) (pipelines.P
 	return pipelines.Preview{}, errors.New("db down")
 }
 
+func (failingPipelines) Validate(pipelines.Document) (pipelines.Validation, error) {
+	return pipelines.Validation{}, errors.New("db down")
+}
+
 func (failingPipelines) Catalogue() []pipelines.NodeType { return nil }
 
-// userExamplePipeline is a property feeding a source, which is re-encoded in
-// two qualities, each into two containers, all saved into one folder.
-var userExamplePipeline = func() string {
+// userExampleGraph is a property feeding a source, which is re-encoded in two
+// qualities, each into two containers, all saved into one folder.
+var userExampleGraph = func() string {
 	node := func(id, typ string, settings, inputs string) string {
 		return `{"id":"` + id + `","type":"` + typ + `","position":{"x":0,"y":0},"settings":` + settings + `,"inputs":` + inputs + `}`
 	}
@@ -976,9 +998,16 @@ var userExamplePipeline = func() string {
 		edge("e10", "lo-mp4", "out", "save", "in"),
 		edge("e11", "lo-mkv", "out", "save", "in"),
 	}
-	return `{"name":"Contract","description":"user example","graph":{"version":1,"nodes":[` +
-		strings.Join(nodes, ",") + `],"edges":[` + strings.Join(edges, ",") + `]}}`
+	return `{"version":1,"nodes":[` + strings.Join(nodes, ",") + `],"edges":[` + strings.Join(edges, ",") + `]}`
 }()
+
+// userExamplePipeline is the pipeline of userExampleGraph.
+var userExamplePipeline = `{"name":"Contract","description":"user example","graph":` + userExampleGraph + `}`
+
+// ghostEdgeGraph has a wire to a node that is not in the graph.
+const ghostEdgeGraph = `{"version":1,"nodes":[` +
+	`{"id":"a","type":"mock.load_folder","position":{"x":0,"y":0},"settings":{},"inputs":{}}],` +
+	`"edges":[{"id":"e","from":{"node":"a","port":"files"},"to":{"node":"ghost","port":"in"}}]}`
 
 // videoFolder returns a new folder holding movie.mkv, show.mp4 and notes.srt,
 // for the load-folder node of a pipeline run or previewed in these tests.
@@ -1003,9 +1032,7 @@ func inBody(t *testing.T, folder string) string {
 	return string(b)
 }
 
-const ghostEdgePipeline = `{"name":"Contract","graph":{"version":1,"nodes":[` +
-	`{"id":"a","type":"mock.load_folder","position":{"x":0,"y":0},"settings":{},"inputs":{}}],` +
-	`"edges":[{"id":"e","from":{"node":"a","port":"files"},"to":{"node":"ghost","port":"in"}}]}}`
+const ghostEdgePipeline = `{"name":"Contract","graph":` + ghostEdgeGraph + `}`
 
 // TestPipelineContractDetails checks the pieces the contract table cannot:
 // Location, validity, the pointer of a document-shape 422 and the catalogue size.
@@ -1049,6 +1076,57 @@ func TestPipelineContractDetails(t *testing.T) {
 	}
 	if len(cat.Items) != 5 {
 		t.Errorf("catalogue: got %d node types, want 5", len(cat.Items))
+	}
+}
+
+// TestValidatePipelineContractDetails checks the answers of a validation: a
+// valid graph, the problems of a broken one, the pointers of a shape 422 (the
+// same as a save's) and that nothing is stored.
+func TestValidatePipelineContractDetails(t *testing.T) {
+	deps := newDeps(t)
+	r := newTestRouter(t, deps, false)
+	type validation struct {
+		Valid    bool `json:"valid"`
+		Problems []struct {
+			Pointer string `json:"pointer"`
+			Detail  string `json:"detail"`
+		} `json:"problems"`
+	}
+	validate := func(body string) (int, validation, string) {
+		t.Helper()
+		rec := serve(r, http.MethodPost, "/pipeline-validations", body)
+		var v validation
+		if rec.Code == http.StatusOK {
+			if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return rec.Code, v, rec.Body.String()
+	}
+
+	code, v, body := validate(`{"graph":` + userExampleGraph + `}`)
+	if code != http.StatusOK || !v.Valid || len(v.Problems) != 0 || !strings.Contains(body, `"problems":[]`) {
+		t.Errorf("user example: got %d %s, want 200 valid with no problems", code, body)
+	}
+
+	broken := strings.Replace(userExampleGraph, `{"quality":"high"}`, `{"quality":"nope"}`, 1)
+	code, v, body = validate(`{"graph":` + broken + `}`)
+	if code != http.StatusOK || v.Valid || len(v.Problems) == 0 || v.Problems[0].Pointer != "/graph/nodes/2/settings/quality" {
+		t.Errorf("broken quality: got %d %s, want 200 with a problem on /graph/nodes/2/settings/quality", code, body)
+	}
+
+	code, _, body = validate(`{"graph":` + ghostEdgeGraph + `}`)
+	if code != http.StatusUnprocessableEntity || !strings.Contains(body, `"/graph/edges/0/to/node"`) {
+		t.Errorf("ghost edge: got %d %s, want a 422 pointing at /graph/edges/0/to/node", code, body)
+	}
+	code, _, body = validate(`{"graph":null}`)
+	if code != http.StatusUnprocessableEntity || !strings.Contains(body, `"pointer":"/graph"`) {
+		t.Errorf("null graph: got %d %s, want a 422 pointing at /graph", code, body)
+	}
+
+	list, err := deps.pipelines.List(context.Background())
+	if err != nil || len(list) != 0 {
+		t.Errorf("a validation stored a pipeline: %+v, %v", list, err)
 	}
 }
 

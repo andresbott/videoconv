@@ -178,7 +178,13 @@ type PortRef struct {
 	Port string `json:"port"`
 }
 
-// GraphProblem is a broken graph rule; the pipeline is still saved.
+// PipelineValidation is the validity of a graph that was not stored.
+type PipelineValidation struct {
+	Valid    bool           `json:"valid"`
+	Problems []GraphProblem `json:"problems"`
+}
+
+// GraphProblem is a broken graph rule; a pipeline with one is still saved.
 type GraphProblem struct {
 	// Pointer is a JSON pointer into the pipeline; /graph is the whole graph.
 	Pointer string `json:"pointer"`
@@ -270,6 +276,18 @@ func (c *Client) PipelineNodeTypes(ctx context.Context) ([]NodeType, error) {
 		return nil, err
 	}
 	return out.Items, nil
+}
+
+// ValidatePipelineGraph checks g as saving a pipeline would and stores
+// nothing. A broken document shape is ErrValidation; any other broken rule
+// comes back in PipelineValidation.Problems.
+func (c *Client) ValidatePipelineGraph(ctx context.Context, g Graph) (PipelineValidation, error) {
+	var out PipelineValidation
+	body := struct {
+		Graph Graph `json:"graph"`
+	}{Graph: g}
+	err := c.do(ctx, http.MethodPost, "/pipeline-validations", body, http.StatusOK, &out)
+	return out, err
 }
 
 // RunPipeline queues a run of the pipeline with property values by name; a

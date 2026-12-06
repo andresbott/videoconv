@@ -1,13 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import { RouterView } from 'vue-router'
 import Toast from 'primevue/toast'
 import ConfirmDialog from 'primevue/confirmdialog'
 import PipelineEditorView from '@/views/PipelineEditorView.vue'
-import type { Pipeline } from '@/lib/api/types'
+import type { Graph, Pipeline, PipelineValidation } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
-import { fromFlow, toFlow } from '@/lib/pipelines'
+import { fromFlow, toFlow, withoutPositions } from '@/lib/pipelines'
 import { APP_HEADER_CONTEXT_ID } from '@/lib/appHeader'
 import { mountWithApp, problem } from './helpers'
 import { nodeTypes, userExample } from './pipelineFixtures'
@@ -138,8 +138,12 @@ const Host = defineComponent({
     ]
 })
 
-function mountEditor() {
-    return mountWithApp(
+// Every mounted editor, unmounted after its test, so no timer or poll of one
+// test fires in the next.
+const mounted: VueWrapper[] = []
+
+async function mountEditor() {
+    const w = await mountWithApp(
         Host,
         {},
         {
@@ -148,6 +152,8 @@ function mountEditor() {
             attachTo: document.body
         }
     )
+    mounted.push(w)
+    return w
 }
 
 function invalidPipeline() {
@@ -247,7 +253,13 @@ describe('Pipeline editor', () => {
         document.body.innerHTML = ''
         vi.mocked(api.listNodeTypes).mockResolvedValue(nodeTypes)
         vi.mocked(api.getPipeline).mockResolvedValue(pipeline())
+        vi.mocked(api.validatePipelineGraph).mockResolvedValue({ valid: true, problems: [] })
         flowView.viewport = { x: 0, y: 0, zoom: 1 }
+    })
+
+    afterEach(() => {
+        for (const w of mounted.splice(0)) w.unmount()
+        vi.useRealTimers()
     })
 
     it('shows the palette grouped by category', async () => {
@@ -634,11 +646,13 @@ describe('Pipeline editor', () => {
         expect(row.querySelector('button')).toBeNull()
     })
 
-    it('keeps Invalid while there are unsaved changes, saying the problems are the saved version’s', async () => {
+    it('keeps the saved version’s Invalid until the unsaved changes are checked, saying so', async () => {
         vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
         const w = await mountEditor()
-        await rename('Renamed')
+        await w.find('[data-test="palette-item-property"]').trigger('click')
+        await flushPromises()
         expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+        expect(api.validatePipelineGraph).not.toHaveBeenCalled()
 
         clickIn('[data-test="pipeline-invalid"]')
         await flushPromises()
@@ -906,5 +920,250 @@ describe('Pipeline editor', () => {
         } finally {
             vi.useRealTimers()
         }
+    })
+
+    describe('validating the unsaved changes', () => {
+        // The graph the editor sends for validation: the canvas's, without positions.
+        function sentGraph(): Graph {
+            const call = vi.mocked(api.validatePipelineGraph).mock.calls.at(-1)
+            if (!call) throw new Error('no validation was sent')
+            return call[0]
+        }
+
+        // The id of the node the palette added last (the editor selects it).
+        function addedNodeId(w: VueWrapper) {
+            return w.findAll('[data-node]').at(-1)!.attributes('data-node')!
+        }
+
+        // A validation answer that names the node at index i of the graph sent.
+        function nodeProblem(i: number): PipelineValidation {
+            return {
+                valid: false,
+                problems: [
+                    { pointer: `/graph/nodes/${i}/settings/name`, detail: 'a draft problem' }
+                ]
+            }
+        }
+
+        async function addProperty(w: VueWrapper) {
+            await w.find('[data-test="palette-item-property"]').trigger('click')
+            await flushPromises()
+        }
+
+        async function editTag(w: VueWrapper, nodeId: string, tag: string) {
+            w.findComponent({ name: 'VueFlow' }).vm.$emit('node-double-click', {
+                node: { id: nodeId }
+            })
+            await flushPromises()
+            typeIn('[data-test="node-edit-dialog"] [data-test="setting-tag"]', tag)
+            await flushPromises()
+            clickIn('[data-test="node-edit-apply"]')
+            await flushPromises()
+        }
+
+        function invalidButton() {
+            return document.body.querySelector<HTMLElement>(
+                `#${APP_HEADER_CONTEXT_ID} [data-test="pipeline-invalid"]`
+            )
+        }
+
+        it('validates an edit 600 ms after it, without saving', async () => {
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            await addProperty(w)
+            await vi.advanceTimersByTimeAsync(599)
+            expect(api.validatePipelineGraph).not.toHaveBeenCalled()
+
+            await vi.advanceTimersByTimeAsync(1)
+            expect(api.validatePipelineGraph).toHaveBeenCalledOnce()
+            const canvas = w.findComponent({ name: 'VueFlow' })
+            const flow = { nodes: canvas.props('nodes'), edges: canvas.props('edges') }
+            expect(sentGraph()).toEqual(
+                withoutPositions(fromFlow(flow.nodes as never, flow.edges as never))
+            )
+            expect(api.updatePipeline).not.toHaveBeenCalled()
+            expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+        })
+
+        it('waits for the last of quick edits', async () => {
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            await addProperty(w)
+            await vi.advanceTimersByTimeAsync(400)
+            await editTag(w, 'high', 'hq')
+            await vi.advanceTimersByTimeAsync(400)
+            expect(api.validatePipelineGraph).not.toHaveBeenCalled()
+            await vi.advanceTimersByTimeAsync(200)
+            expect(api.validatePipelineGraph).toHaveBeenCalledOnce()
+            expect(sentGraph().nodes).toHaveLength(10)
+            expect(sentGraph().nodes.find((n) => n.id === 'high')!.settings.tag).toBe('hq')
+        })
+
+        it('shows Invalid, the outlines and the dialog from the unsaved changes, and drops them when an edit fixes them', async () => {
+            vi.mocked(api.validatePipelineGraph).mockResolvedValueOnce(nodeProblem(9))
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            await addProperty(w)
+            const added = addedNodeId(w)
+            // the saved version is valid: nothing until the answer
+            expect(invalidButton()).toBeNull()
+
+            await vi.advanceTimersByTimeAsync(600)
+            expect(invalidButton()).not.toBeNull()
+            expect(invalidButton()!.getAttribute('title')).toBe(
+                'Show the problems of the unsaved changes'
+            )
+            expect(w.find(`[data-node="${added}"] .pipeline-node`).classes()).toContain(
+                'has-problem'
+            )
+            expect(w.find('[data-node="save"] .pipeline-node').classes()).not.toContain(
+                'has-problem'
+            )
+
+            invalidButton()!.click()
+            await vi.advanceTimersByTimeAsync(0)
+            const dialog = problemsDialog()!
+            const title = document.getElementById(dialog.getAttribute('aria-labelledby')!)
+            expect(title?.textContent?.trim()).toBe('1 problem in the unsaved changes')
+            expect(dialog.querySelector('[data-test="problems-stale"]')).toBeNull()
+            expect(dialog.textContent).toContain('a draft problem')
+            expect(dialog.textContent).toContain('Property · property')
+            dialog.querySelector<HTMLButtonElement>('.p-dialog-close-button')!.click()
+            await vi.advanceTimersByTimeAsync(0)
+
+            // the next edit is valid: Invalid goes, the changes are still unsaved
+            await editTag(w, 'high', 'hq')
+            await vi.advanceTimersByTimeAsync(600)
+            expect(api.validatePipelineGraph).toHaveBeenCalledTimes(2)
+            expect(invalidButton()).toBeNull()
+            expect(w.find(`[data-node="${added}"] .pipeline-node`).classes()).not.toContain(
+                'has-problem'
+            )
+            expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+            expect(api.updatePipeline).not.toHaveBeenCalled()
+        })
+
+        it('maps the problems against the graph that was sent, not the saved one', async () => {
+            // the saved pipeline flags its node 8 (Save to folder); the draft
+            // removed node 0, so index 7 of the graph sent is Save to folder
+            vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+            vi.mocked(api.validatePipelineGraph).mockResolvedValue(nodeProblem(7))
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            const flow = w.findComponent({ name: 'VueFlow' })
+            flow.vm.$emit(
+                'update:nodes',
+                (flow.props('nodes') as { id: string }[]).filter((n) => n.id !== 'prop')
+            )
+            await vi.advanceTimersByTimeAsync(600)
+            expect(sentGraph().nodes[7]!.id).toBe('save')
+            expect(w.find('[data-node="save"] .pipeline-node').classes()).toContain('has-problem')
+            expect(w.find('[data-node="high"] .pipeline-node').classes()).not.toContain(
+                'has-problem'
+            )
+        })
+
+        it('asks nothing for a node move or a rename alone, keeping the saved status', async () => {
+            vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            const flow = w.findComponent({ name: 'VueFlow' })
+            flow.vm.$emit(
+                'update:nodes',
+                (flow.props('nodes') as { id: string; position: { x: number } }[]).map((n) =>
+                    n.id === 'high' ? { ...n, position: { x: n.position.x + 50, y: 300 } } : n
+                )
+            )
+            await vi.advanceTimersByTimeAsync(0)
+            expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+            await rename('Renamed')
+            await vi.advanceTimersByTimeAsync(5000)
+            expect(api.validatePipelineGraph).not.toHaveBeenCalled()
+
+            // the saved problems cover the graph: no note that they may be out of date
+            invalidButton()!.click()
+            await vi.advanceTimersByTimeAsync(0)
+            expect(problemsDialog()!.querySelector('[data-test="problems-stale"]')).toBeNull()
+            const title = document.getElementById(
+                problemsDialog()!.getAttribute('aria-labelledby')!
+            )
+            expect(title?.textContent?.trim()).toBe('3 problems in the saved pipeline')
+        })
+
+        it('ignores an answer that comes after a newer one', async () => {
+            const answers: ((v: PipelineValidation) => void)[] = []
+            vi.mocked(api.validatePipelineGraph).mockImplementation(
+                () => new Promise((resolve) => answers.push(resolve))
+            )
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            await addProperty(w)
+            await vi.advanceTimersByTimeAsync(600)
+            await editTag(w, 'high', 'hq')
+            await vi.advanceTimersByTimeAsync(600)
+            expect(answers).toHaveLength(2)
+
+            answers[1]!({ valid: true, problems: [] })
+            await vi.advanceTimersByTimeAsync(0)
+            answers[0]!(nodeProblem(9))
+            await vi.advanceTimersByTimeAsync(0)
+            expect(invalidButton()).toBeNull()
+        })
+
+        it('keeps the last answer while the next validation runs and when it fails', async () => {
+            vi.mocked(api.validatePipelineGraph).mockResolvedValueOnce(nodeProblem(9))
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            await addProperty(w)
+            await vi.advanceTimersByTimeAsync(600)
+            expect(invalidButton()).not.toBeNull()
+
+            let fail: (err: unknown) => void = () => {}
+            vi.mocked(api.validatePipelineGraph).mockImplementationOnce(
+                () => new Promise((_resolve, reject) => (fail = reject))
+            )
+            await editTag(w, 'high', 'hq')
+            await vi.advanceTimersByTimeAsync(600)
+            expect(api.validatePipelineGraph).toHaveBeenCalledTimes(2)
+            expect(invalidButton()).not.toBeNull()
+            fail(problem(500, { detail: 'boom' }))
+            await vi.advanceTimersByTimeAsync(0)
+            expect(invalidButton()).not.toBeNull()
+        })
+
+        it('goes back to the saved status after a save', async () => {
+            vi.mocked(api.validatePipelineGraph).mockResolvedValue(nodeProblem(9))
+            vi.mocked(api.updatePipeline).mockImplementation(async (_id, input) =>
+                pipeline({ ...input, graph: input.graph!, valid: true, problems: [] })
+            )
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            await addProperty(w)
+            await vi.advanceTimersByTimeAsync(600)
+            expect(invalidButton()).not.toBeNull()
+
+            await w.find('[data-test="pipeline-save"]').trigger('click')
+            await vi.advanceTimersByTimeAsync(0)
+            expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+            expect(invalidButton()).toBeNull()
+            await vi.advanceTimersByTimeAsync(5000)
+            expect(api.validatePipelineGraph).toHaveBeenCalledOnce()
+        })
+
+        it('goes back to the saved status when the edits are undone', async () => {
+            vi.mocked(api.validatePipelineGraph).mockResolvedValue(nodeProblem(9))
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            await addProperty(w)
+            await vi.advanceTimersByTimeAsync(600)
+            expect(invalidButton()).not.toBeNull()
+
+            await w.find('[data-test="node-delete"]').trigger('click')
+            await vi.advanceTimersByTimeAsync(0)
+            expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+            expect(invalidButton()).toBeNull()
+            await vi.advanceTimersByTimeAsync(5000)
+            expect(api.validatePipelineGraph).toHaveBeenCalledOnce()
+        })
     })
 })

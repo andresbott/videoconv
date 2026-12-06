@@ -1,6 +1,7 @@
 import { apiClient } from './client'
 import type {
     DirectoryListing,
+    Graph,
     Info,
     Job,
     JobRun,
@@ -13,6 +14,8 @@ import type {
     PipelineInput,
     PipelineListItem,
     PipelinePreview,
+    PipelineValidation,
+    PipelineValidationInput,
     Profile,
     ProfileInput
 } from './types'
@@ -115,6 +118,17 @@ export async function createPipeline(input: PipelineInput): Promise<Pipeline> {
 // Replaces the pipeline; the graph is required.
 export async function updatePipeline(id: string, input: PipelineInput): Promise<Pipeline> {
     return (await apiClient.put<Pipeline>(`/pipelines/${encodeURIComponent(id)}`, input)).data
+}
+
+// Checks a graph as saving would and stores nothing: the rules it breaks come
+// back as problems; a broken document shape is a 422.
+export async function validatePipelineGraph(
+    graph: Graph,
+    signal?: AbortSignal
+): Promise<PipelineValidation> {
+    const body: PipelineValidationInput = { graph }
+    return (await apiClient.post<PipelineValidation>('/pipeline-validations', body, { signal }))
+        .data
 }
 
 export async function deletePipeline(id: string): Promise<void> {

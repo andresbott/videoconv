@@ -83,6 +83,12 @@ func pipelinesServer(t *testing.T, body *string) http.Handler {
 			writeProblem(w, http.StatusNotFound, "not_found", "pipeline schedule a/b not found")
 		case "GET /api/v0/pipeline-node-types":
 			writeJSON(w, http.StatusOK, nodeTypesJSON)
+		case "POST /api/v0/pipeline-validations":
+			if strings.Contains(*body, `"version":2`) {
+				writeProblem(w, http.StatusUnprocessableEntity, "validation_error", "invalid pipeline")
+				return
+			}
+			writeJSON(w, http.StatusOK, `{"valid":false,"problems":[{"pointer":"/graph/nodes/0/settings/quality","detail":"must be one of high, low"}]}`)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.EscapedPath())
 			http.NotFound(w, r)
@@ -172,6 +178,17 @@ func TestPipelines(t *testing.T) {
 	if err != nil || len(types) != 1 || types[0].Role != "transform" || !types[0].Inputs[0].Stream ||
 		types[0].Settings[0].Options[1] != "low" || types[0].Settings[0].Default != "high" {
 		t.Errorf("node types: got %+v, %v", types, err)
+	}
+
+	v, err := c.ValidatePipelineGraph(ctx, Graph{Version: 1})
+	if err != nil || v.Valid || len(v.Problems) != 1 || v.Problems[0].Pointer != "/graph/nodes/0/settings/quality" {
+		t.Errorf("validate: got %+v, %v", v, err)
+	}
+	if body != `{"graph":{"version":1,"nodes":[],"edges":[]}}` {
+		t.Errorf("validate body: %s", body)
+	}
+	if _, err := c.ValidatePipelineGraph(ctx, Graph{Version: 2}); !errors.Is(err, ErrValidation) {
+		t.Errorf("validate version 2: got %v, want ErrValidation", err)
 	}
 }
 

@@ -89,7 +89,9 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
 - **Pipelines: the graph is one JSON document, validity is computed on read, the generic engine lives in libs**
   (2026-11-30, experimental): `internal/pipelines` stores a pipeline's graph as a JSON document and recomputes
   `valid` and `problems` on every read, so saving never fails for a broken rule (only the name and the document
-  shape are a `422`). The engine (model, validation, runner) is `libs/flowgraph`, with no video words; the node
+  shape are a `422`). `pipelines.Service.Validate` (2026-12-06) checks a graph the same way and stores nothing; it
+  and saving share one shape check (`prepareGraph`), so they accept the same documents. The web editor checks its
+  unsaved changes with it. The engine (model, validation, runner) is `libs/flowgraph`, with no video words; the node
   catalogue is the module's. Only mock nodes ship, and pipelines built from them carry no compatibility promise.
   There is one property node type; its `type` setting chooses the type of its value (`flowgraph.PropertyNodeType`,
   resolved by the validator and the runner from the node, not the type). The catalogue has a **preview mode**

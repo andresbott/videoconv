@@ -180,6 +180,16 @@ func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client, fo
 			edge("e2", "load", "files", "box", "in"),
 			edge("e3", "box", "out", "save", "in"),
 		}}
+	v, err := c.ValidatePipelineGraph(ctx, *graph)
+	if err != nil || !v.Valid || v.Problems == nil || len(v.Problems) != 0 {
+		t.Errorf("validate graph: got %+v, %v; want valid with no problems", v, err)
+	}
+	if v, err := c.ValidatePipelineGraph(ctx, client.Graph{Version: 1}); err != nil || v.Valid || len(v.Problems) == 0 {
+		t.Errorf("validate empty graph: got %+v, %v; want problems", v, err)
+	}
+	if _, err := c.ValidatePipelineGraph(ctx, client.Graph{Version: 2}); !errors.Is(err, client.ErrValidation) {
+		t.Errorf("validate graph version 2: got %v, want ErrValidation", err)
+	}
 	put, err := c.UpdatePipeline(ctx, p.ID, client.PipelineInput{Name: "Client pipeline", Graph: graph})
 	if err != nil || !put.Valid || len(put.Problems) != 0 || len(put.Graph.Nodes) != 4 {
 		t.Fatalf("update pipeline: got %+v, %v; want a valid pipeline", put, err)

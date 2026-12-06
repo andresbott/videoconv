@@ -837,6 +837,39 @@ paths:
         '500':
           $ref: '#/components/responses/Internal'
 
+  /pipeline-validations:
+    post:
+      operationId: validatePipelineGraph
+      tags: [pipelines]
+      summary: Validate a pipeline graph
+      description: >
+        Checks a graph as saving a pipeline would and answers its validity and
+        problems, the same `valid` and `problems` a pipeline saved with this
+        graph would carry. Nothing is stored. A `422` is only for the shape of
+        the document (version, empty or duplicate ids, an edge naming a missing
+        node) or a missing `graph`, with the field pointers of
+        `PUT /pipelines/{pipelineId}`; any other broken rule is a problem of the
+        answer. The web editor validates its unsaved changes with it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineValidationInput'
+      responses:
+        '200':
+          description: The validity and problems of the graph; nothing was stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineValidation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/Internal'
+
   /fs/directories:
     get:
       operationId: listDirectories
@@ -1443,10 +1476,32 @@ components:
         port:
           type: string
 
+    PipelineValidationInput:
+      type: object
+      additionalProperties: false
+      required: [graph]
+      properties:
+        graph:
+          $ref: '#/components/schemas/Graph'
+
+    PipelineValidation:
+      type: object
+      additionalProperties: false
+      description: The validity of a graph that was not stored.
+      required: [valid, problems]
+      properties:
+        valid:
+          type: boolean
+          description: True when the graph breaks no rule.
+        problems:
+          type: array
+          items:
+            $ref: '#/components/schemas/GraphProblem'
+
     GraphProblem:
       type: object
       additionalProperties: false
-      description: A broken graph rule; the pipeline is still saved.
+      description: A broken graph rule; a pipeline with one is still saved.
       required: [pointer, detail]
       properties:
         pointer:

@@ -4,14 +4,19 @@ import Dialog from 'primevue/dialog'
 import ProblemsPanel from '@/components/pipelines/ProblemsPanel.vue'
 import type { ProblemIndex, ProblemTarget } from '@/lib/pipelines'
 
-// The saved version's problems, opened by the editor's Invalid button, with
-// their count in the title. Clicking the problem of a node or a wire emits
-// select and closes the dialog, so the selection is not hidden behind it.
+// The problems the editor shows (the saved version's, or those of its unsaved
+// changes once the server has checked them), opened by the editor's Invalid
+// button, with their count in the title. Clicking the problem of a node or a
+// wire emits select and closes the dialog, so the selection is not hidden
+// behind it.
 const props = defineProps<{
     index: ProblemIndex
     nodeLabels: Record<string, string>
     edgeLabels: Record<string, string>
-    // The canvas has unsaved changes the problems do not cover.
+    // The problems are those of the unsaved changes, not of the saved version.
+    draft: boolean
+    // The problems are the saved version's, and the canvas has graph changes
+    // they do not cover, not checked yet.
     stale: boolean
 }>()
 const emit = defineEmits<{ select: [target: ProblemTarget] }>()
@@ -23,7 +28,8 @@ const header = computed(() => {
         (sum, details) => sum + details.length,
         0
     )
-    return `${count} ${count === 1 ? 'problem' : 'problems'} in the saved pipeline`
+    const where = props.draft ? 'the unsaved changes' : 'the saved pipeline'
+    return `${count} ${count === 1 ? 'problem' : 'problems'} in ${where}`
 })
 
 function select(target: ProblemTarget) {
@@ -42,7 +48,7 @@ function select(target: ProblemTarget) {
         data-test="problems-dialog"
     >
         <p v-if="stale" class="muted stale" data-test="problems-stale">
-            These are the problems of the saved version; save to check your changes.
+            These are the problems of the saved version; your changes are not checked yet.
         </p>
         <ProblemsPanel
             :index="index"

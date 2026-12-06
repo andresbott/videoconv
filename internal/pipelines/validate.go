@@ -19,15 +19,11 @@ func (fe *fieldErrors) add(field, msg string) {
 	*fe = append(*fe, FieldError{Field: field, Msg: msg})
 }
 
-// normalize trims the name, turns a zero document into an empty v1 one and
-// checks the name, the description and the document shape. Graph rules are
-// not checked here: they are problems, computed on read.
+// normalize trims the name and checks the name, the description and the
+// graph (prepareGraph). Graph rules are not checked here: they are problems,
+// computed on read.
 func normalize(in Input) (Input, error) {
 	in.Name = strings.TrimSpace(in.Name)
-	g := &in.Graph
-	if g.Version == 0 && len(g.Nodes) == 0 && len(g.Edges) == 0 {
-		g.Version = DocVersion
-	}
 
 	var errs fieldErrors
 	switch {
@@ -39,12 +35,23 @@ func normalize(in Input) (Input, error) {
 	if utf8.RuneCountInString(in.Description) > MaxDescriptionLen {
 		errs.add("description", fmt.Sprintf("must be at most %d characters", MaxDescriptionLen))
 	}
-	checkShape(&errs, *g)
+	in.Graph = prepareGraph(&errs, in.Graph)
 
 	if len(errs) > 0 {
 		return in, &ValidationError{Errors: errs}
 	}
 	return in, nil
+}
+
+// prepareGraph turns a zero document into an empty v1 one and checks the
+// document shape. Saving (normalize) and Validate both go through it, so they
+// accept and refuse the same documents.
+func prepareGraph(errs *fieldErrors, g Document) Document {
+	if g.Version == 0 && len(g.Nodes) == 0 && len(g.Edges) == 0 {
+		g.Version = DocVersion
+	}
+	checkShape(errs, g)
+	return g
 }
 
 func checkShape(errs *fieldErrors, g Document) {

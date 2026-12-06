@@ -127,6 +127,14 @@ export function fromFlow(nodes: FlowNode[], edges: FlowEdge[]): Graph {
     }
 }
 
+/**
+ * g with every node at 0,0. Positions change nothing the server checks, so a
+ * validation is keyed and sent without them: a node move alone asks nothing.
+ */
+export function withoutPositions(g: Graph): Graph {
+    return { ...g, nodes: g.nodes.map((n) => ({ ...n, position: { x: 0, y: 0 } })) }
+}
+
 /** The setting of a property node that chooses the type of its value. */
 export const PROPERTY_TYPE_SETTING = 'type'
 

@@ -31,6 +31,7 @@ spec documents no `401` or `403`.
 | `GET` / `POST /api/v0/pipelines/{pipelineId}/schedules` | the pipeline's cron schedules, oldest first (`PipelineScheduleList` of `JobSchedule`); add one (`JobScheduleInput`): `201` + `Location`; `422` for a bad cron or a 6th schedule (`MaxSchedulesPerPipeline`, 5). A fire runs the pipeline with its stored defaults as a run of the hidden job `pipeline`, skipped while a run of the same pipeline is waiting or running; a pipeline with problems or a property without a usable default makes the fired run fail, with the reason in its log. The schedules never show in `GET /jobs` |
 | `PATCH` / `DELETE /api/v0/pipelines/{pipelineId}/schedules/{scheduleId}` | change the cron or pause / resume (`JobSchedulePatch`, absent fields untouched); delete, `204`. A schedule of another pipeline (or of a job) is a `404` |
 | `GET /api/v0/pipelines/{pipelineId}/runs` | the pipeline's runs (`JobRun` with `pipelineId`), newest first: its real runs (`job` `pipeline`) and its previews (`job` `pipeline-preview`, `jobs.Service.PipelineRuns`); their log and cancel are the `/job-runs` ones |
+| `POST /api/v0/pipeline-validations` | check a graph (`{"graph": Graph}`, `PipelineValidationInput`) as saving would and store nothing: `200` with `PipelineValidation` (`valid`, `problems` as `GraphProblem`, pointing into the graph sent); `422` only for the document shape or a missing `graph`, with the pointers of `PUT /pipelines/{pipelineId}` (`pipelines.Service.Validate` and saving share `prepareGraph`); `400` for a malformed body or an unknown field. The web editor checks its unsaved changes with it |
 | `GET /api/v0/pipeline-node-types` | the catalogue of node types (ports and settings); only the mock nodes ship. A setting's `kind` is `text`, `number`, `bool`, `path`, `select` (one of `options`), `textList` (a list of strings), `multiSelect` (a list of strings, each one of `options`; load folder's `extensions`) or `value`; a required list setting that is empty counts as missing. One `property` type: its `type` setting (`text`, `number`, `bool`, `path`) types its `value` output and its `default` (setting kind `value`) |
 | `GET /api/v0/fs/directories?path=&hidden=` | the subfolders of a server folder (`{path, parent, entries: [{name, path}]}`, sorted by name, no files, dot-folders only with `hidden=true`); an empty `path` lists the configured roots (`Files.Roots`; none with `Files.Disabled`, where every other `path` is outside the roots); `404` for a missing folder, `422` on `/path` for a relative path, one holding a NUL byte, one outside the roots (also when a symlink on the way leads outside a root, whether its target exists or not, so nothing outside the roots can be probed), a path naming no folder (a file, a path through a file, a symlink loop, a name too long; its `/path` detail is `not a folder`, which the folder picker relies on to go to the parent) or an unreadable folder; `hidden=false` only filters dot-folders out of the listing, it is not access control: a dot-folder inside a root asked for by its `path` is listed; `400` for a repeated `path` or a `hidden` other than `true`/`false`. The web UI's folder picker uses it; the logic is `libs/fsbrowse` |
 
@@ -81,7 +82,8 @@ an unknown one.
 | `jobs.*ValidationError` (`WriteValidation`, pointer `/<field>`) | 422 | `validation_error` |
 | `profiles.*ValidationError` (one pointer `/<field>` per broken rule) | 422 | `validation_error` |
 | `pipelines.ErrNotFound` (an unknown or malformed id) | 404 | `not_found` |
-| `pipelines.*ValidationError` (pointer `/<field>`, e.g. `/name`, `/graph/edges/0/to/node`) | 422 | `validation_error` |
+| `pipelines.*ValidationError` (pointer `/<field>`, e.g. `/name`, `/graph/edges/0/to/node`), from a save or a validation | 422 | `validation_error` |
+| a `PUT /pipelines/{pipelineId}` or `POST /pipeline-validations` body without `graph` (`PipelinesHandler.writeGraphRequired`, pointer `/graph`) | 422 | `validation_error` |
 | running or previewing a pipeline that is not `valid` (`PipelinesHandler.checkRunnable`, pointer `/graph`) | 422 | `validation_error` |
 | `pipelines.ErrNotFound` from `GetPreview` (`PipelinesHandler.GetPreview`, detail `preview <runId> of pipeline <pipelineId> not found`) | 404 | `not_found` |
 | running or previewing a pipeline with a property that has neither a value nor a default, or a value of the wrong type (`pipelines.Pipeline.CheckProperties`, pointer `/properties/<name>`) | 422 | `validation_error` |
@@ -94,7 +96,8 @@ The jobs handler maps every `internal/jobs` error in one place, `JobsHandler.wri
 (`app/router/handlers/pipelines.go`, which also maps the `internal/jobs` errors of a pipeline's runs and
 schedules), and the folders handler in `FoldersHandler.writeError`
 (`app/router/handlers/folders.go`). A graph that breaks rules other than the document shape is saved, not a `422`:
-the broken rules come back as `problems` (`{pointer, detail}`) and `valid` is false.
+the broken rules come back as `problems` (`{pointer, detail}`) and `valid` is false. A validation answers them the
+same way, with nothing stored.
 
 ## Adding or changing an endpoint
 
@@ -118,6 +121,7 @@ Hand-written against the spec, stdlib only, shares no types with the server. It 
 - jobs: `Jobs`, `RunJob`, `JobRuns`, `JobRun`, `CancelJobRun`, `JobRunLog` and the schedule methods;
 - profiles: `Profiles`, `Profile`, `CreateProfile`, `UpdateProfile`, `DeleteProfile`;
 - pipelines: `Pipelines`, `Pipeline`, `CreatePipeline`, `UpdatePipeline`, `DeletePipeline`, `PipelineNodeTypes`,
+  `ValidatePipelineGraph` (a `PipelineValidation`; a broken shape is `ErrValidation`, nothing is stored),
   `RunPipeline`, `SetPipelineDefaults`, `PipelineRuns` (a run is a `JobRun` with `PipelineID`, previews included, told apart by `Job`; follow it with `JobRun` / `JobRunLog`),
   `PreviewPipeline` (a `JobRun` of `pipeline-preview`, `reused` on a `200`) and `PipelinePreview` (its result, with
   `PreviewFile`, `MediaInfo`, `MediaTrack` and `PreviewItemError`, once the run ended),

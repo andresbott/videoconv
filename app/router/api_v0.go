@@ -130,6 +130,7 @@ func attachApiV0(m apiMount, cfg Cfg, problems *problemjson.Writer, logger *slog
 	m.handle(http.MethodPatch, "/pipelines/{pipelineId}/schedules/{scheduleId}", http.HandlerFunc(pl.UpdateSchedule))
 	m.handle(http.MethodDelete, "/pipelines/{pipelineId}/schedules/{scheduleId}", http.HandlerFunc(pl.DeleteSchedule))
 	m.handle(http.MethodGet, "/pipeline-node-types", http.HandlerFunc(pl.NodeTypes))
+	m.handle(http.MethodPost, "/pipeline-validations", http.HandlerFunc(pl.Validate))
 
 	fh := &handlers.FoldersHandler{Folders: cfg.Folders, Problems: problems, Logger: logger}
 	m.handle(http.MethodGet, "/fs/directories", http.HandlerFunc(fh.List))
