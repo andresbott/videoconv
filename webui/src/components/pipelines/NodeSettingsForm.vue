@@ -11,6 +11,8 @@ import MultiSelectAll from '@/components/forms/MultiSelectAll.vue'
 import type { NodePort, NodeSetting, NodeType } from '@/lib/api/types'
 import {
     acceptsValue,
+    formFields,
+    type FormField,
     PROPERTY_OPTIONS_SETTING,
     PROPERTY_TYPE_SETTING,
     propertyOptions,
@@ -21,7 +23,8 @@ import {
 } from '@/lib/pipelines'
 
 // A node's settings and the values of its unwired value inputs: a form
-// generated from its type's schema by kind. A `value` setting (a property's
+// generated from its type's schema by kind, its fields in the order of the
+// node's sockets (formFields). A `value` setting (a property's
 // default) takes the kind of the property's type; a list property also shows
 // its options, and its default is a pick of them. An emptied optional field
 // drops the setting (undefined). An optional input has no field: its value is
@@ -56,11 +59,21 @@ const isTypeSetting = (s: NodeSetting) => isProperty.value && s.name === PROPERT
 
 const isOptionsSetting = (s: NodeSetting) => isProperty.value && s.name === PROPERTY_OPTIONS_SETTING
 
-const shownSettings = computed(() =>
-    props.nodeType.settings.filter((s) =>
-        showsSetting(props.nodeType, props.settings, s, props.wired ?? [])
+// The fields shown, in the order of the node's sockets (formFields): a setting
+// unless showsSetting hides it, a value input unless it is wired. An optional
+// input is its setting, so it never has a field of its own.
+const fields = computed(() => {
+    const wired = props.wired ?? []
+    return formFields(props.nodeType).filter((f) =>
+        f.kind === 'setting'
+            ? showsSetting(props.nodeType, props.settings, f.setting, wired)
+            : !wired.includes(f.port.name)
     )
-)
+})
+
+function fieldKey(f: FormField) {
+    return f.kind === 'setting' ? f.setting.name : `input-${f.port.name}`
+}
 
 const TYPE_OPTIONS = VALUE_TYPES.map((v) => ({ label: VALUE_TYPE_LABELS[v], value: v }))
 
@@ -190,13 +203,6 @@ function num(s: NodeSetting) {
 
 // --- Value inputs without a wire ---
 
-// An optional input never has a field: its setting is its value.
-const valueInputs = computed(() =>
-    props.nodeType.inputs.filter(
-        (p) => !p.stream && !p.optional && !(props.wired ?? []).includes(p.name)
-    )
-)
-
 function inputText(p: NodePort) {
     const v = props.inputs?.[p.name]
     return typeof v === 'string' ? v : ''
@@ -243,145 +249,148 @@ function pickFolder(path: string) {
 
 <template>
     <form class="fields" data-test="node-settings-form" @submit.prevent>
-        <div v-for="s in shownSettings" :key="s.name" class="field">
-            <label :for="`setting-${s.name}`">
-                {{ s.label }}<span v-if="s.required" class="required" aria-hidden="true">*</span>
-            </label>
-            <Select
-                v-if="isTypeSetting(s)"
-                :input-id="`setting-${s.name}`"
-                :model-value="valueType"
-                :options="TYPE_OPTIONS"
-                option-label="label"
-                option-value="value"
-                :data-test="`setting-${s.name}`"
-                fluid
-                @update:model-value="setType($event)"
-            />
-            <InputNumber
-                v-else-if="kindOf(s) === 'number'"
-                :input-id="`setting-${s.name}`"
-                :model-value="num(s)"
-                :input-props="{ 'data-test': `setting-${s.name}` }"
-                fluid
-                @update:model-value="emit('update', s.name, $event ?? undefined)"
-            />
-            <Select
-                v-else-if="kindOf(s) === 'bool' && !s.required"
-                :input-id="`setting-${s.name}`"
-                :model-value="triState(s)"
-                :options="TRI_STATE"
-                option-label="label"
-                option-value="value"
-                :data-test="`setting-${s.name}`"
-                fluid
-                @update:model-value="emit('update', s.name, fromTriState($event))"
-            />
-            <ToggleSwitch
-                v-else-if="kindOf(s) === 'bool'"
-                :input-id="`setting-${s.name}`"
-                :model-value="settings[s.name] === true"
-                :data-test="`setting-${s.name}`"
-                @update:model-value="emit('update', s.name, $event)"
-            />
-            <Select
-                v-else-if="kindOf(s) === 'select'"
-                :input-id="`setting-${s.name}`"
-                :model-value="settings[s.name]"
-                :options="s.options ?? []"
-                :data-test="`setting-${s.name}`"
-                fluid
-                @update:model-value="emit('update', s.name, $event)"
-            />
-            <MultiSelectAll
-                v-else-if="kindOf(s) === 'multiSelect'"
-                :input-id="`setting-${s.name}`"
-                :model-value="asList(settings[s.name])"
-                :options="s.options ?? []"
-                :placeholder="`Choose ${s.label.toLowerCase()}`"
-                display="chip"
-                :data-test="`setting-${s.name}`"
-                fluid
-                @update:model-value="setPicked(s, $event)"
-            />
-            <MultiSelectAll
-                v-else-if="kindOf(s) === 'list'"
-                :input-id="`setting-${s.name}`"
-                :model-value="asList(settings[s.name])"
-                :options="listOptions"
-                placeholder="Choose the default"
-                display="chip"
-                :data-test="`setting-${s.name}`"
-                fluid
-                @update:model-value="setListDefault(s.name, $event)"
-            />
-            <Textarea
-                v-else-if="kindOf(s) === 'textList'"
-                :id="`setting-${s.name}`"
-                :model-value="lists[s.name] ?? ''"
-                rows="4"
-                auto-resize
-                fluid
-                :data-test="`setting-${s.name}`"
-                @update:model-value="setList(s, $event ?? '')"
-                @change="blurList(s)"
-            />
-            <PathInput
-                v-else-if="kindOf(s) === 'path'"
-                :id="`setting-${s.name}`"
-                :model-value="text(s)"
-                :label="s.label"
-                :data-test="`setting-${s.name}`"
-                @update:model-value="setText(s, $event)"
-                @browse="browse('setting', s.name)"
-            />
-            <InputText
-                v-else
-                :id="`setting-${s.name}`"
-                :model-value="text(s)"
-                fluid
-                :data-test="`setting-${s.name}`"
-                @update:model-value="setText(s, $event)"
-            />
-            <small v-if="kindOf(s) === 'textList'" class="muted">One per line.</small>
-        </div>
+        <template v-for="f in fields" :key="fieldKey(f)">
+            <div v-if="f.kind === 'setting'" class="field">
+                <label :for="`setting-${f.setting.name}`">
+                    {{ f.setting.label
+                    }}<span v-if="f.setting.required" class="required" aria-hidden="true">*</span>
+                </label>
+                <Select
+                    v-if="isTypeSetting(f.setting)"
+                    :input-id="`setting-${f.setting.name}`"
+                    :model-value="valueType"
+                    :options="TYPE_OPTIONS"
+                    option-label="label"
+                    option-value="value"
+                    :data-test="`setting-${f.setting.name}`"
+                    fluid
+                    @update:model-value="setType($event)"
+                />
+                <InputNumber
+                    v-else-if="kindOf(f.setting) === 'number'"
+                    :input-id="`setting-${f.setting.name}`"
+                    :model-value="num(f.setting)"
+                    :input-props="{ 'data-test': `setting-${f.setting.name}` }"
+                    fluid
+                    @update:model-value="emit('update', f.setting.name, $event ?? undefined)"
+                />
+                <Select
+                    v-else-if="kindOf(f.setting) === 'bool' && !f.setting.required"
+                    :input-id="`setting-${f.setting.name}`"
+                    :model-value="triState(f.setting)"
+                    :options="TRI_STATE"
+                    option-label="label"
+                    option-value="value"
+                    :data-test="`setting-${f.setting.name}`"
+                    fluid
+                    @update:model-value="emit('update', f.setting.name, fromTriState($event))"
+                />
+                <ToggleSwitch
+                    v-else-if="kindOf(f.setting) === 'bool'"
+                    :input-id="`setting-${f.setting.name}`"
+                    :model-value="settings[f.setting.name] === true"
+                    :data-test="`setting-${f.setting.name}`"
+                    @update:model-value="emit('update', f.setting.name, $event)"
+                />
+                <Select
+                    v-else-if="kindOf(f.setting) === 'select'"
+                    :input-id="`setting-${f.setting.name}`"
+                    :model-value="settings[f.setting.name]"
+                    :options="f.setting.options ?? []"
+                    :data-test="`setting-${f.setting.name}`"
+                    fluid
+                    @update:model-value="emit('update', f.setting.name, $event)"
+                />
+                <MultiSelectAll
+                    v-else-if="kindOf(f.setting) === 'multiSelect'"
+                    :input-id="`setting-${f.setting.name}`"
+                    :model-value="asList(settings[f.setting.name])"
+                    :options="f.setting.options ?? []"
+                    :placeholder="`Choose ${f.setting.label.toLowerCase()}`"
+                    display="chip"
+                    :data-test="`setting-${f.setting.name}`"
+                    fluid
+                    @update:model-value="setPicked(f.setting, $event)"
+                />
+                <MultiSelectAll
+                    v-else-if="kindOf(f.setting) === 'list'"
+                    :input-id="`setting-${f.setting.name}`"
+                    :model-value="asList(settings[f.setting.name])"
+                    :options="listOptions"
+                    placeholder="Choose the default"
+                    display="chip"
+                    :data-test="`setting-${f.setting.name}`"
+                    fluid
+                    @update:model-value="setListDefault(f.setting.name, $event)"
+                />
+                <Textarea
+                    v-else-if="kindOf(f.setting) === 'textList'"
+                    :id="`setting-${f.setting.name}`"
+                    :model-value="lists[f.setting.name] ?? ''"
+                    rows="4"
+                    auto-resize
+                    fluid
+                    :data-test="`setting-${f.setting.name}`"
+                    @update:model-value="setList(f.setting, $event ?? '')"
+                    @change="blurList(f.setting)"
+                />
+                <PathInput
+                    v-else-if="kindOf(f.setting) === 'path'"
+                    :id="`setting-${f.setting.name}`"
+                    :model-value="text(f.setting)"
+                    :label="f.setting.label"
+                    :data-test="`setting-${f.setting.name}`"
+                    @update:model-value="setText(f.setting, $event)"
+                    @browse="browse('setting', f.setting.name)"
+                />
+                <InputText
+                    v-else
+                    :id="`setting-${f.setting.name}`"
+                    :model-value="text(f.setting)"
+                    fluid
+                    :data-test="`setting-${f.setting.name}`"
+                    @update:model-value="setText(f.setting, $event)"
+                />
+                <small v-if="kindOf(f.setting) === 'textList'" class="muted">One per line.</small>
+            </div>
 
-        <div v-for="p in valueInputs" :key="`input-${p.name}`" class="field">
-            <label :for="`input-${p.name}`">{{ p.label }}</label>
-            <InputNumber
-                v-if="p.type === 'number'"
-                :input-id="`input-${p.name}`"
-                :model-value="inputNum(p)"
-                :input-props="{ 'data-test': `input-${p.name}` }"
-                fluid
-                @update:model-value="emit('input', p.name, $event ?? undefined)"
-            />
-            <ToggleSwitch
-                v-else-if="p.type === 'bool'"
-                :input-id="`input-${p.name}`"
-                :model-value="inputs?.[p.name] === true"
-                :data-test="`input-${p.name}`"
-                @update:model-value="emit('input', p.name, $event)"
-            />
-            <PathInput
-                v-else-if="p.type === 'path'"
-                :id="`input-${p.name}`"
-                :model-value="inputText(p)"
-                :label="p.label"
-                :data-test="`input-${p.name}`"
-                @update:model-value="emit('input', p.name, $event || undefined)"
-                @browse="browse('input', p.name)"
-            />
-            <InputText
-                v-else
-                :id="`input-${p.name}`"
-                :model-value="inputText(p)"
-                fluid
-                :data-test="`input-${p.name}`"
-                @update:model-value="emit('input', p.name, $event || undefined)"
-            />
-            <small class="muted">Or wire a property into it on the canvas.</small>
-        </div>
+            <div v-else class="field">
+                <label :for="`input-${f.port.name}`">{{ f.port.label }}</label>
+                <InputNumber
+                    v-if="f.port.type === 'number'"
+                    :input-id="`input-${f.port.name}`"
+                    :model-value="inputNum(f.port)"
+                    :input-props="{ 'data-test': `input-${f.port.name}` }"
+                    fluid
+                    @update:model-value="emit('input', f.port.name, $event ?? undefined)"
+                />
+                <ToggleSwitch
+                    v-else-if="f.port.type === 'bool'"
+                    :input-id="`input-${f.port.name}`"
+                    :model-value="inputs?.[f.port.name] === true"
+                    :data-test="`input-${f.port.name}`"
+                    @update:model-value="emit('input', f.port.name, $event)"
+                />
+                <PathInput
+                    v-else-if="f.port.type === 'path'"
+                    :id="`input-${f.port.name}`"
+                    :model-value="inputText(f.port)"
+                    :label="f.port.label"
+                    :data-test="`input-${f.port.name}`"
+                    @update:model-value="emit('input', f.port.name, $event || undefined)"
+                    @browse="browse('input', f.port.name)"
+                />
+                <InputText
+                    v-else
+                    :id="`input-${f.port.name}`"
+                    :model-value="inputText(f.port)"
+                    fluid
+                    :data-test="`input-${f.port.name}`"
+                    @update:model-value="emit('input', f.port.name, $event || undefined)"
+                />
+                <small class="muted">Or wire a property into it on the canvas.</small>
+            </div>
+        </template>
 
         <FolderPickerDialog
             v-if="pickerMounted"

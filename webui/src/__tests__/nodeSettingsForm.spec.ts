@@ -284,6 +284,20 @@ describe('NodeSettingsForm value inputs', () => {
         await w.setProps({ wired: [] })
         expect(w.findComponent(MultiSelect).props('modelValue')).toEqual(['mkv'])
     })
+
+    /** The control each field's label points at, in the order shown. */
+    function fieldOrder(w: ReturnType<typeof form>) {
+        return w.findAll('.field > label').map((l) => l.attributes('for'))
+    }
+
+    it('lists the fields in the order of the sockets', () => {
+        const w = form({ extensions: ['mp4'] }, load, { inputs: {}, wired: [] })
+        expect(fieldOrder(w)).toEqual(['setting-extensions', 'input-folder'])
+        // The socket order decides, not the order of the settings.
+        const reversed = { ...load, inputs: [...load.inputs].reverse() }
+        const r = form({ extensions: ['mp4'] }, reversed, { inputs: {}, wired: [] })
+        expect(fieldOrder(r)).toEqual(['input-folder', 'setting-extensions'])
+    })
 })
 
 describe('NodeSettingsForm folder picker', () => {

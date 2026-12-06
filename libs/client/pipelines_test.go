@@ -24,8 +24,8 @@ const nodeTypesJSON = `{"items":[{"id":"mock.reencode","label":"Re-encode","cate
 	`"outputs":[{"name":"out","label":"Out","type":"file","stream":true}],` +
 	`"settings":[{"name":"quality","label":"Quality","kind":"select","options":["high","low"],"default":"high","required":false}]},` +
 	`{"id":"mock.load_folder","label":"Load videos from folder","category":"Sources","role":"source",` +
-	`"inputs":[{"name":"folder","label":"Folder","type":"path","stream":false},` +
-	`{"name":"extensions","label":"Extensions","type":"list","stream":false,"optional":true}],` +
+	`"inputs":[{"name":"extensions","label":"Extensions","type":"list","stream":false,"optional":true},` +
+	`{"name":"folder","label":"Folder","type":"path","stream":false}],` +
 	`"outputs":[{"name":"files","label":"Files","type":"file","stream":true}],` +
 	`"settings":[{"name":"extensions","label":"Extensions","kind":"multiSelect","options":["mkv","mp4"],"default":["mkv","mp4"],"required":true}]}]}`
 
@@ -193,7 +193,7 @@ func TestPipelines(t *testing.T) {
 		types[0].Inputs[0].Optional || types[0].Settings[0].Options[1] != "low" || types[0].Settings[0].Default != "high" {
 		t.Errorf("node types: got %+v, %v", types, err)
 	}
-	if in := types[1].Inputs; len(in) != 2 || in[0].Optional || !in[1].Optional || in[1].Type != "list" {
+	if in := types[1].Inputs; len(in) != 2 || !in[0].Optional || in[0].Type != "list" || in[1].Optional {
 		t.Errorf("load folder inputs: got %+v, want extensions optional and folder not", in)
 	}
 

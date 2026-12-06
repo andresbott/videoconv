@@ -545,10 +545,12 @@ func TestLoadFolderWiredExtensions(t *testing.T) {
 	}
 }
 
+// TestLoadFolderInputs checks the inputs and their order: the web editor lists
+// the sockets and the edit dialog's fields in it, extensions first.
 func TestLoadFolderInputs(t *testing.T) {
 	want := []flowgraph.Port{
-		{Name: "folder", Label: "Folder", Type: "path"},
 		{Name: "extensions", Label: "Extensions", Type: "list", Optional: true},
+		{Name: "folder", Label: "Folder", Type: "path"},
 	}
 	if got := loadFolder(newExecEnv(false)).Inputs; !reflect.DeepEqual(got, want) {
 		t.Errorf("inputs = %+v", got)
