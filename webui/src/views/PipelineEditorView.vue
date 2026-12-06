@@ -4,8 +4,8 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { ConnectionMode, VueFlow, type Connection, type VueFlowStore } from '@vue-flow/core'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
+import Badge from 'primevue/badge'
 import Button from 'primevue/button'
-import InputText from 'primevue/inputtext'
 import Message from 'primevue/message'
 import Tag from 'primevue/tag'
 import { useConfirm } from 'primevue/useconfirm'
@@ -13,6 +13,7 @@ import { useToast } from 'primevue/usetoast'
 import NodePalette from '@/components/pipelines/NodePalette.vue'
 import NodeDetailsPanel from '@/components/pipelines/NodeDetailsPanel.vue'
 import NodeEditDialog from '@/components/pipelines/NodeEditDialog.vue'
+import PipelineInfoDialog from '@/components/pipelines/PipelineInfoDialog.vue'
 import PipelineNode from '@/components/pipelines/PipelineNode.vue'
 import ProblemsDialog from '@/components/pipelines/ProblemsDialog.vue'
 import { useNodeTypes, usePipeline, useUpdatePipeline } from '@/composables/useApi'
@@ -36,12 +37,13 @@ import {
     type XY
 } from '@/lib/pipelines'
 
-// The pipeline editor: the back link, name, status and Save in the app's top
-// bar (teleported into its context region), the catalogue on the left, the
-// canvas in the middle and the selected node's settings (read only) on the
-// right. The saved version's problems open in a dialog from the Invalid
-// button. A node is edited in a dialog, opened by a double click on it or the
-// panel's Edit button. The canvas state lives here (nodes, edges); the server
+// The pipeline editor: the back link, the name button, status and Save in the
+// app's top bar (teleported into its context region), the catalogue on the
+// left, the canvas in the middle and the selected node's settings (read only)
+// on the right. The name button opens the name and description in a dialog;
+// the saved version's problems open in a dialog from the Invalid button. A
+// node is edited in a dialog, opened by a double click on it or the panel's
+// Edit button. The canvas state lives here (nodes, edges); the server
 // alone decides validity, so problems change only on load and save.
 
 // An edge on the canvas, with the classes that colour it.
@@ -166,6 +168,31 @@ watch(
     },
     { immediate: true }
 )
+
+// --- Name and description ---
+
+const infoVisible = ref(false)
+
+// The name and description the last Save refused (a 422), shown in the
+// dialog and marked on the name button until the next Save.
+const infoErrors = computed(() => ({
+    name: errors.value.name,
+    description: errors.value.description
+}))
+const infoRefused = computed(() => !!(infoErrors.value.name || infoErrors.value.description))
+
+// The button's visible text is the name alone; this says what it opens.
+const infoLabel = computed(
+    () =>
+        `Edit the name and description: ${name.value}` +
+        (infoRefused.value ? ' (refused by the last save)' : '')
+)
+
+// The dialog's values go into the draft; only Save sends them.
+function applyInfo(n: string, d: string) {
+    name.value = n
+    description.value = d
+}
 
 // --- Problems ---
 
@@ -413,34 +440,26 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
                     <i class="pi pi-arrow-left" aria-hidden="true" />
                 </RouterLink>
                 <template v-if="saved">
-                    <div class="head-field name">
-                        <InputText
-                            v-model="name"
+                    <button
+                        type="button"
+                        class="info"
+                        :aria-label="infoLabel"
+                        aria-haspopup="dialog"
+                        :title="description || 'Edit the name and description'"
+                        data-test="pipeline-info"
+                        @click="infoVisible = true"
+                    >
+                        <span class="info-name">{{ name || 'Unnamed' }}</span>
+                        <i class="pi pi-pencil" aria-hidden="true" />
+                        <Badge
+                            v-if="infoRefused"
+                            value="!"
+                            severity="danger"
                             size="small"
-                            aria-label="Name"
-                            placeholder="Name"
-                            :invalid="!!errors.name"
-                            fluid
-                            data-test="pipeline-name"
+                            aria-hidden="true"
+                            data-test="pipeline-info-error"
                         />
-                        <small v-if="errors.name" class="error" data-test="pipeline-name-error">
-                            {{ errors.name }}
-                        </small>
-                    </div>
-                    <div class="head-field description">
-                        <InputText
-                            v-model="description"
-                            size="small"
-                            aria-label="Description"
-                            placeholder="Description"
-                            :invalid="!!errors.description"
-                            fluid
-                            data-test="pipeline-description"
-                        />
-                        <small v-if="errors.description" class="error">
-                            {{ errors.description }}
-                        </small>
-                    </div>
+                    </button>
                     <div class="head-status">
                         <Tag
                             v-if="dirty"
@@ -555,6 +574,14 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
                 @apply="applyEdit"
             />
 
+            <PipelineInfoDialog
+                v-model:visible="infoVisible"
+                :name="name"
+                :description="description"
+                :errors="infoErrors"
+                @apply="applyInfo"
+            />
+
             <ProblemsDialog
                 v-model:visible="problemsVisible"
                 :index="problemIndex"
@@ -598,39 +625,44 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
     text-decoration: none;
     transition: background 0.15s;
 }
-.back:hover {
+/* The name button, on the bar's colours like the back link: the name, cut
+   with an ellipsis when long, and a pencil. */
+.info {
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    max-width: 24rem;
+    height: 2.25rem;
+    padding: 0 0.625rem;
+    border: none;
+    border-radius: var(--app-radius);
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s;
+}
+.info-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+/* Only the name gives way: the pencil and the error mark keep their size. */
+.info > :not(.info-name) {
+    flex-shrink: 0;
+}
+.back:hover,
+.info:hover {
     background: color-mix(in srgb, currentColor 18%, transparent);
 }
-.back:focus-visible {
+.back:focus-visible,
+.info:focus-visible {
     outline: 2px solid currentColor;
     outline-offset: 2px;
-}
-/* A refused value's message hangs under its field, over the page, so the
-   bar keeps its height. */
-.head-field {
-    position: relative;
-    min-width: 4rem;
-}
-.head-field.name {
-    flex: 0 1 14rem;
-}
-.head-field.description {
-    flex: 1 1 18rem;
-    max-width: 28rem;
-}
-.error {
-    position: absolute;
-    top: calc(100% + 0.25rem);
-    left: 0;
-    z-index: 1;
-    width: max-content;
-    max-width: 24rem;
-    padding: 0.25rem 0.5rem;
-    border: 1px solid var(--app-border);
-    border-radius: var(--app-radius);
-    background: var(--app-panel);
-    color: var(--app-danger);
-    box-shadow: 0 2px 6px rgb(0 0 0 / 15%);
 }
 .head-status {
     display: flex;
@@ -726,11 +758,13 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
 }
 
 /* Narrow screens: the header's buttons and tag show their icon only; the
-   label stays for screen readers (a Button's aria-label is its label). */
+   label stays for screen readers (a Button's aria-label is its label, the
+   name button has its own). */
 @media (max-width: 640px) {
     .editor-header {
         gap: 0.25rem;
     }
+    .info-name,
     .head-status :deep(.p-button-label),
     .head-status :deep(.p-tag-label) {
         position: absolute;

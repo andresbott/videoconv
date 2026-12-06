@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, type VueWrapper } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import { RouterView } from 'vue-router'
 import Toast from 'primevue/toast'
@@ -128,9 +128,49 @@ function clickIn(selector: string) {
     el.click()
 }
 
-async function type(w: VueWrapper, selector: string, value: string) {
-    await w.find(selector).setValue(value)
+// The name button in the top bar, which opens the name and description dialog.
+function infoButton() {
+    const el = document.body.querySelector<HTMLButtonElement>(
+        `#${APP_HEADER_CONTEXT_ID} [data-test="pipeline-info"]`
+    )
+    if (!el) throw new Error('no name button in the top bar')
+    return el
+}
+
+// The name and description dialog is teleported to the body.
+function infoDialog() {
+    return document.body.querySelector<HTMLElement>('[data-test="pipeline-info-dialog"]')
+}
+
+function infoInput(field: 'name' | 'description') {
+    return document.body.querySelector<HTMLInputElement>(
+        `[data-test="pipeline-info-dialog"] [data-test="pipeline-${field}"]`
+    )
+}
+
+async function openInfo() {
+    infoButton().click()
     await flushPromises()
+}
+
+// Changes the name (and the description, if given) through the top bar's
+// name button and its dialog, then applies.
+async function rename(name: string, description?: string) {
+    await openInfo()
+    typeIn('[data-test="pipeline-info-dialog"] [data-test="pipeline-name"]', name)
+    if (description !== undefined) {
+        typeIn('[data-test="pipeline-info-dialog"] [data-test="pipeline-description"]', description)
+    }
+    await flushPromises()
+    clickIn('[data-test="pipeline-info-apply"]')
+    await flushPromises()
+}
+
+function nameRefused() {
+    return problem(422, {
+        detail: 'invalid pipeline',
+        errors: [{ pointer: '/name', detail: 'a pipeline with this name already exists' }]
+    })
 }
 
 describe('Pipeline editor', () => {
@@ -161,12 +201,52 @@ describe('Pipeline editor', () => {
     it('loads the pipeline into the header and the canvas', async () => {
         const w = await mountEditor()
         expect(api.getPipeline).toHaveBeenCalledWith('p1')
-        expect((w.find('[data-test="pipeline-name"]').element as HTMLInputElement).value).toBe(
-            'Example'
-        )
+        // the name labels the top bar's button, the description is its tooltip
+        expect(infoButton().textContent?.trim()).toBe('Example')
+        expect(infoButton().getAttribute('title')).toBe('Four outputs')
         expect(w.findAll('[data-node]')).toHaveLength(9)
         expect(w.find('[data-node="high"]').text()).toContain('Re-encode · high')
         expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+
+        // the dialog it opens starts from the loaded name and description
+        expect(infoDialog()).toBeNull()
+        await openInfo()
+        expect(infoInput('name')?.value).toBe('Example')
+        expect(infoInput('description')?.value).toBe('Four outputs')
+    })
+
+    it('changes the name and description in the dialog of the name button, on Apply', async () => {
+        const w = await mountEditor()
+        await openInfo()
+        typeIn('[data-test="pipeline-info-dialog"] [data-test="pipeline-name"]', 'Renamed')
+        typeIn('[data-test="pipeline-info-dialog"] [data-test="pipeline-description"]', 'Two')
+        await flushPromises()
+        // nothing changes until Apply
+        expect(infoButton().textContent?.trim()).toBe('Example')
+        expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+
+        clickIn('[data-test="pipeline-info-apply"]')
+        await flushPromises()
+        expect(infoDialog()).toBeNull()
+        expect(infoButton().textContent?.trim()).toBe('Renamed')
+        expect(infoButton().getAttribute('title')).toBe('Two')
+        expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+        expect(api.updatePipeline).not.toHaveBeenCalled()
+    })
+
+    it('drops the name dialog’s changes on Cancel and starts from the draft on the next opening', async () => {
+        const w = await mountEditor()
+        await openInfo()
+        typeIn('[data-test="pipeline-info-dialog"] [data-test="pipeline-name"]', 'Renamed')
+        await flushPromises()
+        clickIn('[data-test="pipeline-info-cancel"]')
+        await flushPromises()
+        expect(infoDialog()).toBeNull()
+        expect(infoButton().textContent?.trim()).toBe('Example')
+        expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+
+        await openInfo()
+        expect(infoInput('name')?.value).toBe('Example')
     })
 
     it('shows the inline value only of an unwired value input, read only', async () => {
@@ -184,7 +264,7 @@ describe('Pipeline editor', () => {
     it('saves the graph from fromFlow', async () => {
         vi.mocked(api.updatePipeline).mockResolvedValue(pipeline({ name: 'Renamed' }))
         const w = await mountEditor()
-        await type(w, '[data-test="pipeline-name"]', 'Renamed')
+        await rename('Renamed')
         expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
 
         await w.find('[data-test="pipeline-save"]').trigger('click')
@@ -276,14 +356,34 @@ describe('Pipeline editor', () => {
         expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
     })
 
-    it('puts the back link, the fields, the status and Save in the top bar', async () => {
+    it('puts the back link, the name button, the status and Save in the top bar, in that order', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
         await mountEditor()
+        await rename('Renamed')
         const header = document.getElementById(APP_HEADER_CONTEXT_ID)!
         const back = header.querySelector<HTMLAnchorElement>('[data-test="editor-back"]')
         expect(back?.getAttribute('href')).toBe('/pipelines/p1')
-        expect(header.querySelector('[data-test="pipeline-name"]')).not.toBeNull()
-        expect(header.querySelector('[data-test="pipeline-description"]')).not.toBeNull()
-        expect(header.querySelector('[data-test="pipeline-save"]')).not.toBeNull()
+        const order = Array.from(header.querySelectorAll('[data-test]'))
+            .map((el) => el.getAttribute('data-test'))
+            .filter((t) =>
+                [
+                    'editor-back',
+                    'pipeline-info',
+                    'unsaved',
+                    'pipeline-invalid',
+                    'pipeline-save'
+                ].includes(t ?? '')
+            )
+        expect(order).toEqual([
+            'editor-back',
+            'pipeline-info',
+            'unsaved',
+            'pipeline-invalid',
+            'pipeline-save'
+        ])
+        expect(infoButton().getAttribute('aria-haspopup')).toBe('dialog')
+        // the name and description are edited in the dialog, not in the bar
+        expect(header.querySelector('input')).toBeNull()
         // no toolbar row and no bottom rail left in the view
         expect(document.body.querySelector('.editor-head')).toBeNull()
         expect(document.body.querySelector('.editor .bottom')).toBeNull()
@@ -331,7 +431,7 @@ describe('Pipeline editor', () => {
     it('keeps Invalid while there are unsaved changes, saying the problems are the saved version’s', async () => {
         vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
         const w = await mountEditor()
-        await type(w, '[data-test="pipeline-name"]', 'Renamed')
+        await rename('Renamed')
         expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
 
         clickIn('[data-test="pipeline-invalid"]')
@@ -353,20 +453,64 @@ describe('Pipeline editor', () => {
         expect(w.find('[data-test="pipeline-invalid"]').exists()).toBe(true)
     })
 
-    it('shows a refused name under the field', async () => {
+    it('marks the name button on a refused name and shows the message in its dialog', async () => {
+        vi.mocked(api.updatePipeline).mockRejectedValue(nameRefused())
+        const w = await mountEditor()
+        await rename('Taken')
+        expect(document.body.querySelector('[data-test="pipeline-info-error"]')).toBeNull()
+
+        await w.find('[data-test="pipeline-save"]').trigger('click')
+        await flushPromises()
+        // the toast, the mark on the button, and no dialog opening by itself
+        expect(document.body.querySelector('.p-toast-detail')?.textContent).toContain(
+            'invalid pipeline'
+        )
+        expect(infoButton().querySelector('[data-test="pipeline-info-error"]')).not.toBeNull()
+        expect(infoButton().getAttribute('aria-label')).toContain('refused')
+        expect(infoDialog()).toBeNull()
+
+        await openInfo()
+        expect(infoInput('name')?.value).toBe('Taken')
+        expect(infoInput('name')?.getAttribute('aria-invalid')).toBe('true')
+        expect(
+            infoDialog()!.querySelector('[data-test="pipeline-name-error"]')?.textContent
+        ).toContain('a pipeline with this name already exists')
+        expect(infoDialog()!.querySelector('[data-test="pipeline-description-error"]')).toBeNull()
+    })
+
+    it('shows a refused description in the dialog of the name button', async () => {
         vi.mocked(api.updatePipeline).mockRejectedValue(
             problem(422, {
                 detail: 'invalid pipeline',
-                errors: [{ pointer: '/name', detail: 'a pipeline with this name already exists' }]
+                errors: [{ pointer: '/description', detail: 'the description is too long' }]
             })
         )
         const w = await mountEditor()
         await w.find('[data-test="pipeline-save"]').trigger('click')
         await flushPromises()
-        expect(w.find('[data-test="pipeline-name-error"]').text()).toContain(
-            'a pipeline with this name already exists'
-        )
-        expect(document.body.textContent).toContain('invalid pipeline')
+        expect(infoButton().querySelector('[data-test="pipeline-info-error"]')).not.toBeNull()
+        await openInfo()
+        expect(
+            infoDialog()!.querySelector('[data-test="pipeline-description-error"]')?.textContent
+        ).toContain('the description is too long')
+        expect(infoDialog()!.querySelector('[data-test="pipeline-name-error"]')).toBeNull()
+    })
+
+    it('clears the name button’s mark and the dialog’s message on the next Save', async () => {
+        vi.mocked(api.updatePipeline).mockRejectedValueOnce(nameRefused())
+        vi.mocked(api.updatePipeline).mockResolvedValue(pipeline({ name: 'Free' }))
+        const w = await mountEditor()
+        await w.find('[data-test="pipeline-save"]').trigger('click')
+        await flushPromises()
+        expect(infoButton().querySelector('[data-test="pipeline-info-error"]')).not.toBeNull()
+
+        await rename('Free')
+        await w.find('[data-test="pipeline-save"]').trigger('click')
+        await flushPromises()
+        expect(infoButton().querySelector('[data-test="pipeline-info-error"]')).toBeNull()
+        expect(infoButton().getAttribute('aria-label')).not.toContain('refused')
+        await openInfo()
+        expect(infoDialog()!.querySelector('[data-test="pipeline-name-error"]')).toBeNull()
     })
 
     it('drops the old graph when the route id changes', async () => {
@@ -389,9 +533,7 @@ describe('Pipeline editor', () => {
 
         resolveB(pipeline({ id: 'p2', name: 'Other', graph: { version: 1, nodes: [], edges: [] } }))
         await flushPromises()
-        expect((w.find('[data-test="pipeline-name"]').element as HTMLInputElement).value).toBe(
-            'Other'
-        )
+        expect(infoButton().textContent?.trim()).toBe('Other')
         expect(w.findAll('[data-node]')).toHaveLength(0)
     })
 
@@ -404,9 +546,7 @@ describe('Pipeline editor', () => {
         // A save refetches the pipeline; the server now answers with a newer version.
         await w.find('[data-test="pipeline-save"]').trigger('click')
         await flushPromises()
-        expect((w.find('[data-test="pipeline-name"]').element as HTMLInputElement).value).toBe(
-            'Server side'
-        )
+        expect(infoButton().textContent?.trim()).toBe('Server side')
     })
 
     it('keeps the canvas when a refetch after a save differs only in key order', async () => {
@@ -464,7 +604,7 @@ describe('Pipeline editor', () => {
         })
         try {
             const w = await mountEditor()
-            await type(w, '[data-test="pipeline-name"]', 'Renamed')
+            await rename('Renamed')
             await w.find('[data-test="palette-item-property"]').trigger('click')
             await flushPromises()
             const canvas = w.find('[data-test="vue-flow"]').element
@@ -484,9 +624,7 @@ describe('Pipeline editor', () => {
             expect(w.findAll('[data-node]')).toHaveLength(10)
             expect(w.find('[data-test="node-details"]').exists()).toBe(true)
             expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
-            expect((w.find('[data-test="pipeline-name"]').element as HTMLInputElement).value).toBe(
-                'Renamed'
-            )
+            expect(infoButton().textContent?.trim()).toBe('Renamed')
         } finally {
             vi.useRealTimers()
         }
@@ -554,7 +692,7 @@ describe('Pipeline editor', () => {
             await flushPromises()
             expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
 
-            await type(w, '[data-test="pipeline-name"]', 'Renamed')
+            await rename('Renamed')
             await w.find('[data-test="pipeline-save"]').trigger('click')
             await flushPromises()
             const sent = vi.mocked(api.updatePipeline).mock.calls[0][1]
