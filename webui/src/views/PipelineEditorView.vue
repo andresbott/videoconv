@@ -760,7 +760,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
 /* Narrow screens: the header's buttons and tag show their icon only; the
    label stays for screen readers (a Button's aria-label is its label, the
    name button has its own). */
-@media (max-width: 640px) {
+@media (max-width: 768px) {
     .editor-header {
         gap: 0.25rem;
     }
