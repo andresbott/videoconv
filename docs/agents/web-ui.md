@@ -110,4 +110,6 @@ embeds its build into the Go binary. See [api.md](api.md) for the contract it co
 - `make run-ui` builds the UI, then serves it embedded on `:8081`, no Vite involved.
 - `make ui-test` runs `vue-tsc --noEmit` and `vitest run`; it is part of `make verify` and the `webui` workflow.
   `webui/vitest.config.ts` starts the test workers with `--no-experimental-webstorage`: Node 25+ ships a global
-  `localStorage` that shadows jsdom's and is undefined without `--localstorage-file`.
+  `localStorage` that shadows jsdom's and is undefined without `--localstorage-file`. It also caps the run at 4
+  workers (`test.maxWorkers`): uncapped, vitest forks about one jsdom worker per CPU core, which can run the machine
+  out of memory.
