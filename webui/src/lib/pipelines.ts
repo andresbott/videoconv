@@ -439,8 +439,9 @@ export interface NodeField {
 }
 
 /**
- * The read-only view of a node: each setting, a property's type by its label,
- * then each value input with its inline value or the wire it gets it from.
+ * The read-only view of a node: each setting (an optional one with no value
+ * shows its default, a required one shows as missing), a property's type by its
+ * label, then each value input with its inline value or the wire it gets it from.
  */
 export function nodeFields(
     t: NodeType,
@@ -448,7 +449,7 @@ export function nodeFields(
     wiredFrom: Record<string, string> = {}
 ): NodeField[] {
     const out: NodeField[] = t.settings.map((s: NodeSetting) => {
-        const v = data.settings[s.name] ?? s.default
+        const v = data.settings[s.name] ?? (s.required ? undefined : s.default)
         if (t.role === 'property' && s.name === PROPERTY_TYPE_SETTING) {
             return { label: s.label, value: VALUE_TYPE_LABELS[propertyType(t, data.settings)] }
         }

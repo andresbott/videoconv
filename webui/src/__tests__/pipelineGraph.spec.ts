@@ -447,4 +447,20 @@ describe('nodeFields', () => {
         expect(displayValue(['a', 'b'])).toBe('a, b')
         expect(displayValue(false)).toBe('Off')
     })
+
+    it('shows a required setting with no value as missing, not as its default', () => {
+        const load = { nodeType: 'mock.load_folder', settings: {}, inputs: { folder: '/in' } }
+        expect(nodeFields(typeOf('mock.load_folder'), load)).toEqual([
+            { label: 'Extensions', value: '—' },
+            { label: 'Folder', value: '/in' }
+        ])
+    })
+
+    it('shows an optional setting with no value as its default', () => {
+        const reencode = { nodeType: 'mock.reencode', settings: {}, inputs: {} }
+        expect(nodeFields(typeOf('mock.reencode'), reencode)[0]).toEqual({
+            label: 'Quality',
+            value: 'high'
+        })
+    })
 })
