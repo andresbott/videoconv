@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import Button from 'primevue/button'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
 import MultiSelect from 'primevue/multiselect'
@@ -8,6 +7,7 @@ import Select from 'primevue/select'
 import Textarea from 'primevue/textarea'
 import ToggleSwitch from 'primevue/toggleswitch'
 import FolderPickerDialog from '@/components/files/FolderPickerDialog.vue'
+import PathInput from '@/components/files/PathInput.vue'
 import type { NodePort, NodeSetting, NodeType } from '@/lib/api/types'
 import {
     acceptsValue,
@@ -259,24 +259,15 @@ function pickFolder(path: string) {
                 :data-test="`setting-${s.name}`"
                 @update:model-value="setList(s, $event ?? '')"
             />
-            <div v-else-if="kindOf(s) === 'path'" class="path-input">
-                <InputText
-                    :id="`setting-${s.name}`"
-                    :model-value="text(s)"
-                    placeholder="/path"
-                    fluid
-                    :data-test="`setting-${s.name}`"
-                    @update:model-value="setText(s, $event)"
-                />
-                <Button
-                    icon="pi pi-folder-open"
-                    severity="secondary"
-                    outlined
-                    :aria-label="`Browse folders for ${s.label}`"
-                    :data-test="`setting-${s.name}-browse`"
-                    @click="browse('setting', s.name)"
-                />
-            </div>
+            <PathInput
+                v-else-if="kindOf(s) === 'path'"
+                :id="`setting-${s.name}`"
+                :model-value="text(s)"
+                :label="s.label"
+                :data-test="`setting-${s.name}`"
+                @update:model-value="setText(s, $event)"
+                @browse="browse('setting', s.name)"
+            />
             <InputText
                 v-else
                 :id="`setting-${s.name}`"
@@ -305,24 +296,15 @@ function pickFolder(path: string) {
                 :data-test="`input-${p.name}`"
                 @update:model-value="emit('input', p.name, $event)"
             />
-            <div v-else-if="p.type === 'path'" class="path-input">
-                <InputText
-                    :id="`input-${p.name}`"
-                    :model-value="inputText(p)"
-                    placeholder="/path"
-                    fluid
-                    :data-test="`input-${p.name}`"
-                    @update:model-value="emit('input', p.name, $event || undefined)"
-                />
-                <Button
-                    icon="pi pi-folder-open"
-                    severity="secondary"
-                    outlined
-                    :aria-label="`Browse folders for ${p.label}`"
-                    :data-test="`input-${p.name}-browse`"
-                    @click="browse('input', p.name)"
-                />
-            </div>
+            <PathInput
+                v-else-if="p.type === 'path'"
+                :id="`input-${p.name}`"
+                :model-value="inputText(p)"
+                :label="p.label"
+                :data-test="`input-${p.name}`"
+                @update:model-value="emit('input', p.name, $event || undefined)"
+                @browse="browse('input', p.name)"
+            />
             <InputText
                 v-else
                 :id="`input-${p.name}`"
@@ -357,10 +339,6 @@ function pickFolder(path: string) {
 .field label {
     font-size: 0.85rem;
     font-weight: 500;
-}
-.path-input {
-    display: flex;
-    gap: 0.5rem;
 }
 .required {
     margin-left: 0.15rem;

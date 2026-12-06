@@ -13,6 +13,7 @@ import Tabs from 'primevue/tabs'
 import ToggleSwitch from 'primevue/toggleswitch'
 import { useToast } from 'primevue/usetoast'
 import FolderPickerDialog from '@/components/files/FolderPickerDialog.vue'
+import PathInput from '@/components/files/PathInput.vue'
 import JobRunLogDialog from '@/components/jobs/JobRunLogDialog.vue'
 import JobRunsTable from '@/components/jobs/JobRunsTable.vue'
 import PipelineScheduleDialog from '@/components/pipelines/PipelineScheduleDialog.vue'
@@ -439,26 +440,17 @@ async function cancel(runId: string) {
                                     :data-test="`prop-${p.name}`"
                                     @update:model-value="setValue(p.name, $event, true)"
                                 />
-                                <div v-else-if="p.type === 'path'" class="path-input">
-                                    <InputText
-                                        :id="`prop-${p.name}`"
-                                        :model-value="text(p.name)"
-                                        placeholder="/path"
-                                        :invalid="!!errors[p.name]"
-                                        fluid
-                                        :data-test="`prop-${p.name}`"
-                                        @update:model-value="setValue(p.name, $event)"
-                                        @blur="saveAfterBlur"
-                                    />
-                                    <Button
-                                        icon="pi pi-folder-open"
-                                        severity="secondary"
-                                        outlined
-                                        :aria-label="`Browse folders for ${p.name}`"
-                                        :data-test="`prop-${p.name}-browse`"
-                                        @click="browse(p.name)"
-                                    />
-                                </div>
+                                <PathInput
+                                    v-else-if="p.type === 'path'"
+                                    :id="`prop-${p.name}`"
+                                    :model-value="text(p.name)"
+                                    :label="p.name"
+                                    :invalid="!!errors[p.name]"
+                                    :data-test="`prop-${p.name}`"
+                                    @update:model-value="setValue(p.name, $event)"
+                                    @blur="saveAfterBlur"
+                                    @browse="browse(p.name)"
+                                />
                                 <InputText
                                     v-else
                                     :id="`prop-${p.name}`"
@@ -605,10 +597,6 @@ async function cancel(runId: string) {
 }
 .field label {
     font-weight: 500;
-}
-.path-input {
-    display: flex;
-    gap: 0.5rem;
 }
 .type {
     margin-left: 0.4rem;
