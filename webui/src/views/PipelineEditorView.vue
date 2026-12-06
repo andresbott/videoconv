@@ -545,6 +545,9 @@ const previewPipeline = usePreviewPipeline()
 const previewVisible = ref(false)
 // The run as the preview request answered it, until the runs list has it.
 const previewRun = ref<JobRun | null>(null)
+// When the preview request answered (ms since the epoch): a runs list fetched
+// before then may hold a reused run in an older state.
+const previewAnsweredAt = ref(0)
 const previewRuns = usePipelineRuns(id, previewVisible)
 
 const previewDisabled = computed(
@@ -562,9 +565,14 @@ const previewHint = computed(() => {
 })
 
 // The open run as the latest poll sees it, so the dialog's status follows it.
-const openPreview = computed(
-    () => previewRuns.data.value?.find((r) => r.id === previewRun.value?.id) ?? previewRun.value
-)
+// Only a list fetched after the request answered counts (the same millisecond
+// too, as a refetch that quick is the likelier case): the cached one can still
+// show a reused run as it was before (waiting while it now runs).
+const openPreview = computed(() => {
+    const run = previewRun.value
+    if (!run || previewRuns.dataUpdatedAt.value < previewAnsweredAt.value) return run
+    return previewRuns.data.value?.find((r) => r.id === run.id) ?? run
+})
 
 // Once the pipeline is deleted its runs stop polling, so the open dialog keeps
 // its last snapshot; it says why, with the editor's own notice.
@@ -577,6 +585,7 @@ async function preview() {
         const { run, reused } = await previewPipeline.mutateAsync({ id: p.id, properties: {} })
         // The editor moved to another pipeline meanwhile: this run is not its.
         if (id.value !== p.id) return
+        previewAnsweredAt.value = Date.now()
         previewRun.value = run
         previewVisible.value = true
         // A new preview needs no toast: the dialog opening says it started.

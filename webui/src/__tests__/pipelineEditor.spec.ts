@@ -1090,6 +1090,34 @@ describe('Pipeline editor', () => {
             )
         })
 
+        // The runs list cached from before the request still has the reused run
+        // as waiting: the dialog shows the request's answer until a refetch made
+        // after it lands, then follows the list.
+        it('shows a reused run as the request answered it until the runs are refetched', async () => {
+            const qc = testQueryClient()
+            qc.setQueryData(queryKeys.pipelineRuns('p1'), [previewRun], {
+                updatedAt: Date.now() - 60_000
+            })
+            vi.mocked(api.previewPipeline).mockResolvedValue({
+                run: { ...previewRun, status: 'running', startedAt: '2026-11-30T10:00:01Z' },
+                reused: true
+            })
+            let answerRuns: (runs: JobRun[]) => void = () => {}
+            vi.mocked(api.listPipelineRuns).mockImplementation(
+                () => new Promise((resolve) => (answerRuns = resolve))
+            )
+            await mountEditor(qc)
+            previewButton().click()
+            await flushPromises()
+            const meta = () => document.body.querySelector('[data-test="run-log-meta"] .p-tag')
+            expect(api.listPipelineRuns).toHaveBeenCalled()
+            expect(meta()?.textContent?.trim()).toBe('running')
+
+            answerRuns([ended])
+            await flushPromises()
+            expect(meta()?.textContent?.trim()).toBe('complete')
+        })
+
         it('links to the Run tab when a property has no value', async () => {
             vi.mocked(api.previewPipeline).mockRejectedValue(
                 problem(422, {
