@@ -1549,7 +1549,7 @@ components:
           type: string
         type:
           type: string
-          description: Socket type, e.g. `file` for a stream or `text`, `number`, `bool`, `path` for a value.
+          description: Socket type, e.g. `file` for a stream or `text`, `number`, `bool`, `path`, `list` (a list of strings) for a value.
         stream:
           type: boolean
           description: True for a stream of items, false for a single value.
@@ -1569,7 +1569,8 @@ components:
           description: >
             `multiSelect` is a list of strings, each one of `options`.
             `value` is a value of the node's own type: on a property node, the
-            type its `type` setting chooses (`text`, `number`, `bool` or `path`),
+            type its `type` setting chooses (`text`, `number`, `bool`, `path` or
+            `list`, a list of strings),
             which is also the type of its `value` output.
         options:
           type: array

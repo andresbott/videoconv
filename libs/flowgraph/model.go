@@ -12,18 +12,21 @@ const (
 	Number ValueType = "number"
 	Bool   ValueType = "bool"
 	Path   ValueType = "path"
+	// List is a list of strings.
+	List ValueType = "list"
 )
 
 func (v ValueType) valid() bool {
 	switch v {
-	case Text, Number, Bool, Path:
+	case Text, Number, Bool, Path, List:
 		return true
 	}
 	return false
 }
 
 // Accepts reports whether val is a Go value of this type: a string for text
-// and path, a bool for bool, a float64 or any Go int type for number.
+// and path, a bool for bool, a float64 or any Go int type for number, a
+// []string or a []any holding only strings for list (an empty list too).
 func (v ValueType) Accepts(val any) bool {
 	switch v {
 	case Text, Path:
@@ -34,6 +37,9 @@ func (v ValueType) Accepts(val any) bool {
 		return ok
 	case Number:
 		return isNumber(val)
+	case List:
+		_, ok := textItems(val)
+		return ok
 	}
 	return false
 }

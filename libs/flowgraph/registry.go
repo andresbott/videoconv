@@ -29,7 +29,7 @@ func PropertyNodeType[T any](id, label string, vt ValueType) NodeType[T] {
 		Settings: []Setting{
 			{Name: "name", Label: "Name", Kind: KindText, Required: true},
 			{Name: PropertyTypeSetting, Label: "Type", Kind: KindSelect,
-				Options: []string{string(Text), string(Number), string(Bool), string(Path)}, Default: string(vt)},
+				Options: []string{string(Text), string(Number), string(Bool), string(Path), string(List)}, Default: string(vt)},
 			{Name: "default", Label: "Default", Kind: KindValue},
 		},
 	}

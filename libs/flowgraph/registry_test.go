@@ -2,6 +2,7 @@ package flowgraph
 
 import (
 	"context"
+	"slices"
 	"testing"
 )
 
@@ -99,6 +100,9 @@ func TestPropertyNodeType(t *testing.T) {
 		nt.Settings[2].Name != "default" || nt.Settings[2].Kind != KindValue || nt.Settings[2].Required {
 		t.Fatalf("bad settings: %+v", nt.Settings)
 	}
+	if want := []string{"text", "number", "bool", "path", "list"}; !slices.Equal(nt.Settings[1].Options, want) {
+		t.Fatalf("type options = %v, want %v", nt.Settings[1].Options, want)
+	}
 }
 
 func TestPropertyType(t *testing.T) {
@@ -108,6 +112,7 @@ func TestPropertyType(t *testing.T) {
 		want     ValueType
 	}{
 		"setting wins":         {map[string]any{"type": "bool"}, Bool},
+		"list":                 {map[string]any{"type": "list"}, List},
 		"unset uses default":   {nil, Path},
 		"invalid uses default": {map[string]any{"type": "file"}, Path},
 	}
@@ -131,6 +136,9 @@ func TestRegistryPropertyType(t *testing.T) {
 	r := testRegistry(t)
 	if vt, ok := r.PropertyType(Node{Type: "prop.path", Settings: map[string]any{"type": "number"}}); !ok || vt != Number {
 		t.Fatalf("typed property: got %s %t", vt, ok)
+	}
+	if vt, ok := r.PropertyType(Node{Type: "prop.path", Settings: map[string]any{"type": "list"}}); !ok || vt != List {
+		t.Fatalf("list property: got %s %t", vt, ok)
 	}
 	if vt, ok := r.PropertyType(Node{Type: "prop.path"}); !ok || vt != Path {
 		t.Fatalf("untyped property: got %s %t", vt, ok)

@@ -264,11 +264,82 @@ func TestValueTypeAccepts(t *testing.T) {
 		{Path, "a", true}, {Path, true, false},
 		{Number, 1.5, true}, {Number, int32(2), true}, {Number, "1", false},
 		{Bool, true, true}, {Bool, "true", false},
+		{List, []string{}, true}, {List, []string{"a"}, true}, {List, []any{"a"}, true}, {List, []any{}, true},
+		{List, "a", false}, {List, []any{1}, false}, {List, []any{"a", 1}, false}, {List, nil, false},
 	}
 	for _, tc := range cases {
 		if got := tc.vt.Accepts(tc.val); got != tc.want {
 			t.Errorf("%s.Accepts(%#v) = %t, want %t", tc.vt, tc.val, got, tc.want)
 		}
+	}
+}
+
+// listRegistry has a sink with a text and a list value input and a property
+// node whose type defaults to text.
+func listRegistry(t *testing.T) *Registry[items] {
+	t.Helper()
+	r, err := NewRegistry(
+		srcType(),
+		NodeType[items]{ID: "sink", Role: RoleSink, Consume: consume,
+			Inputs: []Port{stream("x", "x"), {Name: "label", Type: "text"}, {Name: "tags", Type: "list"}}},
+		PropertyNodeType[items]("prop", "Property", Text),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestListPropertyWiring(t *testing.T) {
+	listProp := nodeWith("p", "prop", map[string]any{"name": "tags", "type": "list", "default": []any{"a"}}, nil)
+	cases := []struct {
+		name   string
+		inputs map[string]any
+		port   string
+		want   []Problem
+	}{
+		{"into a list input", map[string]any{"label": "l"}, "tags", nil},
+		{"into a text input", map[string]any{"label": "l", "tags": []any{"a"}}, "label", []Problem{
+			{"/edges/0", "cannot connect list to text"},
+			{"/nodes/2", "property is not connected to anything"},
+		}},
+	}
+	r := listRegistry(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := Graph{
+				Nodes: []Node{n("s", "src"), nodeWith("k", "sink", nil, tc.inputs), listProp},
+				Edges: []Edge{e("e0", "p", "value", "k", tc.port), e("e1", "s", "x", "k", "x")},
+			}
+			if got := r.Validate(g); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("problems = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidateInlineListValue(t *testing.T) {
+	cases := []struct {
+		name string
+		val  any
+		want []string
+	}{
+		{"strings", []string{"a"}, []string{}},
+		{"any of strings", []any{"a"}, []string{}},
+		{"scalar", "a", []string{"/nodes/1/inputs/tags"}},
+		{"mixed", []any{"a", 1}, []string{"/nodes/1/inputs/tags"}},
+	}
+	r := listRegistry(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := Graph{
+				Nodes: []Node{n("s", "src"), nodeWith("k", "sink", nil, map[string]any{"label": "l", "tags": tc.val})},
+				Edges: []Edge{e("e0", "s", "x", "k", "x")},
+			}
+			if got := pointers(r.Validate(g)); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("pointers = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
