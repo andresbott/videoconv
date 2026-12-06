@@ -354,6 +354,11 @@ describe('Pipeline editor', () => {
         // Load's folder is wired from the property: no field.
         expect(w.find('[data-node="load"] [data-test="inline-folder"]').exists()).toBe(false)
         expect(w.find('[data-node="load"] [data-handle="target:folder"]').exists()).toBe(true)
+        // Load's extensions input is optional: unwired, its setting applies, so
+        // it shows no inline value, only its list socket.
+        expect(w.find('[data-node="load"] [data-test="inline-extensions"]').exists()).toBe(false)
+        const socket = w.find('[data-node="load"] [data-handle="target:extensions"]')
+        expect(socket.classes()).toContain('port-list')
     })
 
     it('saves the graph from fromFlow', async () => {

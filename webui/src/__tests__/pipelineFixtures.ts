@@ -14,10 +14,11 @@ const property: NodeType = {
             name: 'type',
             label: 'Type',
             kind: 'select',
-            options: ['text', 'number', 'bool', 'path'],
+            options: ['text', 'number', 'bool', 'path', 'list'],
             default: 'text',
             required: false
         },
+        { name: 'options', label: 'Options', kind: 'textList', required: false },
         { name: 'default', label: 'Default', kind: 'value', required: false }
     ]
 }
@@ -33,7 +34,16 @@ export const nodeTypes: NodeType[] = [
         label: 'Load videos from folder',
         category: 'Sources',
         role: 'source',
-        inputs: [{ name: 'folder', label: 'Folder', type: 'path', stream: false }],
+        inputs: [
+            { name: 'folder', label: 'Folder', type: 'path', stream: false },
+            {
+                name: 'extensions',
+                label: 'Extensions',
+                type: 'list',
+                stream: false,
+                optional: true
+            }
+        ],
         outputs: [{ name: 'files', label: 'Files', type: 'file', stream: true }],
         settings: [
             {

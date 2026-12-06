@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+    acceptsValue,
     canConnect,
     copyName,
     displayValue,
@@ -13,6 +14,7 @@ import {
     problemsByElement,
     propertiesOf,
     propertiesOfRunErrors,
+    propertyOptions,
     scheduleWarnings,
     propertyType,
     runErrorsByProperty,
@@ -324,6 +326,136 @@ describe('property types', () => {
         nodes[0]!.data.settings = { name: 'in', type: 'text' }
         expect(fittingEdges(nodeTypes, nodes, edges).map((e) => e.id)).not.toContain('e1')
         expect(fittingEdges(nodeTypes, nodes, edges)).toHaveLength(edges.length - 1)
+    })
+})
+
+describe('list properties', () => {
+    const prop = typeOf('property')
+
+    /** The user's example plus a list property `exts`, not wired. */
+    function withList(settings: Record<string, unknown> = {}) {
+        const g = userExample()
+        g.nodes.push({
+            id: 'exts',
+            type: 'property',
+            position: { x: 0, y: 200 },
+            settings: { name: 'exts', type: 'list', options: ['mkv', 'mp4'], ...settings },
+            inputs: {}
+        })
+        return g
+    }
+
+    it('gives a list property a list output', () => {
+        expect(propertyType(prop, { type: 'list' })).toBe('list')
+        expect(outputsOf(prop, { type: 'list' })[0]!.type).toBe('list')
+    })
+
+    it('takes a list of strings as a list value, and nothing else', () => {
+        expect(acceptsValue('list', [])).toBe(true)
+        expect(acceptsValue('list', ['mkv', 'mp4'])).toBe(true)
+        expect(acceptsValue('list', 'mkv')).toBe(false)
+        expect(acceptsValue('list', [1])).toBe(false)
+        expect(acceptsValue('list', null)).toBe(false)
+        expect(acceptsValue('text', ['mkv'])).toBe(false)
+    })
+
+    it('wires a list property only into a list input', () => {
+        const { nodes, edges } = toFlow(withList())
+        const into = (targetHandle: string) =>
+            canConnect(nodeTypes, nodes, edges, {
+                source: 'exts',
+                sourceHandle: 'value',
+                target: 'load',
+                targetHandle
+            })
+        expect(into('extensions')).toBe(true)
+        // Load's folder is a path, Save's folder too.
+        expect(into('folder')).toBe(false)
+        expect(
+            canConnect(nodeTypes, nodes, edges, {
+                source: 'exts',
+                sourceHandle: 'value',
+                target: 'save',
+                targetHandle: 'folder'
+            })
+        ).toBe(false)
+    })
+
+    it('drops a list wire when the property becomes text', () => {
+        const g = withList()
+        g.edges.push({
+            id: 'x',
+            from: { node: 'exts', port: 'value' },
+            to: { node: 'load', port: 'extensions' }
+        })
+        const { nodes, edges } = toFlow(g)
+        expect(fittingEdges(nodeTypes, nodes, edges).map((e) => e.id)).toContain('x')
+        nodes.find((n) => n.id === 'exts')!.data.settings.type = 'text'
+        expect(fittingEdges(nodeTypes, nodes, edges).map((e) => e.id)).not.toContain('x')
+    })
+
+    it('reads the options as stored, without blanks, repeats or non-strings', () => {
+        expect(propertyOptions({ options: ['mkv', ' ', '', 'mkv', 3, ' .MP4 '] })).toEqual([
+            'mkv',
+            ' .MP4 '
+        ])
+        expect(propertyOptions({})).toEqual([])
+        expect(propertyOptions({ options: 'mkv' })).toEqual([])
+    })
+
+    it('lists a list property with its options and a default that is a pick of them', () => {
+        const props = (def: unknown) =>
+            propertiesOf(withList({ default: def }), nodeTypes).find((p) => p.name === 'exts')
+        expect(props(['mp4'])).toEqual({
+            name: 'exts',
+            type: 'list',
+            options: ['mkv', 'mp4'],
+            default: ['mp4']
+        })
+        // Not among the options, empty or of the wrong type: treated as missing.
+        for (const bad of [['avi'], ['mkv', 'avi'], [], 'mkv', undefined]) {
+            expect(props(bad)).toEqual({ name: 'exts', type: 'list', options: ['mkv', 'mp4'] })
+        }
+        // Other types carry no options.
+        expect(propertiesOf(userExample(), nodeTypes)).toEqual([{ name: 'in', type: 'path' }])
+    })
+
+    it('shows the options of a list property only, read only', () => {
+        const data = (settings: Record<string, unknown>) => ({
+            nodeType: 'property',
+            settings,
+            inputs: {}
+        })
+        expect(
+            nodeFields(prop, data({ name: 'exts', type: 'list', options: ['mkv', 'mp4'] }))
+        ).toEqual([
+            { label: 'Name', value: 'exts' },
+            { label: 'Type', value: 'List' },
+            { label: 'Options', value: 'mkv, mp4' },
+            { label: 'Default', value: '—' }
+        ])
+        expect(
+            nodeFields(prop, data({ name: 'p', type: 'text', options: ['mkv'] })).map(
+                (f) => f.label
+            )
+        ).toEqual(['Name', 'Type', 'Default'])
+    })
+
+    it('shows the setting an optional input shadows until the input is wired', () => {
+        const load = typeOf('mock.load_folder')
+        const data = { nodeType: 'mock.load_folder', settings: { extensions: ['mkv'] }, inputs: {} }
+        // Unwired: the setting is the value, the input has no row of its own.
+        expect(nodeFields(load, data, { folder: 'Property · in' })).toEqual([
+            { label: 'Extensions', value: 'mkv' },
+            { label: 'Folder', value: '← Property · in' }
+        ])
+        // Wired: the input's row says where it comes from, the setting is hidden.
+        expect(
+            nodeFields(load, data, { folder: 'Property · in', extensions: 'Property · exts' })
+        ).toEqual([
+            { label: 'Folder', value: '← Property · in' },
+            { label: 'Extensions', value: '← Property · exts' }
+        ])
     })
 })
 

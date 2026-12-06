@@ -6,7 +6,8 @@ import { displayValue, nodeTitle, outputsOf, type FlowNode } from '@/lib/pipelin
 
 // One node on the canvas: a handle per port, coloured by the port's type (a
 // property's by the type it is set to), and the value of each value input
-// nothing is wired into, read only. A double click opens the edit dialog.
+// nothing is wired into, read only (an optional input has none: unwired, the
+// node's setting of the same name applies). A double click opens the edit dialog.
 const props = defineProps<{
     id: string
     data: FlowNode['data']
@@ -23,7 +24,7 @@ const outputs = computed(() =>
 )
 
 function inline(p: NodePort) {
-    return !p.stream && !props.wired.includes(p.name)
+    return !p.stream && !p.optional && !props.wired.includes(p.name)
 }
 </script>
 
@@ -140,5 +141,8 @@ function inline(p: NodePort) {
 }
 .port-bool {
     background: var(--c-pink-500);
+}
+.port-list {
+    background: var(--c-orange-500);
 }
 </style>

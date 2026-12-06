@@ -5,6 +5,7 @@ import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
 import MultiSelect from 'primevue/multiselect'
 import Select from 'primevue/select'
+import Textarea from 'primevue/textarea'
 import NodeSettingsForm from '@/components/pipelines/NodeSettingsForm.vue'
 import type { NodeType } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
@@ -30,15 +31,16 @@ function defaultSelect(w: ReturnType<typeof form>) {
 }
 
 describe('NodeSettingsForm property', () => {
-    it('offers the four value types in one dropdown', () => {
+    it('offers the five value types in one dropdown', () => {
         const sel = form({ name: 'p' }).findAllComponents(Select)[0]
         expect(sel.props('inputId')).toBe('setting-type')
         expect(sel.props('modelValue')).toBe('text')
-        expect((sel.props('options') as { value: string }[]).map((o) => o.value)).toEqual([
-            'text',
-            'number',
-            'bool',
-            'path'
+        expect(sel.props('options')).toEqual([
+            { label: 'Text', value: 'text' },
+            { label: 'Number', value: 'number' },
+            { label: 'Toggle', value: 'bool' },
+            { label: 'Folder', value: 'path' },
+            { label: 'List', value: 'list' }
         ])
     })
 
@@ -62,6 +64,83 @@ describe('NodeSettingsForm property', () => {
         const w = form({ name: 'p', type: 'text', default: '/in' })
         w.findAllComponents(Select)[0].vm.$emit('update:modelValue', 'path')
         expect(w.emitted('update')).toEqual([['type', 'path']])
+    })
+})
+
+describe('NodeSettingsForm list property', () => {
+    const list = (extra: Record<string, unknown> = {}) => ({
+        name: 'exts',
+        type: 'list',
+        options: ['mkv', 'mp4', 'avi'],
+        ...extra
+    })
+
+    it('shows the options field only for a list', () => {
+        expect(
+            form({ name: 'p', type: 'text' }).find('[data-test="setting-options"]').exists()
+        ).toBe(false)
+        const w = form(list())
+        const options = w.find('[data-test="setting-options"]')
+        expect((options.element as HTMLTextAreaElement).value).toBe('mkv\nmp4\navi')
+    })
+
+    it('edits the default as a pick of the node’s options, in option order', () => {
+        const w = form(list({ options: ['mkv', ' ', 'mp4', 'mkv', 'avi'], default: ['mp4'] }))
+        const ms = w.findComponent(MultiSelect)
+        expect(ms.props('inputId')).toBe('setting-default')
+        expect(ms.props('options')).toEqual(['mkv', 'mp4', 'avi'])
+        expect(ms.props('modelValue')).toEqual(['mp4'])
+        expect(ms.props('placeholder')).toBe('Choose the default')
+        expect(ms.props('display')).toBe('chip')
+        ms.vm.$emit('update:modelValue', ['avi', 'mkv'])
+        // an emptied pick drops the default, which is optional
+        ms.vm.$emit('update:modelValue', [])
+        expect(w.emitted('update')).toEqual([
+            ['default', ['mkv', 'avi']],
+            ['default', undefined]
+        ])
+    })
+
+    it('drops repeated options and the picks of removed ones', async () => {
+        const w = form(list({ default: ['mkv', 'avi'] }))
+        await w.findComponent(Textarea).vm.$emit('update:modelValue', 'avi\nmp4\nmp4\n')
+        expect(w.emitted('update')).toEqual([
+            ['options', ['avi', 'mp4']],
+            ['default', ['avi']]
+        ])
+        // the text is kept as typed, the repeated line and the fresh empty one too
+        await w.setProps({ settings: list({ options: ['avi', 'mp4'], default: ['avi'] }) })
+        expect((w.find('[data-test="setting-options"]').element as HTMLTextAreaElement).value).toBe(
+            'avi\nmp4\nmp4\n'
+        )
+    })
+
+    it('drops the default once no option is left of it', async () => {
+        const w = form(list({ default: ['avi'] }))
+        await w.findComponent(Textarea).vm.$emit('update:modelValue', 'mkv')
+        expect(w.emitted('update')).toEqual([
+            ['options', ['mkv']],
+            ['default', undefined]
+        ])
+    })
+
+    it('drops the options and the list default when the type leaves list', () => {
+        const w = form(list({ default: ['mkv'] }))
+        w.findAllComponents(Select)[0].vm.$emit('update:modelValue', 'text')
+        expect(w.emitted('update')).toEqual([
+            ['type', 'text'],
+            ['default', undefined],
+            ['options', undefined]
+        ])
+    })
+
+    it('drops a text default when the type becomes list', () => {
+        const w = form({ name: 'p', type: 'text', default: 'mkv' })
+        w.findAllComponents(Select)[0].vm.$emit('update:modelValue', 'list')
+        expect(w.emitted('update')).toEqual([
+            ['type', 'list'],
+            ['default', undefined]
+        ])
     })
 })
 
@@ -173,6 +252,21 @@ describe('NodeSettingsForm value inputs', () => {
     it('has no field for a wired value input', () => {
         const w = form({}, save, { inputs: {}, wired: ['folder'] })
         expect(w.find('[data-test="input-folder"]').exists()).toBe(false)
+    })
+
+    it('hides the setting an optional input shadows while it is wired', async () => {
+        const w = form({ extensions: ['mkv'] }, load, { inputs: {}, wired: [] })
+        // Unwired: the setting is the input's value, so the input has no field.
+        expect(w.find('[data-test="setting-extensions"]').exists()).toBe(true)
+        expect(w.find('[data-test="input-extensions"]').exists()).toBe(false)
+
+        await w.setProps({ wired: ['extensions'] })
+        expect(w.find('[data-test="setting-extensions"]').exists()).toBe(false)
+        expect(w.find('[data-test="input-extensions"]').exists()).toBe(false)
+
+        // Unwired again: the field shows the stored value.
+        await w.setProps({ wired: [] })
+        expect(w.findComponent(MultiSelect).props('modelValue')).toEqual(['mkv'])
     })
 })
 
