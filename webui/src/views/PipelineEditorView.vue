@@ -745,7 +745,7 @@ watch(
                                     data-test="pipeline-preview"
                                     @click="preview"
                                 />
-                                <span id="pipeline-preview-description" class="visually-hidden">
+                                <span id="pipeline-preview-description" class="sr-only">
                                     {{ previewHint }}
                                 </span>
                             </span>
@@ -970,14 +970,6 @@ watch(
 }
 .preview-hint :deep(.p-button:disabled) {
     pointer-events: none;
-}
-.visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
 }
 .load-error {
     margin: 1rem;

@@ -90,6 +90,9 @@ embeds its build into the Go binary. See [api.md](api.md) for the contract it co
   validates on the client; `canConnect` is only the canvas's drawing guard. It accepts
   an edge already on the canvas, because Vue Flow re-runs `isValidConnection` on every edge it is handed and would
   otherwise drop a saved wire the server flags.
+- **App-wide CSS lives in `src/assets/main.css`**: the `--app-*` tokens and the few global utilities, such as
+  `.sr-only` (hidden on screen, read by screen readers); a view uses the class and defines no copy of its own
+  (`srOnly.spec.ts`).
 - **Same origin in production**: the UI is served by the Go binary, so no CORS and no base URL config.
 - **The router mounts the UI as the catch-all for GET/HEAD outside `/api`**, after the API routes, so deep links and
   reloads reach `index.html` while an unknown API path stays a problem+json `404` (`TestUIIsTheCatchAllOutsideTheAPI`).
