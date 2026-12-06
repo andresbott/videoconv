@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
+import Message from 'primevue/message'
 import Tab from 'primevue/tab'
 import TabList from 'primevue/tablist'
 import TabPanel from 'primevue/tabpanel'
@@ -16,10 +17,13 @@ import { isPreviewRun, runDuration, statusLabel, statusSeverity } from '@/lib/jo
 // A run's details: its status and times over its log. A pipeline preview run
 // has two tabs, Result (what the preview found) and Log, and opens on Result.
 // The tabs are lazy, so the log is polled only while its tab is open, and
-// nothing is polled once the dialog has closed.
+// nothing is polled once the dialog has closed. A `notice` from the parent
+// (the pipeline page's "This pipeline no longer exists.") shows above the run,
+// which stays as last handed down.
 const props = defineProps<{
     run: JobRun | null
     title?: string
+    notice?: string
 }>()
 
 const visible = defineModel<boolean>('visible', { required: true })
@@ -45,6 +49,15 @@ watch([visible, () => props.run?.id], ([open], [wasOpen, wasRun]) => {
         :style="{ width: '90vw', maxWidth: isPreview ? '72rem' : '64rem' }"
         :breakpoints="{ '640px': '100vw' }"
     >
+        <Message
+            v-if="notice"
+            severity="warn"
+            :closable="false"
+            class="run-notice"
+            data-test="run-notice"
+        >
+            {{ notice }}
+        </Message>
         <div v-if="run" class="run-meta" data-test="run-log-meta">
             <Tag :value="statusLabel(run.status)" :severity="statusSeverity(run.status)" />
             <span>Queued {{ formatDate(run.queuedAt) }}</span>
@@ -70,6 +83,9 @@ watch([visible, () => props.run?.id], ([open], [wasOpen, wasRun]) => {
 </template>
 
 <style scoped>
+.run-notice {
+    margin-bottom: 0.75rem;
+}
 .run-meta {
     display: flex;
     flex-wrap: wrap;

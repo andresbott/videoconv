@@ -260,11 +260,13 @@ describe('Run dialog of a preview run', () => {
     const dialogRun = ref<JobRun>(complete)
     // The dialog's v-model, as a runs list holds it.
     const dialogVisible = ref(true)
+    const dialogNotice = ref<string | undefined>(undefined)
     const DialogHost = defineComponent({
         render: () =>
             h(JobRunLogDialog, {
                 run: dialogRun.value,
                 title: 'Example',
+                notice: dialogNotice.value,
                 visible: dialogVisible.value,
                 'onUpdate:visible': (v: boolean) => (dialogVisible.value = v)
             })
@@ -277,6 +279,7 @@ describe('Run dialog of a preview run', () => {
         vi.resetAllMocks()
         document.body.innerHTML = ''
         dialogVisible.value = true
+        dialogNotice.value = undefined
         vi.mocked(api.getPipelinePreview).mockResolvedValue(previewFixture())
         vi.mocked(api.getJobRunLog).mockResolvedValue('found /videos/a.mkv\n')
     })
@@ -316,6 +319,19 @@ describe('Run dialog of a preview run', () => {
         await flushPromises()
         expect(activeTab()).toBe('run-tab-result')
         expect(api.getPipelinePreview).toHaveBeenCalledWith('p1', 'v2', expect.anything())
+    })
+
+    it('shows a notice above the run only when one is given', async () => {
+        dialogRun.value = running
+        await mountWithApp(DialogHost)
+        expect($('[data-test="run-notice"]')).toBeNull()
+        dialogNotice.value = 'This pipeline no longer exists.'
+        await flushPromises()
+        expect(text('[role="dialog"] [data-test="run-notice"]')).toBe(
+            'This pipeline no longer exists.'
+        )
+        expect(text('[data-test="run-log-meta"] .p-tag')).toBe('running')
+        expect(text('[data-test="preview-waiting"]')).toContain('Preparing preview…')
     })
 
     it('goes back to the Result tab when the same run is opened again', async () => {

@@ -689,6 +689,36 @@ describe('Pipeline page', () => {
             expect(w.find('[data-test="prop-count"]').exists()).toBe(true)
         })
 
+        it('keeps the open run dialog on its last snapshot, with a notice, once the pipeline is deleted', async () => {
+            const preview: JobRun = {
+                ...done,
+                id: 'v1',
+                job: 'pipeline-preview',
+                status: 'running',
+                endedAt: undefined
+            }
+            vi.mocked(api.listPipelineRuns).mockResolvedValue([preview])
+            const w = await mountDetail('/pipelines/p1?tab=runs')
+            await w.find('[data-test="log-v1"]').trigger('click')
+            await flushPromises()
+            const $ = (sel: string) => document.body.querySelector<HTMLElement>(sel)
+            expect($('[data-test="preview-waiting"]')?.textContent).toContain('Preparing preview…')
+            expect($('[data-test="run-notice"]')).toBeNull()
+
+            vi.mocked(api.getPipeline).mockRejectedValue(problem(404))
+            vi.mocked(api.listPipelineRuns).mockRejectedValue(problem(404))
+            await wait(15000)
+            expect(w.find('[data-test="refresh-error"]').text()).toBe(
+                'This pipeline no longer exists.'
+            )
+            expect($('[role="dialog"] [data-test="run-notice"]')?.textContent?.trim()).toBe(
+                'This pipeline no longer exists.'
+            )
+            // The snapshot stays below the notice.
+            expect($('[data-test="run-log-meta"] .p-tag')?.textContent?.trim()).toBe('running')
+            expect($('[data-test="preview-waiting"]')?.textContent).toContain('Preparing preview…')
+        })
+
         describe('drops a change pending when the pipeline turns out deleted', () => {
             /** Types a value, then the poll that lands before its save answers 404. */
             async function typeThenDeleted() {

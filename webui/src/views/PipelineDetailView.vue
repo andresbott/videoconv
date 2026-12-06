@@ -331,6 +331,10 @@ const runsRefreshError = computed(() =>
 // The open run as the latest poll sees it, so the dialog's status follows it.
 const openRun = computed(() => runs.value.find((r) => r.id === logRun.value?.id) ?? logRun.value)
 
+// Once the pipeline is deleted its runs stop polling, so the open run dialog
+// keeps its last snapshot; it says why, with the page's own notice.
+const runNotice = computed(() => (deleted.value ? refreshError.value : ''))
+
 function openLog(r: JobRun) {
     logRun.value = r
     logVisible.value = true
@@ -523,7 +527,12 @@ async function cancel(runId: string) {
                 </TabPanels>
             </Tabs>
 
-            <JobRunLogDialog v-model:visible="logVisible" :run="openRun" :title="pipeline.name" />
+            <JobRunLogDialog
+                v-model:visible="logVisible"
+                :run="openRun"
+                :title="pipeline.name"
+                :notice="runNotice"
+            />
             <PipelineScheduleDialog
                 v-if="scheduleMounted"
                 v-model:visible="scheduleVisible"
