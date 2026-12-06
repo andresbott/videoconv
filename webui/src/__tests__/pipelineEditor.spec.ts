@@ -285,7 +285,7 @@ describe('Pipeline editor', () => {
         await flushPromises()
         const panel = w.find('[data-test="node-details"]')
         expect(panel.text()).toContain('Load videos from folder')
-        expect(panel.find('[data-test="field-Files"]').text()).toBe('a.mkv, b.mkv')
+        expect(panel.find('[data-test="field-Extensions"]').text()).toBe('mkv')
         // the folder comes from the property's wire
         expect(panel.find('[data-test="field-Folder"]').text()).toBe('← Property · in')
         expect(panel.find('input').exists()).toBe(false)

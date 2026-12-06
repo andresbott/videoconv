@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
+import MultiSelect from 'primevue/multiselect'
 import Select from 'primevue/select'
 import NodeSettingsForm from '@/components/pipelines/NodeSettingsForm.vue'
 import type { NodeType } from '@/lib/api/types'
@@ -10,6 +11,7 @@ import { nodeTypes } from './pipelineFixtures'
 
 const property = nodeTypes.find((t) => t.id === 'property') as NodeType
 const save = nodeTypes.find((t) => t.id === 'mock.save_folder') as NodeType
+const load = nodeTypes.find((t) => t.id === 'mock.load_folder') as NodeType
 
 function form(settings: Record<string, unknown>, nodeType = property, extra = {}) {
     return mount(NodeSettingsForm, {
@@ -82,6 +84,48 @@ describe('NodeSettingsForm optional toggle default', () => {
             ['default', false],
             ['default', true]
         ])
+    })
+})
+
+describe('NodeSettingsForm multi select', () => {
+    function extensions(w: ReturnType<typeof form>) {
+        return w.findComponent(MultiSelect)
+    }
+
+    it('offers the options and shows the stored values as chips', () => {
+        const ms = extensions(form({ extensions: ['mkv', 'mp4'] }, load))
+        expect(ms.props('inputId')).toBe('setting-extensions')
+        expect(ms.props('options')).toEqual(load.settings[0]!.options)
+        expect(ms.props('modelValue')).toEqual(['mkv', 'mp4'])
+        expect(ms.props('display')).toBe('chip')
+        expect(ms.props('placeholder')).toBe('Choose extensions')
+        expect(ms.attributes('data-test')).toBe('setting-extensions')
+    })
+
+    it('shows no value when none is stored', () => {
+        expect(extensions(form({}, load)).props('modelValue')).toEqual([])
+    })
+
+    it('emits the picked values in the order of the options', () => {
+        const w = form({ extensions: ['mkv'] }, load)
+        extensions(w).vm.$emit('update:modelValue', ['avi', 'mkv', 'mp4'])
+        expect(w.emitted('update')).toEqual([['extensions', ['mkv', 'mp4', 'avi']]])
+    })
+
+    it('emits an empty list when a required selection is cleared', () => {
+        const w = form({ extensions: ['mkv'] }, load)
+        extensions(w).vm.$emit('update:modelValue', [])
+        expect(w.emitted('update')).toEqual([['extensions', []]])
+    })
+
+    it('drops an optional selection that is cleared', () => {
+        const optional: NodeType = {
+            ...load,
+            settings: [{ ...load.settings[0]!, required: false, default: undefined }]
+        }
+        const w = form({ extensions: ['mkv'] }, optional)
+        extensions(w).vm.$emit('update:modelValue', [])
+        expect(w.emitted('update')).toEqual([['extensions', undefined]])
     })
 })
 

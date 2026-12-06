@@ -2,6 +2,7 @@
 import { computed, reactive, watch } from 'vue'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
+import MultiSelect from 'primevue/multiselect'
 import Select from 'primevue/select'
 import Textarea from 'primevue/textarea'
 import ToggleSwitch from 'primevue/toggleswitch'
@@ -88,6 +89,17 @@ watch(
 function setList(s: NodeSetting, text: string) {
     lists[s.name] = text
     emit('update', s.name, parseList(text))
+}
+
+// A multiSelect is stored in the order of its options, whatever the click order.
+// Like an emptied text field, an emptied optional one with no default is dropped.
+function setPicked(s: NodeSetting, picked: string[] | null | undefined) {
+    const value = (s.options ?? []).filter((o) => (picked ?? []).includes(o))
+    emit(
+        'update',
+        s.name,
+        !value.length && !s.required && s.default === undefined ? undefined : value
+    )
 }
 
 function text(s: NodeSetting) {
@@ -188,6 +200,17 @@ function inputNum(p: NodePort) {
                 :data-test="`setting-${s.name}`"
                 fluid
                 @update:model-value="emit('update', s.name, $event)"
+            />
+            <MultiSelect
+                v-else-if="kindOf(s) === 'multiSelect'"
+                :input-id="`setting-${s.name}`"
+                :model-value="asList(settings[s.name])"
+                :options="s.options ?? []"
+                :placeholder="`Choose ${s.label.toLowerCase()}`"
+                display="chip"
+                :data-test="`setting-${s.name}`"
+                fluid
+                @update:model-value="setPicked(s, $event)"
             />
             <Textarea
                 v-else-if="kindOf(s) === 'textList'"

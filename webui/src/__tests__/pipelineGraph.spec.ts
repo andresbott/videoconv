@@ -38,7 +38,7 @@ describe('toFlow / fromFlow', () => {
             position: { x: 200, y: 0 },
             data: {
                 nodeType: 'mock.load_folder',
-                settings: { files: ['a.mkv', 'b.mkv'] },
+                settings: { extensions: ['mkv'] },
                 inputs: { folder: '/old' }
             }
         })
@@ -220,12 +220,12 @@ describe('newNode', () => {
         expect(load.position).toEqual({ x: 5, y: 6 })
         expect(load.data).toEqual({
             nodeType: 'mock.load_folder',
-            settings: { files: ['movie.mkv'] },
+            settings: { extensions: ['mkv', 'mp4'] },
             inputs: {}
         })
         // the default is copied, not shared with the catalogue
-        ;(load.data.settings.files as string[]).push('x.mkv')
-        expect(typeOf('mock.load_folder').settings[0]!.default).toEqual(['movie.mkv'])
+        ;(load.data.settings.extensions as string[]).push('avi')
+        expect(typeOf('mock.load_folder').settings[0]!.default).toEqual(['mkv', 'mp4'])
 
         expect(newNode(typeOf('mock.reencode'), { x: 0, y: 0 }).data.settings).toEqual({
             quality: 'high',
