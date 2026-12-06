@@ -17,11 +17,13 @@ vi.mock('@/lib/api/api')
 // Vue Flow needs layout and pointer APIs jsdom lacks. The stub renders the
 // custom node slot for each node, a bare element per edge (with the class
 // selected while selected), and the default slot. On mount it hands the view
-// a store with the parts the view uses; selecting edges answers with
-// update:edges, as Vue Flow does.
+// a store with the parts the view uses; selecting answers with update:nodes
+// and update:edges, as Vue Flow does outside multi-select: selecting a node
+// deselects every wire, selecting a wire deselects every node.
 vi.mock('@vue-flow/core', async () => {
     const { defineComponent, h, onMounted } = await import('vue')
     type StubEdge = { id: string; selected?: boolean }
+    type StubNode = { id: string; selected?: boolean }
     const VueFlow = defineComponent({
         name: 'VueFlow',
         props: {
@@ -34,23 +36,33 @@ vi.mock('@vue-flow/core', async () => {
             'connect',
             'node-click',
             'node-double-click',
+            'edge-click',
             'pane-click',
             'init'
         ],
         setup(props, { slots, emit }) {
             const edges = () => props.edges as StubEdge[]
+            const nodes = () => props.nodes as StubNode[]
+            const select = (nodeIds: Set<string>, edgeIds: Set<string>) => {
+                emit(
+                    'update:nodes',
+                    nodes().map((n) => ({ ...n, selected: nodeIds.has(n.id) }))
+                )
+                emit(
+                    'update:edges',
+                    edges().map((e) => ({ ...e, selected: edgeIds.has(e.id) }))
+                )
+            }
             onMounted(() =>
                 emit('init', {
                     fitView: () => Promise.resolve(true),
                     screenToFlowCoordinate: (p: { x: number; y: number }) => p,
+                    findNode: (id: string) => nodes().find((n) => n.id === id),
                     findEdge: (id: string) => edges().find((e) => e.id === id),
-                    addSelectedEdges: (picked: StubEdge[]) => {
-                        const ids = new Set(picked.map((e) => e.id))
-                        emit(
-                            'update:edges',
-                            edges().map((e) => ({ ...e, selected: ids.has(e.id) }))
-                        )
-                    }
+                    addSelectedNodes: (picked: StubNode[]) =>
+                        select(new Set(picked.map((n) => n.id)), new Set()),
+                    addSelectedEdges: (picked: StubEdge[]) =>
+                        select(new Set(), new Set(picked.map((e) => e.id)))
                 })
             )
             return () =>
@@ -137,6 +149,15 @@ function invalidPipeline() {
 // The problems dialog is teleported to the body.
 function problemsDialog() {
     return document.body.querySelector<HTMLElement>('[data-test="problems-dialog"]')
+}
+
+// The link of the problem whose place names the given text, in the problems dialog.
+function problemLink(text: string) {
+    const link = Array.from(
+        problemsDialog()?.querySelectorAll<HTMLButtonElement>('button.where') ?? []
+    ).find((b) => b.textContent?.includes(text))
+    if (!link) throw new Error(`no problem link ${text}`)
+    return link
 }
 
 // The edit dialog is teleported to the body.
@@ -479,6 +500,48 @@ describe('Pipeline editor', () => {
         expect(problemsDialog()).toBeNull()
         expect(w.find('[data-edge="e1"]').classes()).toContain('selected')
         expect(w.find('[data-edge="e2"]').classes()).not.toContain('selected')
+    })
+
+    it('drops the side panel’s node when a wire is clicked', async () => {
+        const w = await mountEditor()
+        const flow = w.findComponent({ name: 'VueFlow' })
+        flow.vm.$emit('node-click', { node: { id: 'load' } })
+        await flushPromises()
+        expect(w.find('[data-test="node-details"]').exists()).toBe(true)
+        flow.vm.$emit('edge-click', { edge: { id: 'e2' } })
+        await flushPromises()
+        expect(w.find('[data-test="node-details"]').exists()).toBe(false)
+        expect(w.find('.hint').exists()).toBe(true)
+    })
+
+    it('clears the side panel when a wire’s problem is selected', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        w.findComponent({ name: 'VueFlow' }).vm.$emit('node-click', { node: { id: 'load' } })
+        await flushPromises()
+        expect(w.find('[data-test="node-details"]').exists()).toBe(true)
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        problemLink('Wire').click()
+        await flushPromises()
+        expect(w.find('[data-test="node-details"]').exists()).toBe(false)
+        expect(w.find('[data-edge="e1"]').classes()).toContain('selected')
+    })
+
+    it('deselects a selected wire when a node’s problem is selected', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        problemLink('Wire').click()
+        await flushPromises()
+        expect(w.find('[data-edge="e1"]').classes()).toContain('selected')
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        problemLink('Save to folder').click()
+        await flushPromises()
+        expect(w.find('[data-edge="e1"]').classes()).not.toContain('selected')
+        expect(w.find('[data-test="node-details"]').text()).toContain('Save to folder')
     })
 
     it('lists the problem of a wire removed since the save as a deleted wire, not a link', async () => {

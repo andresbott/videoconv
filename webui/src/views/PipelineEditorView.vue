@@ -223,13 +223,17 @@ const edgeLabels = computed(() => {
     return out
 })
 
-// A problem's node shows in the side panel; its wire is selected on the
-// canvas the way Vue Flow selects a clicked wire.
+// A problem's node or wire is selected on the canvas the way Vue Flow selects
+// a clicked one, which deselects everything else; its node shows in the side
+// panel, its wire leaves the panel empty, as a click on the wire does.
 function selectProblem(t: ProblemTarget) {
     if (t.kind === 'node') {
         selectedId.value = t.id
+        const n = flow.value?.findNode(t.id)
+        if (n) flow.value?.addSelectedNodes([n])
         return
     }
+    selectedId.value = undefined
     const e = flow.value?.findEdge(t.id)
     if (e) flow.value?.addSelectedEdges([e])
 }
@@ -547,6 +551,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
                     @connect="onConnect"
                     @node-click="selectedId = $event.node.id"
                     @node-double-click="openEdit($event.node.id)"
+                    @edge-click="selectedId = undefined"
                     @pane-click="selectedId = undefined"
                     @init="onInit"
                 >
