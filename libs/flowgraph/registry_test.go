@@ -163,9 +163,10 @@ func TestPropertyNodeType(t *testing.T) {
 	if o := nt.Outputs[0]; o.Name != "value" || o.Type != "number" || o.Stream {
 		t.Fatalf("bad output: %+v", o)
 	}
-	if len(nt.Settings) != 3 || nt.Settings[0].Name != "name" || !nt.Settings[0].Required ||
+	if len(nt.Settings) != 4 || nt.Settings[0].Name != "name" || !nt.Settings[0].Required ||
 		nt.Settings[1].Name != PropertyTypeSetting || nt.Settings[1].Kind != KindSelect || nt.Settings[1].Default != "number" ||
-		nt.Settings[2].Name != "default" || nt.Settings[2].Kind != KindValue || nt.Settings[2].Required {
+		nt.Settings[2].Name != PropertyOptionsSetting || nt.Settings[2].Kind != KindTextList || nt.Settings[2].Required ||
+		nt.Settings[3].Name != "default" || nt.Settings[3].Kind != KindValue || nt.Settings[3].Required {
 		t.Fatalf("bad settings: %+v", nt.Settings)
 	}
 	if want := []string{"text", "number", "bool", "path", "list"}; !slices.Equal(nt.Settings[1].Options, want) {

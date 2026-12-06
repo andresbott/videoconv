@@ -16,10 +16,24 @@ type Registry[T any] struct {
 // of its value.
 const PropertyTypeSetting = "type"
 
+// PropertyOptionsSetting is the setting of a property node that holds the
+// choices of a list property; other types ignore it.
+const PropertyOptionsSetting = "options"
+
+// The reasons a list property's value is refused, beside a wrong type; see
+// Registry.CheckPropertyValue.
+var (
+	// ErrEmptyPick is an empty list: a list property needs at least one pick.
+	ErrEmptyPick = errors.New("pick at least one")
+	// ErrNotAnOption is an item that is not one of the property's options.
+	ErrNotAnOption = errors.New("not one of the options")
+)
+
 // PropertyNodeType returns a property node type: a named, user-set value that
 // can be wired into value inputs. It has the settings "name" (required),
-// "type" (one of the ValueTypes, vt when unset) and "default" (a value of the
-// node's type), and one value output "value" whose type is the node's type.
+// "type" (one of the ValueTypes, vt when unset), "options" (the choices of a
+// list property, ignored by other types) and "default" (a value of the node's
+// type), and one value output "value" whose type is the node's type.
 func PropertyNodeType[T any](id, label string, vt ValueType) NodeType[T] {
 	return NodeType[T]{
 		ID:       id,
@@ -31,6 +45,7 @@ func PropertyNodeType[T any](id, label string, vt ValueType) NodeType[T] {
 			{Name: "name", Label: "Name", Kind: KindText, Required: true},
 			{Name: PropertyTypeSetting, Label: "Type", Kind: KindSelect,
 				Options: []string{string(Text), string(Number), string(Bool), string(Path), string(List)}, Default: string(vt)},
+			{Name: PropertyOptionsSetting, Label: "Options", Kind: KindTextList},
 			{Name: "default", Label: "Default", Kind: KindValue},
 		},
 	}
@@ -52,6 +67,30 @@ func propertyType[T any](t NodeType[T], n Node) ValueType {
 		return ValueType(t.Outputs[0].Type)
 	}
 	return Text
+}
+
+// checkPropertyValue returns why val cannot be the value of the property node
+// n of type t, or nil when it can: it must be of n's value type, and for a
+// list a non-empty pick of n's options (ErrEmptyPick, ErrNotAnOption).
+func checkPropertyValue[T any](t NodeType[T], n Node, val any) error {
+	vt := propertyType(t, n)
+	if !vt.Accepts(val) {
+		return fmt.Errorf("expected %s, got %T", vt, val)
+	}
+	if vt != List {
+		return nil
+	}
+	items, _ := textItems(val)
+	if len(items) == 0 {
+		return ErrEmptyPick
+	}
+	options, _ := textItems(n.Settings[PropertyOptionsSetting])
+	for _, item := range items {
+		if !slices.Contains(options, item) {
+			return fmt.Errorf("%q is %w", item, ErrNotAnOption)
+		}
+	}
+	return nil
 }
 
 // NewRegistry validates the given types and returns a registry of them.
@@ -93,6 +132,19 @@ func (r *Registry[T]) PropertyType(n Node) (vt ValueType, ok bool) {
 		return "", false
 	}
 	return propertyType(t, n), true
+}
+
+// CheckPropertyValue returns why val cannot be the value (a default or a
+// run's value) of the property node n, or nil when it can. A value must be of
+// n's value type; a list value must also hold at least one item
+// (ErrEmptyPick) and only items of n's options setting (ErrNotAnOption). An
+// unknown or non-property n.Type is an error too.
+func (r *Registry[T]) CheckPropertyValue(n Node, val any) error {
+	t, ok := r.Type(n.Type)
+	if !ok || t.Role != RoleProperty {
+		return fmt.Errorf("node type %q is not a property type", n.Type)
+	}
+	return checkPropertyValue(t, n, val)
 }
 
 func checkType[T any](t NodeType[T]) error {

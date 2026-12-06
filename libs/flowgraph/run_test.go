@@ -379,6 +379,41 @@ func TestPropertyTypeSettingDecidesTheValueType(t *testing.T) {
 	}
 }
 
+func TestListPropertyRunValue(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{n("s", "src"), nodeWith("k", "sink", nil, map[string]any{"label": "l"}),
+			nodeWith("p", "prop", map[string]any{"name": "exts", "type": "list", "options": []any{"mkv", "mp4"}}, nil)},
+		Edges: []Edge{e("e0", "s", "x", "k", "x"), e("e1", "p", "value", "k", "tags")},
+	}
+	cases := []struct {
+		name   string
+		props  map[string]any
+		wantIs []error
+	}{
+		{"pick", map[string]any{"exts": []any{"mp4"}}, nil},
+		{"empty pick counts as missing", map[string]any{"exts": []any{}}, []error{ErrMissingProperty, ErrEmptyPick}},
+		{"not an option", map[string]any{"exts": []any{"avi"}}, []error{ErrNotAnOption}},
+		{"no value", nil, []error{ErrMissingProperty}},
+	}
+	r := listRegistry(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := r.Run(context.Background(), g, tc.props, nil)
+			if len(tc.wantIs) == 0 && err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if len(tc.wantIs) > 0 && (err == nil || !strings.Contains(err.Error(), `property "exts"`)) {
+				t.Fatalf("err = %v, want one naming the property", err)
+			}
+			for _, want := range tc.wantIs {
+				if !errors.Is(err, want) {
+					t.Fatalf("err = %v, want it to be %v", err, want)
+				}
+			}
+		})
+	}
+}
+
 func TestOptionalInputShadowsItsSetting(t *testing.T) {
 	var seen []string
 	reg, err := NewRegistry(
@@ -408,7 +443,7 @@ func TestOptionalInputShadowsItsSetting(t *testing.T) {
 	}
 	unwired := Graph{Nodes: []Node{n("src", "src"), n("sink", "sink")}, Edges: []Edge{sw("e1", "src", "sink")}}
 	wired := Graph{
-		Nodes: []Node{n("src", "src"), n("sink", "sink"), nodeWith("p", "prop", map[string]any{"name": "exts"}, nil)},
+		Nodes: []Node{n("src", "src"), n("sink", "sink"), nodeWith("p", "prop", map[string]any{"name": "exts", "options": []any{"b"}}, nil)},
 		Edges: []Edge{sw("e1", "src", "sink"), e("e2", "p", "value", "sink", "exts")},
 	}
 	picked := []any{"b"}

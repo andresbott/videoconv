@@ -3,6 +3,7 @@ package flowgraph
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Validate checks g against the registered types and returns one Problem per
@@ -89,7 +90,8 @@ func (v *validator[T]) checkID(seen map[string]bool, id, ptr, what string) {
 	seen[id] = true
 }
 
-// checkNodes reports unknown node types and bad settings.
+// checkNodes reports unknown node types, bad settings and list properties
+// without options.
 func (v *validator[T]) checkNodes() {
 	for i, n := range v.g.Nodes {
 		if !v.known[i] {
@@ -102,6 +104,25 @@ func (v *validator[T]) checkNodes() {
 			}
 			v.checkSetting(i, s)
 		}
+		v.checkPropertyOptions(i)
+	}
+}
+
+// checkPropertyOptions reports a list property node i without a non-blank
+// option, as no value could be picked. Options that are not a list of text
+// are already reported by checkSetting.
+func (v *validator[T]) checkPropertyOptions(i int) {
+	n := v.g.Nodes[i]
+	if v.types[i].Role != RoleProperty || propertyType(v.types[i], n) != List {
+		return
+	}
+	val := n.Settings[PropertyOptionsSetting]
+	options, ok := textItems(val)
+	if val != nil && !ok {
+		return
+	}
+	if !slices.ContainsFunc(options, func(o string) bool { return strings.TrimSpace(o) != "" }) {
+		v.add(nodePtr(i)+"/settings/"+PropertyOptionsSetting, "a list property needs at least one option")
 	}
 }
 
@@ -126,8 +147,8 @@ func (v *validator[T]) checkSetting(i int, s Setting) {
 		return
 	}
 	if s.Kind == KindValue {
-		if vt := propertyType(v.types[i], v.g.Nodes[i]); !vt.Accepts(val) {
-			v.add(ptr, "setting %q: expected %s, got %T", s.Name, vt, val)
+		if err := checkPropertyValue(v.types[i], v.g.Nodes[i], val); err != nil {
+			v.add(ptr, "setting %q: %s", s.Name, err)
 		}
 		return
 	}

@@ -9,7 +9,8 @@ import (
 )
 
 // ErrMissingProperty is returned, wrapped with the property name, when a
-// property has neither a supplied value nor a default.
+// property has neither a supplied value nor a default, or a list property's
+// value is empty (then wrapped with ErrEmptyPick too).
 var ErrMissingProperty = errors.New("missing property value")
 
 // InvalidGraphError is returned by Run when the graph does not validate.
@@ -124,7 +125,8 @@ func (rn *runner[T]) index() {
 	}
 }
 
-// propertyValues resolves the value of every property node, by node index.
+// propertyValues resolves the value of every property node, by node index,
+// and checks it as Registry.CheckPropertyValue does.
 func (rn *runner[T]) propertyValues(props map[string]any) (map[int]any, error) {
 	vals := map[int]any{}
 	for i, n := range rn.g.Nodes {
@@ -139,9 +141,12 @@ func (rn *runner[T]) propertyValues(props map[string]any) (map[int]any, error) {
 		if val == nil {
 			return nil, fmt.Errorf("property %q: %w", name, ErrMissingProperty)
 		}
-		vt := propertyType(rn.types[i], n)
-		if !vt.Accepts(val) {
-			return nil, fmt.Errorf("property %q: expected %s, got %T", name, vt, val)
+		if err := checkPropertyValue(rn.types[i], n, val); err != nil {
+			if errors.Is(err, ErrEmptyPick) {
+				// an empty pick counts as no value
+				return nil, fmt.Errorf("property %q: %w (%w)", name, ErrMissingProperty, err)
+			}
+			return nil, fmt.Errorf("property %q: %w", name, err)
 		}
 		vals[i] = val
 	}
