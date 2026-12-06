@@ -237,7 +237,14 @@ watch([graphKey, savedGraphKey], () => {
     }
     validateTimer = setTimeout(() => {
         validateTimer = undefined
+        // Edited away and back to the graph whose check failed: the query key
+        // stays the same, so nothing would ask again. A cached answer stays.
+        const sameFailedGraph =
+            draftGraph.value !== undefined &&
+            graphKeyOf(draftGraph.value) === graphKey.value &&
+            validation.isError.value
         draftGraph.value = fromFlow(nodes.value, edges.value)
+        if (sameFailedGraph) void validation.refetch()
     }, VALIDATE_DELAY_MS)
 })
 

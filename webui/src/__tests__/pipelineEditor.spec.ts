@@ -1240,6 +1240,25 @@ describe('Pipeline editor', () => {
             expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
         })
 
+        it('checks again a graph whose check failed when an edit is undone within 600 ms', async () => {
+            vi.mocked(api.validatePipelineGraph).mockRejectedValueOnce(
+                problem(500, { detail: 'boom' })
+            )
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            await addProperty(w)
+            await vi.advanceTimersByTimeAsync(600)
+            expect(notChecked()).not.toBeNull()
+
+            // away and back before the delay: the graph to check is the failed one
+            await addProperty(w)
+            await w.find('[data-test="node-delete"]').trigger('click')
+            await flushPromises()
+            await vi.advanceTimersByTimeAsync(600)
+            expect(api.validatePipelineGraph).toHaveBeenCalledTimes(2)
+            expect(notChecked()).toBeNull()
+        })
+
         it('drops Not checked after a save', async () => {
             vi.mocked(api.validatePipelineGraph).mockRejectedValue(problem(500, { detail: 'boom' }))
             vi.mocked(api.updatePipeline).mockImplementation(async (_id, input) =>
