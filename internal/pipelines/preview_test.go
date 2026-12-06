@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -31,12 +32,14 @@ func TestPreviewStoresResult(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		dir := exampleDir(t)
+		movie := filepath.Join(dir, "movie.mkv")
 		var buf bytes.Buffer
 		log := slog.New(slog.NewTextHandler(&buf, nil))
-		if err := s.Preview(ctx, "run-1", p.ID, map[string]any{"in": "/videos"}, log); err != nil {
+		if err := s.Preview(ctx, "run-1", p.ID, map[string]any{"in": dir}, log); err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{`previewing pipeline \"Example\"`, "input /videos/movie.mkv", "would write /out/movie.high.mp4",
+		for _, want := range []string{`previewing pipeline \"Example\"`, "input " + movie, "would write /out/movie.high.mp4",
 			"done: 2 input(s), 8 planned output(s)"} {
 			if !strings.Contains(buf.String(), want) {
 				t.Errorf("log lacks %q:\n%s", want, buf.String())
@@ -58,14 +61,14 @@ func TestPreviewStoresResult(t *testing.T) {
 		}
 		src := mockMedia("movie.mkv")
 		in := pv.Inputs[0]
-		if in.Path != "/videos/movie.mkv" || in.Source != "" || in.Media.Container != "mkv" || len(in.Media.Tracks) != 4 ||
+		if in.Path != movie || in.Source != "" || in.Media.Container != "mkv" || len(in.Media.Tracks) != 4 ||
 			in.Media.Tracks[0] != src.Tracks[0] || in.Media.Tracks[3] != src.Tracks[3] ||
 			in.Media.DurationSec != src.DurationSec || in.Media.SizeBytes != src.SizeBytes {
 			t.Errorf("input = %+v", in)
 		}
 		out := pv.Outputs[0]
 		want := src.reencoded("high").remuxed("mp4")
-		if out.Path != "/out/movie.high.mp4" || out.Source != "/videos/movie.mkv" || out.Media.Container != "mp4" ||
+		if out.Path != "/out/movie.high.mp4" || out.Source != movie || out.Media.Container != "mp4" ||
 			out.Media.Tracks[0] != want.Tracks[0] || out.Media.Tracks[3].Codec != "mov_text" ||
 			out.Media.BitRate != want.BitRate || out.Media.SizeBytes != want.SizeBytes {
 			t.Errorf("output = %+v", out)
@@ -81,12 +84,8 @@ func TestPreviewFailures(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		dupDoc := userExample()
-		dupDoc.Nodes[1].Settings = map[string]any{"files": []any{"movie.mkv", "movie.mkv"}}
-		dup, err := s.Create(ctx, Input{Name: "Dup", Graph: dupDoc})
-		if err != nil {
-			t.Fatal(err)
-		}
+		// movie.mkv and movie.mp4 write the same outputs twice.
+		dupDir := videoDir(t, "movie.mkv", "movie.mp4")
 		draftP, err := s.Create(ctx, draft("Draft"))
 		if err != nil {
 			t.Fatal(err)
@@ -99,11 +98,16 @@ func TestPreviewFailures(t *testing.T) {
 			errText  string
 			outputs  int
 			errors   int
+			errNode  string // node of the first item error
+			errMsg   string // a substring of its message
 		}{
-			{"missing property", p.ID, nil, "properties/in: a value is required", 0, 0},
-			{"wrong-typed property", p.ID, map[string]any{"in": 5}, "properties/in", 0, 0},
-			{"invalid pipeline", draftP.ID, nil, "pipeline is not valid", 0, 0},
-			{"failed items keep the partial result", dup.ID, map[string]any{"in": "/videos"}, "4 item(s) failed", 4, 4},
+			{"missing property", p.ID, nil, "properties/in: a value is required", 0, 0, "", ""},
+			{"wrong-typed property", p.ID, map[string]any{"in": 5}, "properties/in", 0, 0, "", ""},
+			{"invalid pipeline", draftP.ID, nil, "pipeline is not valid", 0, 0, "", ""},
+			{"failed items keep the partial result", p.ID, map[string]any{"in": dupDir}, "4 item(s) failed", 4, 4,
+				"save", "already written"},
+			{"a missing folder", p.ID, map[string]any{"in": filepath.Join(dupDir, "missing")}, "1 item(s) failed", 0, 1,
+				"load", "load folder: "},
 		}
 		for i, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
@@ -120,7 +124,7 @@ func TestPreviewFailures(t *testing.T) {
 					len(pv.Outputs) != tc.outputs || len(pv.Errors) != tc.errors {
 					t.Errorf("preview = %+v", pv)
 				}
-				if tc.errors > 0 && (pv.Errors[0].NodeID != "save" || !strings.Contains(pv.Errors[0].Msg, "already written")) {
+				if tc.errors > 0 && (pv.Errors[0].NodeID != tc.errNode || !strings.Contains(pv.Errors[0].Msg, tc.errMsg)) {
 					t.Errorf("item error = %+v", pv.Errors[0])
 				}
 			})
@@ -137,7 +141,7 @@ func TestPreviewCanceled(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		if err := s.Preview(ctx, "run-1", p.ID, map[string]any{"in": "/videos"}, discard()); !errors.Is(err, context.Canceled) {
+		if err := s.Preview(ctx, "run-1", p.ID, map[string]any{"in": exampleDir(t)}, discard()); !errors.Is(err, context.Canceled) {
 			t.Fatalf("err = %v, want context.Canceled", err)
 		}
 		pv, err := s.GetPreview(context.Background(), p.ID, "run-1")
@@ -162,7 +166,7 @@ func TestPreviewsArePruned(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		props := map[string]any{"in": "/videos"}
+		props := map[string]any{"in": exampleDir(t)}
 		if err := s.Preview(ctx, "other-0", other.ID, props, discard()); err != nil {
 			t.Fatal(err)
 		}
@@ -201,7 +205,7 @@ func TestGetPreviewNotFound(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.Preview(ctx, "run-1", p.ID, map[string]any{"in": "/videos"}, discard()); err != nil {
+		if err := s.Preview(ctx, "run-1", p.ID, map[string]any{"in": exampleDir(t)}, discard()); err != nil {
 			t.Fatal(err)
 		}
 		for _, tc := range []struct{ pipeline, run string }{{other.ID, "run-1"}, {p.ID, "nope"}, {"nope", "run-1"}} {
@@ -220,7 +224,7 @@ func TestDeleteRemovesPreviews(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		props := map[string]any{"in": "/videos"}
+		props := map[string]any{"in": exampleDir(t)}
 		if err := s.Preview(ctx, "run-1", p.ID, props, discard()); err != nil {
 			t.Fatal(err)
 		}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -346,15 +347,31 @@ func TestExecute(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		dir := videoDir(t, "movie.mkv", "show.mp4", "trailer.avi", "notes.srt", "noext", "extra.mkv/")
 		var buf bytes.Buffer
 		log := slog.New(slog.NewTextHandler(&buf, nil))
-		if err := s.Execute(ctx, p.ID, map[string]any{"in": "/videos"}, log); err != nil {
+		if err := s.Execute(ctx, p.ID, map[string]any{"in": dir}, log); err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{`running pipeline \"Example\"`, "wrote /out/movie.high.mp4", "done: 8 output(s)"} {
+		for _, want := range []string{`running pipeline \"Example\"`, "wrote /out/movie.high.mp4", "wrote /out/show.low.mkv",
+			"done: 8 output(s)"} {
 			if !strings.Contains(buf.String(), want) {
 				t.Errorf("log lacks %q:\n%s", want, buf.String())
 			}
+		}
+		for _, skipped := range []string{"trailer", "notes", "noext", "extra"} {
+			if strings.Contains(buf.String(), skipped) {
+				t.Errorf("log names %q:\n%s", skipped, buf.String())
+			}
+		}
+
+		buf.Reset()
+		err = s.Execute(ctx, p.ID, map[string]any{"in": filepath.Join(dir, "missing")}, log)
+		if err == nil || !strings.Contains(err.Error(), "1 item(s) failed") {
+			t.Errorf("a missing folder: err = %v", err)
+		}
+		if !strings.Contains(buf.String(), "source load failed in node load: load folder: ") {
+			t.Errorf("log lacks the source failure:\n%s", buf.String())
 		}
 
 		if err := s.Execute(ctx, p.ID, map[string]any{"in": 5}, discard()); err == nil {
@@ -404,16 +421,16 @@ func TestExecuteLogsFailedItems(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB) {
 		ctx := context.Background()
 		s, _ := newSvc(t, db)
-		doc := userExample()
-		// two loaded files with the same name write the same outputs twice
-		doc.Nodes[1].Settings = map[string]any{"files": []any{"movie.mkv", "movie.mkv"}}
-		p, err := s.Create(ctx, Input{Name: "Dup", Graph: doc})
+		p, err := s.Create(ctx, Input{Name: "Dup", Graph: userExample()})
 		if err != nil {
 			t.Fatal(err)
 		}
+		// two loaded files with the same name write the same outputs twice
+		dir := videoDir(t, "movie.mkv", "movie.mp4")
 		var buf bytes.Buffer
-		err = s.Execute(ctx, p.ID, map[string]any{"in": "/videos"}, slog.New(slog.NewTextHandler(&buf, nil)))
-		if err == nil || !strings.Contains(err.Error(), "failed") || !strings.Contains(buf.String(), "already written") {
+		err = s.Execute(ctx, p.ID, map[string]any{"in": dir}, slog.New(slog.NewTextHandler(&buf, nil)))
+		if err == nil || !strings.Contains(err.Error(), "failed") || !strings.Contains(buf.String(), "already written") ||
+			!strings.Contains(buf.String(), "item 1 of load failed in node save") {
 			t.Fatalf("err=%v log=%s", err, buf.String())
 		}
 	})

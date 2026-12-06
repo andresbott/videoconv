@@ -209,9 +209,14 @@ func (s *Service) runnable(ctx context.Context, id string, props map[string]any,
 	return p, nil
 }
 
-// logItemErrors writes one error line per failed item.
+// logItemErrors writes one error line per failed item, and one per source
+// that failed to emit (Item -1).
 func logItemErrors(log *slog.Logger, errs []ItemError) {
 	for _, e := range errs {
+		if e.Item < 0 {
+			log.Error(fmt.Sprintf("source %s failed in node %s: %s", e.Source, e.NodeID, e.Msg))
+			continue
+		}
 		log.Error(fmt.Sprintf("item %d of %s failed in node %s: %s", e.Item, e.Source, e.NodeID, e.Msg))
 	}
 }

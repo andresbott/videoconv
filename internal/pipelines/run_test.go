@@ -3,6 +3,8 @@ package pipelines
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -18,12 +20,36 @@ func edge(id, from, fromPort, to, toPort string) DocEdge {
 	return DocEdge{ID: id, From: PortRef{from, fromPort}, To: PortRef{to, toPort}}
 }
 
+// videoDir makes a temporary folder holding an empty file per name; a name
+// ending in "/" makes a folder instead.
+func videoDir(t *testing.T, names ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, n := range names {
+		p := filepath.Join(dir, n)
+		var err error
+		if strings.HasSuffix(n, "/") {
+			err = os.Mkdir(p, 0o750)
+		} else {
+			err = os.WriteFile(p, nil, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// exampleDir is a folder for userExample: movie.mkv and show.mp4.
+func exampleDir(t *testing.T) string { return videoDir(t, "movie.mkv", "show.mp4") }
+
+// userExample loads the mkv and mp4 files of the folder in its property "in".
 func userExample() Document {
 	return Document{
 		Version: DocVersion,
 		Nodes: []DocNode{
 			node("in", "property", map[string]any{"name": "in", "type": "path"}, nil),
-			node("load", "mock.load_folder", map[string]any{"files": []any{"movie.mkv", "show.mp4"}}, nil),
+			node("load", "mock.load_folder", map[string]any{"extensions": []any{"mkv", "mp4"}}, nil),
 			node("hi", "mock.reencode", map[string]any{"quality": "high"}, nil),
 			node("lo", "mock.reencode", map[string]any{"quality": "low"}, nil),
 			node("hi4", "mock.container", map[string]any{"container": "mp4"}, nil),
@@ -49,7 +75,7 @@ func userExample() Document {
 }
 
 func TestRunUserExample(t *testing.T) {
-	res, err := RunDocument(context.Background(), userExample(), map[string]any{"in": "/videos"})
+	res, err := RunDocument(context.Background(), userExample(), map[string]any{"in": exampleDir(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,9 +91,11 @@ func TestRunUserExample(t *testing.T) {
 	}
 }
 
-func simpleChain(mid []DocNode, saveSettings map[string]any) Document {
+// simpleChain loads the mkv files of folder, passes them through mid and
+// saves them to /out.
+func simpleChain(folder string, mid []DocNode, saveSettings map[string]any) Document {
 	nodes := []DocNode{
-		node("load", "mock.load_folder", nil, map[string]any{"folder": "/in"}),
+		node("load", "mock.load_folder", map[string]any{"extensions": []any{"mkv"}}, map[string]any{"folder": folder}),
 	}
 	nodes = append(nodes, mid...)
 	nodes = append(nodes, node("save", "mock.save_folder", saveSettings, map[string]any{"folder": "/out"}))
@@ -81,7 +109,7 @@ func simpleChain(mid []DocNode, saveSettings map[string]any) Document {
 }
 
 func TestCustomTagAndPattern(t *testing.T) {
-	doc := simpleChain([]DocNode{
+	doc := simpleChain(videoDir(t, "movie.mkv"), []DocNode{
 		node("re", "mock.reencode", map[string]any{"quality": "low", "tag": "hq"}, nil),
 		node("c", "mock.container", map[string]any{"container": "mp4"}, nil),
 	}, map[string]any{"pattern": "{name}-{tags}.{ext}"})
@@ -95,7 +123,7 @@ func TestCustomTagAndPattern(t *testing.T) {
 }
 
 func TestNoTagsNoDot(t *testing.T) {
-	doc := simpleChain([]DocNode{
+	doc := simpleChain(videoDir(t, "movie.mkv"), []DocNode{
 		node("c", "mock.container", map[string]any{"container": "mkv"}, nil),
 	}, nil)
 	res, err := RunDocument(context.Background(), doc, nil)
@@ -111,7 +139,8 @@ func TestDuplicateOutputIsItemError(t *testing.T) {
 	doc := Document{
 		Version: DocVersion,
 		Nodes: []DocNode{
-			node("load", "mock.load_folder", nil, map[string]any{"folder": "/in"}),
+			node("load", "mock.load_folder", map[string]any{"extensions": []any{"mkv"}},
+				map[string]any{"folder": videoDir(t, "movie.mkv")}),
 			node("a", "mock.container", map[string]any{"container": "mp4"}, nil),
 			node("b", "mock.container", map[string]any{"container": "mp4"}, nil),
 			node("save", "mock.save_folder", nil, map[string]any{"folder": "/out"}),
@@ -313,7 +342,8 @@ func TestMediaPrediction(t *testing.T) {
 }
 
 func TestPreviewDocument(t *testing.T) {
-	doc := simpleChain([]DocNode{
+	dir := videoDir(t, "movie.mkv")
+	doc := simpleChain(dir, []DocNode{
 		node("re", "mock.reencode", map[string]any{"quality": "low"}, nil),
 		node("c", "mock.container", map[string]any{"container": "mp4"}, nil),
 	}, nil)
@@ -322,10 +352,11 @@ func TestPreviewDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := mockMedia("movie.mkv")
-	if len(res.Inputs) != 1 || !reflect.DeepEqual(res.Inputs[0], PreviewFile{Path: "/in/movie.mkv", Media: src}) {
+	movie := filepath.Join(dir, "movie.mkv")
+	if len(res.Inputs) != 1 || !reflect.DeepEqual(res.Inputs[0], PreviewFile{Path: movie, Media: src}) {
 		t.Errorf("inputs = %+v", res.Inputs)
 	}
-	out := PreviewFile{Path: "/out/movie.low.mp4", Source: "/in/movie.mkv", Media: src.reencoded("low").remuxed("mp4")}
+	out := PreviewFile{Path: "/out/movie.low.mp4", Source: movie, Media: src.reencoded("low").remuxed("mp4")}
 	if len(res.Outputs) != 1 || !reflect.DeepEqual(res.Outputs[0], out) {
 		t.Errorf("outputs = %+v, want %+v", res.Outputs, out)
 	}
@@ -347,7 +378,7 @@ func TestPreviewWritesNothing(t *testing.T) {
 		}
 	}
 	env := newExecEnv(true)
-	errs, err := runEnv(context.Background(), env, doc, map[string]any{"in": "/videos"})
+	errs, err := runEnv(context.Background(), env, doc, map[string]any{"in": exampleDir(t)})
 	if err != nil || len(errs) != 0 {
 		t.Fatalf("err = %v, item errors %v", err, errs)
 	}
@@ -360,8 +391,11 @@ func TestPreviewWritesNothing(t *testing.T) {
 }
 
 func TestPreviewKeepsDuplicateCheck(t *testing.T) {
-	doc := simpleChain(nil, nil)
-	doc.Nodes[0].Settings = map[string]any{"files": []any{"movie.mkv", "movie.mkv"}}
+	// movie.mkv and movie.mp4 both become /out/movie.mp4.
+	doc := simpleChain(videoDir(t, "movie.mkv", "movie.mp4"), []DocNode{
+		node("c", "mock.container", map[string]any{"container": "mp4"}, nil),
+	}, nil)
+	doc.Nodes[0].Settings = map[string]any{"extensions": []any{"mkv", "mp4"}}
 	res, err := PreviewDocument(context.Background(), doc, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -369,5 +403,88 @@ func TestPreviewKeepsDuplicateCheck(t *testing.T) {
 	if len(res.Inputs) != 2 || len(res.Outputs) != 1 || len(res.Errors) != 1 ||
 		!strings.Contains(res.Errors[0].Msg, "already written") {
 		t.Errorf("result = %+v", res)
+	}
+}
+
+func TestLoadFolderListsSelectedExtensions(t *testing.T) {
+	dir := videoDir(t, "Clip.MKV", "movie.mkv", "show.mp4", "trailer.avi", "notes.srt", "noext", ".hidden.mkv", "extra.mkv/")
+	if err := os.Symlink(filepath.Join(dir, "movie.mkv"), filepath.Join(dir, "link.mkv")); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name   string
+		folder string
+		exts   []string
+		want   []string
+		err    string // a substring of the error; empty for none
+	}{
+		{name: "matches any case, skips directories, symlinks and dot files", folder: dir,
+			exts: []string{"mkv"}, want: []string{"Clip.MKV", "movie.mkv"}},
+		{name: "several extensions in name order", folder: dir,
+			exts: []string{"mp4", "mkv"}, want: []string{"Clip.MKV", "movie.mkv", "show.mp4"}},
+		{name: "a path that is not clean", folder: dir + "/./", exts: []string{"avi"}, want: []string{"trailer.avi"}},
+		{name: "no match is no error", folder: dir, exts: []string{"webm"}},
+		{name: "no extensions select nothing", folder: dir},
+		{name: "a missing folder", folder: filepath.Join(dir, "missing"), exts: []string{"mkv"}, err: "load folder: "},
+		{name: "a file", folder: filepath.Join(dir, "movie.mkv"), exts: []string{"mkv"}, err: "load folder: "},
+		{name: "a blank folder", folder: " \t", exts: []string{"mkv"}, err: "load folder: no folder given"},
+		{name: "a relative folder", folder: "videos", exts: []string{"mkv"},
+			err: `load folder: "videos" is not an absolute path`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := listVideos(tc.folder, tc.exts)
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("err = %v, want %q", err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+				t.Errorf("names = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadFolderKeepsExtensionCase(t *testing.T) {
+	dir := videoDir(t, "Clip.MKV")
+	doc := simpleChain(dir, nil, nil)
+	res, err := PreviewDocument(context.Background(), doc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(dir, "Clip.MKV")
+	if len(res.Inputs) != 1 || res.Inputs[0].Path != src || len(res.Outputs) != 1 ||
+		res.Outputs[0].Path != "/out/Clip.MKV" || res.Outputs[0].Source != src {
+		t.Errorf("result = %+v", res)
+	}
+}
+
+func TestLoadFolderFailureIsSourceError(t *testing.T) {
+	doc := simpleChain(filepath.Join(t.TempDir(), "missing"), nil, nil)
+	res, err := RunDocument(context.Background(), doc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Outputs) != 0 || len(res.Errors) != 1 {
+		t.Fatalf("result = %+v", res)
+	}
+	if e := res.Errors[0]; e.Source != "load" || e.NodeID != "load" || e.Item != -1 ||
+		!strings.HasPrefix(e.Msg, "load folder: ") {
+		t.Errorf("error = %+v", e)
+	}
+}
+
+func TestLoadFolderSettings(t *testing.T) {
+	want := []flowgraph.Setting{{
+		Name: "extensions", Label: "Extensions", Kind: flowgraph.KindMultiSelect, Options: videoExtensions,
+		Default: []string{"mkv", "mp4"}, Required: true,
+	}}
+	if got := loadFolder(newExecEnv(false)).Settings; !reflect.DeepEqual(got, want) {
+		t.Errorf("settings = %+v", got)
 	}
 }

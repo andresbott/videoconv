@@ -2,8 +2,11 @@ package pipelines
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -91,7 +94,8 @@ func newExecEnv(preview bool) *execEnv {
 var fileIn = fg.Port{Name: "in", Label: "In", Type: streamFile, Stream: true}
 var fileOut = fg.Port{Name: "out", Label: "Out", Type: streamFile, Stream: true}
 
-// textList reads a textList setting, which may be []string or []any.
+// textList reads a textList or multiSelect setting, which may be []string or
+// []any.
 func textList(v any) []string {
 	switch l := v.(type) {
 	case []string:
@@ -113,21 +117,62 @@ func str(m map[string]any, k string) string {
 	return s
 }
 
+// videoExtensions are the extensions, without the dot, the folder source can
+// select.
+var videoExtensions = []string{"mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "wmv", "flv", "mpg"}
+
+// listVideos returns, in name order, the regular files of folder whose
+// extension, without the dot and in any case, is one of exts. Dot files,
+// directories and symlinks are skipped. folder must be an absolute path.
+func listVideos(folder string, exts []string) ([]string, error) {
+	if strings.TrimSpace(folder) == "" {
+		return nil, errors.New("load folder: no folder given")
+	}
+	if !filepath.IsAbs(folder) {
+		return nil, fmt.Errorf("load folder: %q is not an absolute path", folder)
+	}
+	entries, err := os.ReadDir(filepath.Clean(folder))
+	if err != nil {
+		return nil, fmt.Errorf("load folder: %w", err)
+	}
+	want := make(map[string]bool, len(exts))
+	for _, e := range exts {
+		want[strings.ToLower(e)] = true
+	}
+	var names []string
+	for _, e := range entries {
+		name := e.Name()
+		if !e.Type().IsRegular() || strings.HasPrefix(name, ".") {
+			continue
+		}
+		if want[strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))] {
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
+
+// loadFolder lists the files of its folder with the selected extensions; the
+// media of each file is made up from its name (mockMedia).
 func loadFolder(env *execEnv) NodeType {
 	return NodeType{
 		ID: "mock.load_folder", Label: "Load videos from folder", Category: "Sources", Role: fg.RoleSource,
 		Inputs:  []fg.Port{{Name: "folder", Label: "Folder", Type: string(fg.Path)}},
 		Outputs: []fg.Port{{Name: "files", Label: "Files", Type: streamFile, Stream: true}},
 		Settings: []fg.Setting{
-			{Name: "files", Label: "Files", Kind: fg.KindTextList, Default: []any{"movie.mkv"}},
+			{Name: "extensions", Label: "Extensions", Kind: fg.KindMultiSelect, Options: videoExtensions,
+				Default: []string{"mkv", "mp4"}, Required: true},
 		},
 		Emit: func(_ context.Context, nc fg.NodeContext) ([]video, error) {
-			files := textList(nc.Settings["files"])
 			folder := str(nc.Values, "folder")
+			files, err := listVideos(folder, textList(nc.Settings["extensions"]))
+			if err != nil {
+				return nil, err
+			}
 			items := make([]video, 0, len(files))
 			for _, f := range files {
-				ext := path.Ext(f)
-				v := video{Name: strings.TrimSuffix(f, ext), Ext: ext, Source: path.Join(folder, f), Media: mockMedia(f)}
+				ext := filepath.Ext(f)
+				v := video{Name: strings.TrimSuffix(f, ext), Ext: ext, Source: filepath.Join(folder, f), Media: mockMedia(f)}
 				if env.preview {
 					env.inputs.add(PreviewFile{Path: v.Source, Media: v.Media})
 				}
