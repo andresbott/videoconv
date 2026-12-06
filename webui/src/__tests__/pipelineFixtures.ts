@@ -35,14 +35,14 @@ export const nodeTypes: NodeType[] = [
         category: 'Sources',
         role: 'source',
         inputs: [
-            { name: 'folder', label: 'Folder', type: 'path', stream: false },
             {
                 name: 'extensions',
                 label: 'Extensions',
                 type: 'list',
                 stream: false,
                 optional: true
-            }
+            },
+            { name: 'folder', label: 'Folder', type: 'path', stream: false }
         ],
         outputs: [{ name: 'files', label: 'Files', type: 'file', stream: true }],
         settings: [

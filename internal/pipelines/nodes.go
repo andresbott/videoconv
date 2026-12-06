@@ -160,13 +160,14 @@ func listVideos(folder string, exts []string) ([]string, error) {
 // media of each file is made up from its name (mockMedia). Its optional
 // extensions input shadows the extensions setting: a wired list replaces it
 // for the run, unchecked against the setting's options, and listVideos
-// normalizes it.
+// normalizes it. The web editor lists a node's sockets and its edit dialog's
+// fields in the order of its inputs, so extensions comes first in both.
 func loadFolder(env *execEnv) NodeType {
 	return NodeType{
 		ID: "mock.load_folder", Label: "Load videos from folder", Category: "Sources", Role: fg.RoleSource,
 		Inputs: []fg.Port{
-			{Name: "folder", Label: "Folder", Type: string(fg.Path)},
 			{Name: "extensions", Label: "Extensions", Type: string(fg.List), Optional: true},
+			{Name: "folder", Label: "Folder", Type: string(fg.Path)},
 		},
 		Outputs: []fg.Port{{Name: "files", Label: "Files", Type: streamFile, Stream: true}},
 		Settings: []fg.Setting{

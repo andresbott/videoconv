@@ -41,6 +41,7 @@ import {
     VALUE_TYPE_LABELS,
     type PipelineProperty
 } from '@/lib/pipelines'
+import { previewStartedToast } from '@/lib/runToasts'
 
 // A pipeline's page: what it is, then two tabs: Run, a form with a field per
 // property (filled with the property's default; an edit is saved as the new
@@ -304,13 +305,7 @@ async function preview() {
         'The preview could not be started'
     )
     if (!started) return
-    const { reused } = started
-    toast.add({
-        severity: reused ? 'info' : 'success',
-        summary: reused ? 'Preview already running' : 'Preview queued',
-        detail: reused ? 'A preview of this pipeline is already waiting or running.' : undefined,
-        life: 3000
-    })
+    toast.add(previewStartedToast(started.reused))
     if (showsPipeline(started.pipelineId)) activeTab.value = 'runs'
 }
 

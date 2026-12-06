@@ -3,12 +3,12 @@ import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
-import Toast from 'primevue/toast'
 import { useConfirm } from 'primevue/useconfirm'
 import { useToast } from 'primevue/usetoast'
 import NewPipelineDialog from '@/components/pipelines/NewPipelineDialog.vue'
 import PipelineScheduleDialog from '@/components/pipelines/PipelineScheduleDialog.vue'
 import PipelineStatusTags from '@/components/pipelines/PipelineStatusTags.vue'
+import RunMissingValuesToast from '@/components/pipelines/RunMissingValuesToast.vue'
 import {
     useDeletePipeline,
     useDuplicatePipeline,
@@ -19,6 +19,7 @@ import { apiErrorMessage, apiErrorStatus, fieldErrors } from '@/lib/apiError'
 import type { PipelineListItem } from '@/lib/api/types'
 import { formatDate } from '@/lib/format'
 import { copyName, propertiesOfRunErrors } from '@/lib/pipelines'
+import { missingValuesToast } from '@/lib/runToasts'
 
 // The home page: every pipeline in one table. A row (or its name, which the
 // keyboard can reach) opens the pipeline's page; the actions run it at once
@@ -74,14 +75,6 @@ function schedule(p: PipelineListItem) {
     scheduleVisible.value = true
 }
 
-// The toast group whose messages can link to a pipeline's Run tab.
-const RUN_TOAST_GROUP = 'pipelines-run'
-
-interface MissingValues {
-    pipelineId: string
-    names: string[]
-}
-
 // The ids of the pipelines whose run request is in flight; each row has its own.
 const runningIds = reactive(new Set<string>())
 
@@ -100,13 +93,7 @@ async function run(p: PipelineListItem) {
     } catch (err) {
         const names = apiErrorStatus(err) === 422 ? propertiesOfRunErrors(fieldErrors(err)) : []
         if (names.length) {
-            toast.add({
-                group: RUN_TOAST_GROUP,
-                severity: 'warn',
-                summary: `${p.name} needs values to run`,
-                detail: { pipelineId: p.id, names } satisfies MissingValues,
-                life: 8000
-            })
+            toast.add(missingValuesToast(p.id, `${p.name} needs values to run`, names))
             return
         }
         toast.add({
@@ -311,29 +298,7 @@ function askDelete(p: PipelineListItem) {
             :pipeline-id="scheduleId"
             @hidden="scheduleId = ''"
         />
-        <Toast :group="RUN_TOAST_GROUP">
-            <template #message="{ message }">
-                <i class="p-toast-message-icon pi pi-exclamation-triangle" aria-hidden="true" />
-                <div class="p-toast-message-text" data-test="run-missing-values">
-                    <span class="p-toast-summary">{{ message.summary }}</span>
-                    <div class="p-toast-detail">
-                        No value and no default for:
-                        {{ (message.detail as MissingValues).names.join(', ') }}.
-                        <RouterLink
-                            :to="{
-                                name: 'pipeline',
-                                params: { id: (message.detail as MissingValues).pipelineId },
-                                query: { tab: 'run' }
-                            }"
-                            class="toast-link"
-                            data-test="run-missing-values-link"
-                        >
-                            Set them on the Run tab
-                        </RouterLink>
-                    </div>
-                </div>
-            </template>
-        </Toast>
+        <RunMissingValuesToast />
     </section>
 </template>
 
@@ -405,11 +370,6 @@ function askDelete(p: PipelineListItem) {
 .actions-col {
     width: 13rem;
 }
-.toast-link {
-    color: inherit;
-    font-weight: 600;
-    text-decoration: underline;
-}
 .actions {
     text-align: right;
     white-space: nowrap;
@@ -417,13 +377,5 @@ function askDelete(p: PipelineListItem) {
 .empty {
     color: var(--app-text-muted);
     padding: 1.25rem 1rem;
-}
-.sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
 }
 </style>

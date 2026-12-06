@@ -510,6 +510,38 @@ export interface NodeField {
 }
 
 /**
+ * A field of a node type, as its edit form and its read-only view list them: a
+ * setting, or a value input with no setting of its own.
+ */
+export type FormField =
+    { kind: 'setting'; setting: NodeSetting } | { kind: 'input'; port: NodePort }
+
+/**
+ * The fields of a node type in the one order the editor shows them in, so its
+ * edit form and read-only view follow its sockets on the canvas: first the
+ * settings with no socket, in catalogue order, then one field per value input in
+ * socket order. An optional input is the setting of the same name (its value
+ * while unwired), in the socket's place. Which fields show (wired inputs, a
+ * property's options) is up to the caller.
+ */
+export function formFields(t: NodeType): FormField[] {
+    const shadowed = (s: NodeSetting) => t.inputs.some((p) => p.optional && p.name === s.name)
+    const out: FormField[] = t.settings
+        .filter((s) => !shadowed(s))
+        .map((setting) => ({ kind: 'setting', setting }))
+    for (const port of t.inputs) {
+        if (port.stream) continue
+        if (!port.optional) {
+            out.push({ kind: 'input', port })
+            continue
+        }
+        const setting = t.settings.find((s) => s.name === port.name)
+        if (setting) out.push({ kind: 'setting', setting })
+    }
+    return out
+}
+
+/**
  * Whether the node form shows setting s: a property's options only for a list,
  * and no setting an optional input shadows while that input is wired (the
  * wired value replaces it).
@@ -526,11 +558,12 @@ export function showsSetting(
 }
 
 /**
- * The read-only view of a node: each setting (an optional one with no value
- * shows its default, a required one shows as missing), a property's type by its
- * label, then each value input with its inline value or the wire it gets it from.
- * Like the edit form, it shows a property's options only for a list; an
- * optional input shows only while wired, and hides the setting it shadows.
+ * The read-only view of a node, in the order of formFields: each setting (an
+ * optional one with no value shows its default, a required one shows as
+ * missing), a property's type by its label, and each value input with its
+ * inline value or the wire it gets it from. Like the edit form, it shows a
+ * property's options only for a list; a wired optional input shows the wire in
+ * place of the setting it shadows.
  */
 export function nodeFields(
     t: NodeType,
@@ -538,19 +571,21 @@ export function nodeFields(
     wiredFrom: Record<string, string> = {}
 ): NodeField[] {
     const wired = Object.keys(wiredFrom)
-    const out: NodeField[] = t.settings
-        .filter((s) => showsSetting(t, data.settings, s, wired))
-        .map((s: NodeSetting) => {
-            const v = data.settings[s.name] ?? (s.required ? undefined : s.default)
-            if (t.role === 'property' && s.name === PROPERTY_TYPE_SETTING) {
-                return { label: s.label, value: VALUE_TYPE_LABELS[propertyType(t, data.settings)] }
-            }
-            return { label: s.label, value: displayValue(v) }
-        })
-    for (const p of t.inputs) {
-        const from = wiredFrom[p.name]
-        if (p.stream || (p.optional && !from)) continue
-        out.push({ label: p.label, value: from ? `← ${from}` : displayValue(data.inputs[p.name]) })
-    }
-    return out
+    return formFields(t).flatMap((f): NodeField[] => {
+        if (f.kind === 'input') {
+            const from = wiredFrom[f.port.name]
+            const value = from ? `← ${from}` : displayValue(data.inputs[f.port.name])
+            return [{ label: f.port.label, value }]
+        }
+        const s = f.setting
+        const shadow = t.inputs.find((p) => p.optional && p.name === s.name)
+        const from = shadow && wiredFrom[shadow.name]
+        if (shadow && from) return [{ label: shadow.label, value: `← ${from}` }]
+        if (!showsSetting(t, data.settings, s, wired)) return []
+        if (t.role === 'property' && s.name === PROPERTY_TYPE_SETTING) {
+            return [{ label: s.label, value: VALUE_TYPE_LABELS[propertyType(t, data.settings)] }]
+        }
+        const v = data.settings[s.name] ?? (s.required ? undefined : s.default)
+        return [{ label: s.label, value: displayValue(v) }]
+    })
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import App from '@/App.vue'
+import appSource from '@/App.vue?raw'
 import * as api from '@/lib/api/api'
 import { APP_HEADER_CONTEXT_ID } from '@/lib/appHeader'
 import { mountWithApp } from './helpers'
@@ -44,20 +45,39 @@ describe('App', () => {
         expect(w.find('.main-content').exists()).toBe(true)
     })
 
-    it('gives a fullWidth route the whole area under the bar and the whole bar', async () => {
+    it('gives a fullWidth route the whole area under the bar, but not the whole bar', async () => {
         const w = await mountWithApp(App)
         expect(w.find('.main-content').classes()).not.toContain('full-width')
-        expect(w.find('header.topbar').classes()).not.toContain('full-width')
+        expect(w.find('header.topbar').classes()).not.toContain('brand-icon-only')
         await w.vm.$router.push('/pipelines/a1/edit')
         await flushPromises()
         expect(w.find('.main-content').classes()).toContain('full-width')
-        // On the bar itself, which then takes the editor panels' side padding.
-        expect(w.find('header.topbar').classes()).toContain('full-width')
+        expect(w.find('header.topbar').classes()).toContain('brand-icon-only')
+        expect(w.find('header.topbar').classes()).not.toContain('full-width')
 
         await w.vm.$router.push('/settings/jobs')
         await flushPromises()
         expect(w.find('.main-content').classes()).not.toContain('full-width')
-        expect(w.find('header.topbar').classes()).not.toContain('full-width')
+        expect(w.find('header.topbar').classes()).not.toContain('brand-icon-only')
+    })
+
+    it('keeps a fullWidth route’s bar in the shared column, with the same padding and gutter', () => {
+        // Innermost rules only: a @media block's own brace is never matched.
+        const style = appSource.slice(appSource.indexOf('<style'))
+        const rules = [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+            selector: m[1]!.replace(/\/\*[\s\S]*?\*\//g, '').trim(),
+            body: m[2]!
+        }))
+        const barRules = rules.filter((r) => r.selector.includes('.topbar.brand-icon-only'))
+        expect(barRules.map((r) => r.selector)).toEqual(['.topbar.brand-icon-only .topbar-title'])
+        for (const r of barRules) expect(r.body).not.toMatch(/max-width|padding|overflow/)
+        // The narrow screen's side padding covers every bar, the editor's too.
+        expect(rules.some((r) => r.selector.includes('.topbar:not(.brand-icon-only)'))).toBe(false)
+        expect(
+            rules.some(
+                (r) => /(^|,)\s*\.topbar\s*(,|$)/.test(r.selector) && /padding-left/.test(r.body)
+            )
+        ).toBe(true)
     })
 
     it('has an empty context region in the bar, between the brand and the actions', async () => {

@@ -5,6 +5,7 @@ import {
     copyName,
     displayValue,
     fittingEdges,
+    formFields,
     fromFlow,
     groupByCategory,
     newNode,
@@ -450,13 +451,40 @@ describe('list properties', () => {
             { label: 'Extensions', value: 'mkv' },
             { label: 'Folder', value: '← Property · in' }
         ])
-        // Wired: the input's row says where it comes from, the setting is hidden.
+        // Wired: the input's row says where it comes from, in the socket's
+        // place, and the setting is hidden.
         expect(
             nodeFields(load, data, { folder: 'Property · in', extensions: 'Property · exts' })
         ).toEqual([
-            { label: 'Folder', value: '← Property · in' },
-            { label: 'Extensions', value: '← Property · exts' }
+            { label: 'Extensions', value: '← Property · exts' },
+            { label: 'Folder', value: '← Property · in' }
         ])
+    })
+
+    it('keeps an optional input in its socket’s place, wired or not', () => {
+        // Sockets in, then x (optional, shadowing setting x), then y; a setting
+        // with no socket first.
+        const t: NodeType = {
+            id: 't',
+            label: 'T',
+            category: 'C',
+            role: 'sink',
+            inputs: [
+                { name: 'in', label: 'In', type: 'file', stream: true },
+                { name: 'x', label: 'X', type: 'list', stream: false, optional: true },
+                { name: 'y', label: 'Y', type: 'path', stream: false }
+            ],
+            outputs: [],
+            settings: [
+                { name: 'x', label: 'X', kind: 'multiSelect', options: ['a'], required: false },
+                { name: 'p', label: 'P', kind: 'text', required: false }
+            ]
+        }
+        const data = { nodeType: 't', settings: { x: ['a'], p: 'v' }, inputs: { y: '/y' } }
+        const labels = (wiredFrom: Record<string, string>) =>
+            nodeFields(t, data, wiredFrom).map((f) => `${f.label}=${f.value}`)
+        expect(labels({})).toEqual(['P=v', 'X=a', 'Y=/y'])
+        expect(labels({ x: 'S' })).toEqual(['P=v', 'X=← S', 'Y=/y'])
     })
 })
 
@@ -643,5 +671,24 @@ describe('nodeFields', () => {
             label: 'Quality',
             value: 'high'
         })
+    })
+})
+
+describe('formFields', () => {
+    const names = (t: NodeType) =>
+        formFields(t).map((f) => (f.kind === 'setting' ? f.setting.name : `input:${f.port.name}`))
+
+    it('lists the settings with no socket, then the value sockets in socket order', () => {
+        expect(names(typeOf('property'))).toEqual(['name', 'type', 'options', 'default'])
+        expect(names(typeOf('mock.save_folder'))).toEqual(['pattern', 'input:folder'])
+        expect(names(typeOf('mock.reencode'))).toEqual(['quality', 'tag'])
+        // An optional input is the setting of the same name, in the socket's place.
+        expect(names(typeOf('mock.load_folder'))).toEqual(['extensions', 'input:folder'])
+    })
+
+    it('follows the socket order, whatever the order of the settings', () => {
+        const load = typeOf('mock.load_folder')
+        const reversed = { ...load, inputs: [...load.inputs].reverse() }
+        expect(names(reversed)).toEqual(['input:folder', 'extensions'])
     })
 })

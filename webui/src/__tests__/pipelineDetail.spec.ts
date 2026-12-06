@@ -471,6 +471,17 @@ describe('Pipeline page', () => {
         expect(document.body.textContent).toContain('wrote /out/a.high.mp4')
     })
 
+    it('shows the runs as hoverable rows, and a click on a row opens its log', async () => {
+        vi.mocked(api.getJobRunLog).mockResolvedValue('wrote /out/a.high.mp4\n')
+        const w = await mountDetail('/pipelines/p1?tab=runs')
+        expect(w.find('.runs-table').classes()).toContain('p-datatable-hoverable')
+        const row = w.find('[data-test="run-r1"]').element.closest('tr')!
+        row.click()
+        await flushPromises()
+        expect(api.getJobRunLog).toHaveBeenCalledWith('r1')
+        expect(document.body.textContent).toContain('wrote /out/a.high.mp4')
+    })
+
     it('opens the editor from Edit graph', async () => {
         const w = await mountDetail()
         await w.find('[data-test="edit-graph"]').trigger('click')
