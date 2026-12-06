@@ -382,6 +382,8 @@ func TestCheckPropertyValue(t *testing.T) {
 		{name: "strings", n: list, val: []string{"mkv"}},
 		{name: "empty pick", n: list, val: []any{}, wantIs: ErrEmptyPick, wantMsg: "pick at least one"},
 		{name: "not an option", n: list, val: []any{"avi"}, wantIs: ErrNotAnOption, wantMsg: `"avi" is not one of the options`},
+		{name: "a blank option is no option", val: []any{" "}, wantIs: ErrNotAnOption, wantMsg: `" " is not one of the options`,
+			n: Node{Type: "prop", Settings: map[string]any{"type": "list", "options": []any{"mkv", " "}}}},
 		{name: "wrong type", n: list, val: "mkv", wantMsg: "expected list, got string"},
 		{name: "text property", n: Node{Type: "prop"}, val: "x"},
 		{name: "text property, wrong type", n: Node{Type: "prop"}, val: 3, wantMsg: "expected text, got int"},

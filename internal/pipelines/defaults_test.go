@@ -151,6 +151,24 @@ func TestSetDefaultsNotFound(t *testing.T) {
 	})
 }
 
+func TestApplyDefaultsListLeavesBlankOptionsOut(t *testing.T) {
+	reg, err := newRegistry(newExecEnv(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := listDoc(nil)
+	doc.Nodes[0].Settings["options"] = []any{"mkv", " ", "mp4", ""}
+	err = applyDefaults(reg, doc, map[string]any{"exts": []any{"avi"}})
+	var verr *ValidationError
+	if !errors.As(err, &verr) {
+		t.Fatalf("err = %v, want *ValidationError", err)
+	}
+	want := []FieldError{{Field: "properties/exts", Msg: "must be one of the options: mkv, mp4"}}
+	if !reflect.DeepEqual(verr.Errors, want) {
+		t.Fatalf("errors = %v, want %v", verr.Errors, want)
+	}
+}
+
 // listDoc has a list property "exts" with the options mkv and mp4 and the
 // default stored as def (none when nil).
 func listDoc(def any) Document {

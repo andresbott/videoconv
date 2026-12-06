@@ -96,7 +96,8 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   There is one property node type; its `type` setting chooses the type of its value (`flowgraph.PropertyNodeType`,
   resolved by the validator and the runner from the node, not the type). A `list` property (2026-12-06) has an
   `options` setting, and its default and every run value must be a non-empty pick of those options
-  (`Registry.CheckPropertyValue`, the one place that knows the rule; a list property without options is a graph
+  (`Registry.CheckPropertyValue`, the one place that knows the rule; a blank option counts as none, so a blank item
+  is never a valid pick and the `422` message leaves it out; a list property without a non-blank option is a graph
   problem). The catalogue has a **preview mode**
   (2026-12-01, `execEnv` in `nodes.go`): the same node types, built for one run or one preview, where in a preview
   no node writes anything, the sources log the files they find and the sinks the files they would write. Every node

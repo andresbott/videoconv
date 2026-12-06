@@ -112,7 +112,10 @@ func checkDefault(reg *fg.Registry[video], doc Document, nodes []int, val any) s
 		case errors.Is(err, fg.ErrEmptyPick):
 			return "pick at least one"
 		case errors.Is(err, fg.ErrNotAnOption):
-			return "must be one of the options: " + strings.Join(textList(n.Settings[fg.PropertyOptionsSetting]), ", ")
+			// A blank option is no option, so the message leaves it out.
+			options := slices.DeleteFunc(slices.Clone(textList(n.Settings[fg.PropertyOptionsSetting])),
+				func(o string) bool { return strings.TrimSpace(o) == "" })
+			return "must be one of the options: " + strings.Join(options, ", ")
 		}
 		vt, _ := reg.PropertyType(n)
 		return fmt.Sprintf("must be a %s value", vt)

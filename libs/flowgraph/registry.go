@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Registry holds the node types a graph may use.
@@ -71,7 +72,7 @@ func propertyType[T any](t NodeType[T], n Node) ValueType {
 
 // checkPropertyValue returns why val cannot be the value of the property node
 // n of type t, or nil when it can: it must be of n's value type, and for a
-// list a non-empty pick of n's options (ErrEmptyPick, ErrNotAnOption).
+// list a non-empty pick of n's non-blank options (ErrEmptyPick, ErrNotAnOption).
 func checkPropertyValue[T any](t NodeType[T], n Node, val any) error {
 	vt := propertyType(t, n)
 	if !vt.Accepts(val) {
@@ -86,7 +87,8 @@ func checkPropertyValue[T any](t NodeType[T], n Node, val any) error {
 	}
 	options, _ := textItems(n.Settings[PropertyOptionsSetting])
 	for _, item := range items {
-		if !slices.Contains(options, item) {
+		// A blank option is no option, so a blank item matches none.
+		if strings.TrimSpace(item) == "" || !slices.Contains(options, item) {
 			return fmt.Errorf("%q is %w", item, ErrNotAnOption)
 		}
 	}
@@ -137,7 +139,8 @@ func (r *Registry[T]) PropertyType(n Node) (vt ValueType, ok bool) {
 // CheckPropertyValue returns why val cannot be the value (a default or a
 // run's value) of the property node n, or nil when it can. A value must be of
 // n's value type; a list value must also hold at least one item
-// (ErrEmptyPick) and only items of n's options setting (ErrNotAnOption). An
+// (ErrEmptyPick) and only items of n's options setting, where a blank option
+// counts as none (ErrNotAnOption). An
 // unknown or non-property n.Type is an error too.
 func (r *Registry[T]) CheckPropertyValue(n Node, val any) error {
 	t, ok := r.Type(n.Type)
