@@ -258,8 +258,16 @@ describe('Pipeline preview result', () => {
 
 describe('Run dialog of a preview run', () => {
     const dialogRun = ref<JobRun>(complete)
+    // The dialog's v-model, as a runs list holds it.
+    const dialogVisible = ref(true)
     const DialogHost = defineComponent({
-        render: () => h(JobRunLogDialog, { run: dialogRun.value, title: 'Example', visible: true })
+        render: () =>
+            h(JobRunLogDialog, {
+                run: dialogRun.value,
+                title: 'Example',
+                visible: dialogVisible.value,
+                'onUpdate:visible': (v: boolean) => (dialogVisible.value = v)
+            })
     })
     /** The tab PrimeVue marks as selected in the dialog. */
     const activeTab = () =>
@@ -268,6 +276,7 @@ describe('Run dialog of a preview run', () => {
     beforeEach(() => {
         vi.resetAllMocks()
         document.body.innerHTML = ''
+        dialogVisible.value = true
         vi.mocked(api.getPipelinePreview).mockResolvedValue(previewFixture())
         vi.mocked(api.getJobRunLog).mockResolvedValue('found /videos/a.mkv\n')
     })
@@ -307,5 +316,20 @@ describe('Run dialog of a preview run', () => {
         await flushPromises()
         expect(activeTab()).toBe('run-tab-result')
         expect(api.getPipelinePreview).toHaveBeenCalledWith('p1', 'v2', expect.anything())
+    })
+
+    it('goes back to the Result tab when the same run is opened again', async () => {
+        dialogRun.value = complete
+        await mountWithApp(DialogHost)
+        await click('[data-test="run-tab-log"]')
+        expect(activeTab()).toBe('run-tab-log')
+
+        await click('[role="dialog"] button[aria-label="Close"]')
+        expect(dialogVisible.value).toBe(false)
+        expect($('[role="dialog"]')).toBeNull()
+
+        dialogVisible.value = true
+        await flushPromises()
+        expect(activeTab()).toBe('run-tab-result')
     })
 })
