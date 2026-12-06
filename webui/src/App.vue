@@ -15,7 +15,7 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
 
 <template>
     <div class="app-container">
-        <header class="topbar" :class="{ 'full-width': fullWidth }">
+        <header class="topbar" :class="{ 'brand-icon-only': fullWidth }">
             <div class="topbar-inner">
                 <RouterLink to="/" class="topbar-brand-link" aria-label="Videoconv — home">
                     <span class="topbar-brand-icon" aria-hidden="true">
@@ -206,9 +206,9 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
         padding-left: 1rem;
         padding-right: 1rem;
     }
-    /* A fullWidth view's header controls need the room: the brand keeps its
-       icon, still a link home named by its aria-label. */
-    .topbar.full-width .topbar-title {
+    /* On a fullWidth route the view's header controls need the room: the
+       brand shows its icon only, still a link home named by its aria-label. */
+    .topbar.brand-icon-only .topbar-title {
         display: none;
     }
 }

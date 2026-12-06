@@ -48,18 +48,17 @@ describe('App', () => {
     it('gives a fullWidth route the whole area under the bar, but not the whole bar', async () => {
         const w = await mountWithApp(App)
         expect(w.find('.main-content').classes()).not.toContain('full-width')
-        expect(w.find('header.topbar').classes()).not.toContain('full-width')
+        expect(w.find('header.topbar').classes()).not.toContain('brand-icon-only')
         await w.vm.$router.push('/pipelines/a1/edit')
         await flushPromises()
         expect(w.find('.main-content').classes()).toContain('full-width')
-        // On the bar too, only so a narrow screen hides the brand's text: the
-        // bar keeps the shared column (see the style test below).
-        expect(w.find('header.topbar').classes()).toContain('full-width')
+        expect(w.find('header.topbar').classes()).toContain('brand-icon-only')
+        expect(w.find('header.topbar').classes()).not.toContain('full-width')
 
         await w.vm.$router.push('/settings/jobs')
         await flushPromises()
         expect(w.find('.main-content').classes()).not.toContain('full-width')
-        expect(w.find('header.topbar').classes()).not.toContain('full-width')
+        expect(w.find('header.topbar').classes()).not.toContain('brand-icon-only')
     })
 
     it('keeps a fullWidth route’s bar in the shared column, with the same padding and gutter', () => {
@@ -69,11 +68,11 @@ describe('App', () => {
             selector: m[1]!.replace(/\/\*[\s\S]*?\*\//g, '').trim(),
             body: m[2]!
         }))
-        const barRules = rules.filter((r) => r.selector.includes('.topbar.full-width'))
-        expect(barRules.map((r) => r.selector)).toEqual(['.topbar.full-width .topbar-title'])
+        const barRules = rules.filter((r) => r.selector.includes('.topbar.brand-icon-only'))
+        expect(barRules.map((r) => r.selector)).toEqual(['.topbar.brand-icon-only .topbar-title'])
         for (const r of barRules) expect(r.body).not.toMatch(/max-width|padding|overflow/)
         // The narrow screen's side padding covers every bar, the editor's too.
-        expect(rules.some((r) => r.selector.includes('.topbar:not(.full-width)'))).toBe(false)
+        expect(rules.some((r) => r.selector.includes('.topbar:not(.brand-icon-only)'))).toBe(false)
         expect(
             rules.some(
                 (r) => /(^|,)\s*\.topbar\s*(,|$)/.test(r.selector) && /padding-left/.test(r.body)
