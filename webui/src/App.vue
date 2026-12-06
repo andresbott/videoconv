@@ -8,8 +8,8 @@ import { APP_HEADER_CONTEXT_ID } from '@/lib/appHeader'
 const route = useRoute()
 
 const isSettings = computed(() => route.path === '/settings' || route.path.startsWith('/settings/'))
-// A fullWidth route (the pipeline editor) fills the area under the top bar,
-// and the bar's content spans the whole bar too.
+// A fullWidth route (the pipeline editor) fills the area under the top bar;
+// the bar keeps the shared column, so the brand and the gear stay put.
 const fullWidth = computed(() => route.meta.fullWidth === true)
 </script>
 
@@ -55,8 +55,8 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
 /* App scaffolding: a full-viewport column, the accent top bar over the one
    scroll container for views. The bar's content and the views share one
    centred column, so the brand's tile and the gear's glyph line up with the
-   page's edges; a fullWidth route drops the column in both, and its bar takes
-   the editor panels' side padding. */
+   page's edges; a fullWidth route drops the column in the content only, so
+   the bar is the same on every page. */
 .app-container {
     display: flex;
     flex-direction: column;
@@ -78,16 +78,12 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
     color: var(--c-primary-contrast-color);
     /* The same gutter as .main-content reserves for its scrollbar (none with
        overlay scrollbars), so the bar's column is as wide as the content's,
-       whether the page scrolls or not. A gutter needs overflow other than
-       visible; nothing in this bar draws outside it. */
+       whether the page scrolls or not, and the same on the editor, so the
+       gear stays put across pages. A gutter needs overflow other than
+       visible (clip stops it too); nothing in this bar, the editor's header
+       controls included, draws outside it. */
     overflow: hidden;
     scrollbar-gutter: stable;
-}
-/* A fullWidth view scrolls itself, so there is no gutter to match; its
-   header controls live in this bar, which must not clip them. */
-.topbar.full-width {
-    padding: 0 0.75rem;
-    overflow: visible;
 }
 
 .topbar-inner {
@@ -98,9 +94,6 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
     height: 100%;
     max-width: var(--app-content-max-width);
     margin: 0 auto;
-}
-.topbar.full-width .topbar-inner {
-    max-width: none;
 }
 
 /* Empty except on a view that teleports its header controls into it. */
@@ -208,7 +201,7 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
 }
 
 @media (max-width: 640px) {
-    .topbar:not(.full-width),
+    .topbar,
     .main-content:not(.full-width) {
         padding-left: 1rem;
         padding-right: 1rem;
