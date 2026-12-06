@@ -1309,14 +1309,29 @@ func TestPreviewPipeline(t *testing.T) {
 		t.Errorf("no /out/movie.high.mp4 with its source in %+v", got.Outputs)
 	}
 
-	// only under its own pipeline, and never one of the pipeline's runs
+	// only under its own pipeline, and listed in the pipeline's runs as a
+	// run of pipeline-preview
 	rec = serve(r, http.MethodGet, "/pipelines/"+other.ID+"/previews/"+run.ID, "")
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("under another pipeline: got %d, want 404", rec.Code)
 	}
 	rec = serve(r, http.MethodGet, "/pipelines/"+p.ID+"/runs", "")
-	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), run.ID) {
-		t.Errorf("runs: got %d %s, want no preview", rec.Code, rec.Body.String())
+	validateResponse(t, doc, http.MethodGet, "/pipelines/{pipelineId}/runs", rec)
+	var runs struct {
+		Items []struct {
+			ID  string `json:"id"`
+			Job string `json:"job"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &runs); err != nil {
+		t.Fatal(err)
+	}
+	listed := false
+	for _, it := range runs.Items {
+		listed = listed || (it.ID == run.ID && it.Job == "pipeline-preview")
+	}
+	if rec.Code != http.StatusOK || !listed {
+		t.Errorf("runs: got %d %s, want the preview listed", rec.Code, rec.Body.String())
 	}
 	rec = serve(r, http.MethodGet, "/job-runs/"+run.ID, "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"job":"pipeline-preview"`) {

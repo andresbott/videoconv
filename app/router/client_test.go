@@ -314,4 +314,9 @@ func testPipelinePreviewsClient(ctx context.Context, t *testing.T, c *client.Cli
 	if got, err := c.Pipeline(ctx, id); err != nil || got.LastRun == nil || got.LastRun.ID != lastRun {
 		t.Errorf("a preview became the last run: got %+v, %v", got.LastRun, err)
 	}
+	// but the pipeline's runs list it, newest first, told apart by its job
+	if runs, err := c.PipelineRuns(ctx, id); err != nil || len(runs) == 0 || runs[0].ID != run.ID ||
+		runs[0].Job != "pipeline-preview" {
+		t.Errorf("pipeline runs: got %+v, %v", runs, err)
+	}
 }

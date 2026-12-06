@@ -112,8 +112,10 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
 - **A pipeline preview runs as a job of its own** (2026-12-01): the hidden job `pipeline-preview`
   (`internal/jobs/preview.go`) calls `jobs.PipelineExecutor.Preview` (`pipelines.Service.Preview`), which dry-runs
   the pipeline in the catalogue's preview mode and stores the result under the id of the job run. One pipeline has at
-  most one waiting or running preview, independent of its real runs (the two run side by side); previews are listed
-  in the job runs but are never a pipeline's runs or its `lastRun`. tempo does not hand a handler its task id, so the
+  most one waiting or running preview, independent of its real runs (the two run side by side, as a preview writes
+  nothing and a shared limit could skip schedule fires). Previews are listed in the job runs and in the pipeline's
+  runs (`PipelineRuns`, told apart by the job; changed 2026-12-06, so a preview shows in the pipeline page's Runs tab
+  like any run), but are never its `lastRun` (`LatestPipelineRuns`), so a good preview cannot hide a failed real run. tempo does not hand a handler its task id, so the
   run looks itself up: `RunPreview` puts a random nonce in the params and `runPreview` finds the task carrying it in
   the runner's list (the nonce is not part of the one-per-pipeline check). When tempo passes the id, only
   `runPreview` changes. Previews take slots of tempo's run history like any run.

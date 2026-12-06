@@ -27,6 +27,7 @@ import { formatDate } from '@/lib/format'
 import {
     isActiveStatus,
     jobRows,
+    jobTitle,
     progressLabel,
     scheduleSummary,
     statusLabel,
@@ -115,13 +116,11 @@ function openSchedules(row: JobRow) {
     scheduleVisible.value = true
 }
 
-// The log dialog follows the run in the polled list, so its status stays live.
+// The run dialog follows the run in the polled list, so its status stays live.
 const logVisible = ref(false)
 const logRunId = ref<string | null>(null)
 const logRun = computed(() => runs.value.find((r) => r.id === logRunId.value) ?? null)
-const logTitle = computed(
-    () => jobs.value.find((j) => j.name === logRun.value?.job)?.title ?? logRun.value?.job
-)
+const logTitle = computed(() => (logRun.value ? jobTitle(jobs.value, logRun.value.job) : undefined))
 
 function openLog(r: JobRun) {
     logRunId.value = r.id

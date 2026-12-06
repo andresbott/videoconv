@@ -56,13 +56,13 @@ process"; follow them rather than inventing another scheme.
 
 | Layer | Where | Protects |
 |---|---|---|
-| Modules | `internal/jobs/…_test.go` | business rules and persistence on every db: the example job's steps, failing and cancelled runs, coalesced triggers and schedule fires, pipeline schedules (fires that run their pipeline, per-pipeline coalescing, ownership, the cap, bulk delete), pipeline previews (the executor gets the real run id, one per pipeline beside a real run, never a pipeline's run or `lastRun`), the queue limit, schedule validation, runs surviving a restart, shutdown stopping a running run |
+| Modules | `internal/jobs/…_test.go` | business rules and persistence on every db: the example job's steps, failing and cancelled runs, coalesced triggers and schedule fires, pipeline schedules (fires that run their pipeline, per-pipeline coalescing, ownership, the cap, bulk delete), pipeline previews (the executor gets the real run id, one per pipeline beside a real run, listed in a pipeline's runs but never its `lastRun`), the queue limit, schedule validation, runs surviving a restart, shutdown stopping a running run |
 | Router | `app/router/*_test.go` | the real jobs module on one SQLite file, no mocks: request ids, the problem log, client ip, `404` vs `405`, UI catch-all, identity headers ignored |
-| Contract | `app/router/openapi_test.go` | spec ⇄ routes coverage and response schemas ([api.md](api.md)); a preview held running by a wrapping executor (`heldPreviews`, `newDepsWith`) for the `200` reuse, the `404` before the end and a canceled preview |
+| Contract | `app/router/openapi_test.go` | spec ⇄ routes coverage and response schemas ([api.md](api.md)); a preview held running by a wrapping executor (`heldPreviews`, `newDepsWith`) for the `200` reuse, the `404` before the end and a canceled preview; a preview listed in the pipeline's runs |
 | Client | `app/router/client_test.go`, `libs/client` | `libs/client` against the real router; client error decoding |
 | Process | `app/cmd/*_test.go` | config precedence and validation, bind errors, forced close of stuck handlers, one failing server stopping all, `runServer` wiring, the startup sweep of orphaned pipeline schedules |
 | Libs | `libs/**/…_test.go` | each lib alone, no app fixtures |
-| UI | `webui/src/__tests__/` | the shell, the nav, the home page, the settings, the router, `apiError.ts`, the jobs helpers and the preview calls of `api.ts` (Vitest + jsdom) |
+| UI | `webui/src/__tests__/` | the shell, the nav, the home page, the settings, the router, `apiError.ts`, the jobs helpers, the preview calls of `api.ts`, the preview result and the run dialog's Result and Log tabs (Vitest + jsdom) |
 
 ## Conventions
 

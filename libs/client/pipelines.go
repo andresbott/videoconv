@@ -329,7 +329,8 @@ func (c *Client) SetPipelineDefaults(ctx context.Context, id string, values map[
 	return c.do(ctx, http.MethodPatch, pipelinePath(id)+"/defaults", body, http.StatusNoContent, nil)
 }
 
-// PipelineRuns returns the runs of the pipeline, newest first; a missing
+// PipelineRuns returns the runs of the pipeline, newest first: its real runs
+// (Job "pipeline") and its previews (Job "pipeline-preview"); a missing
 // pipeline is ErrNotFound.
 func (c *Client) PipelineRuns(ctx context.Context, id string) ([]JobRun, error) {
 	var out struct {

@@ -11,7 +11,6 @@ import {
     deletePipelineSchedule,
     deleteProfile,
     getInfo,
-    getJobRun,
     getJobRunLog,
     getPipeline,
     getPipelinePreview,
@@ -60,9 +59,6 @@ export const queryKeys = {
     // 'runs', and each run's log under the run.
     jobs: ['jobs'] as const,
     jobRuns: ['jobs', 'runs'] as const,
-    // One run, under the runs: a run or cancel (which invalidate the runs)
-    // refetches it.
-    jobRun: (id: string) => ['jobs', 'runs', id] as const,
     jobRunLog: (id: string) => ['jobs', 'runs', id, 'log'] as const,
     // A pipeline's runs sit under the runs key, so a cancel refetches them too.
     pipelineRuns: (id: string) => ['jobs', 'runs', 'pipeline', id] as const,
@@ -463,31 +459,16 @@ export function useRunPipeline() {
     })
 }
 
-// Starts a preview (a dry run that writes nothing) of a pipeline. Only the
-// runs change (a preview is a run of the hidden preview job, listed in Settings
-// → Jobs); the pipeline's own runs and last run leave previews out. The run is
-// put in the cache, so the preview dialog starts from it. The caller reads
-// `reused` like useRunPipeline's.
+// Starts a preview (a dry run that writes nothing) of a pipeline, a run of the
+// hidden preview job. The runs are refetched (the pipeline's runs list its
+// previews too); the pipeline and the list are not, as a preview is never a
+// pipeline's last run. The caller reads `reused` like useRunPipeline's.
 export function usePreviewPipeline() {
     const qc = useQueryClient()
     return useMutation({
         mutationFn: ({ id, properties }: { id: string; properties: Record<string, unknown> }) =>
             previewPipeline(id, properties),
-        onSuccess: ({ run }) => qc.setQueryData(queryKeys.jobRun(run.id), run),
         onSettled: () => qc.invalidateQueries({ queryKey: queryKeys.jobRuns })
-    })
-}
-
-// One preview run, fetched while `enabled` (its dialog is open) and polled
-// every second until it ends.
-export function usePreviewRun(id: MaybeRefOrGetter<string>, enabled: MaybeRefOrGetter<boolean>) {
-    return useQuery({
-        queryKey: computed(() => queryKeys.jobRun(toValue(id))),
-        queryFn: () => getJobRun(toValue(id)),
-        enabled: computed(() => toValue(enabled) && toValue(id) !== ''),
-        refetchInterval: (query) =>
-            isActiveStatus(query.state.data?.status) ? JOB_RUNS_POLL_MS : false,
-        refetchIntervalInBackground: false
     })
 }
 

@@ -236,6 +236,14 @@ describe('Settings → Jobs', () => {
         )
     })
 
+    it('names a pipeline preview run in the Job column, with no Preview tag', async () => {
+        const preview: JobRun = { ...done, id: 'v1', job: 'pipeline-preview', pipelineId: 'p1' }
+        vi.mocked(api.listJobRuns).mockResolvedValue([preview])
+        const w = await mountWithApp(WithToast, {}, { path: '/settings/jobs?tab=runs' })
+        expect(w.find('[data-test="run-v1"]').text()).toBe('Pipeline preview')
+        expect(w.find('[data-test="run-preview-tag"]').exists()).toBe(false)
+    })
+
     it('adds a schedule from a preset', async () => {
         vi.mocked(api.createJobSchedule).mockResolvedValue({
             id: 's1',

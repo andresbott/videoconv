@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
     hasActiveRuns,
     isActiveStatus,
+    isPreviewRun,
     jobRows,
+    jobTitle,
     latestRuns,
     progressLabel,
     runDuration,
@@ -76,6 +78,20 @@ describe('jobs helpers', () => {
         const rows = jobRows([job, other], [older, newer])
         expect(rows[0].lastRun?.id).toBe('b')
         expect(rows[1].lastRun).toBeNull()
+    })
+
+    it('titles a run’s job, the hidden pipeline jobs too', () => {
+        const job: Job = { name: 'example', title: 'Example job', description: '', schedules: [] }
+        expect(jobTitle([job], 'example')).toBe('Example job')
+        expect(jobTitle([job], 'pipeline')).toBe('Pipeline')
+        expect(jobTitle([job], 'pipeline-preview')).toBe('Pipeline preview')
+        expect(jobTitle([job], 'gone')).toBe('gone')
+    })
+
+    it('tells a pipeline preview run from the others', () => {
+        expect(isPreviewRun(run({ job: 'pipeline-preview' }))).toBe(true)
+        expect(isPreviewRun(run({ job: 'pipeline' }))).toBe(false)
+        expect(isPreviewRun(null)).toBe(false)
     })
 
     it('measures how long a run took', () => {
