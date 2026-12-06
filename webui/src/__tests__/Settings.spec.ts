@@ -238,6 +238,19 @@ describe('Settings → Jobs', () => {
         expect(document.body.querySelector('[data-test="run-notice"]')).toBeNull()
     })
 
+    it('shows the runs as hoverable rows, and a click on a row opens its log', async () => {
+        vi.mocked(api.listJobRuns).mockResolvedValue([done])
+        vi.mocked(api.getJobRunLog).mockResolvedValue('2026-11-10T09:00:01Z INFO task started\n')
+        const w = await mountWithApp(WithToast, {}, { path: '/settings/jobs?tab=runs' })
+        expect(w.find('.runs-table').classes()).toContain('p-datatable-hoverable')
+        w.find('[data-test="run-run-0"]').element.closest('tr')!.click()
+        await flushPromises()
+        expect(api.getJobRunLog).toHaveBeenCalledWith('run-0')
+        expect(document.body.querySelector('[data-test="run-log"]')?.textContent).toContain(
+            'task started'
+        )
+    })
+
     it('names a pipeline preview run in the Job column, with no Preview tag', async () => {
         const preview: JobRun = { ...done, id: 'v1', job: 'pipeline-preview', pipelineId: 'p1' }
         vi.mocked(api.listJobRuns).mockResolvedValue([preview])

@@ -17,7 +17,8 @@ import { formatDate } from '@/lib/format'
 
 // The runs, after aether's ExecutionHistory: a count per status
 // over a table, newest first. A row (or its info button, the keyboard's way)
-// opens the run's dialog; a waiting or running run can be canceled. Without
+// opens the run's dialog, so a row shows the theme's hover colour (rowHover)
+// and the pointer; a waiting or running run can be canceled. Without
 // the Job column (one pipeline's runs), a pipeline preview is marked with a
 // Preview tag beside its status.
 const props = withDefaults(
@@ -70,6 +71,7 @@ const counts = computed(() => {
                 :loading="loading"
                 dataKey="id"
                 stripedRows
+                rowHover
                 size="small"
                 class="runs-table"
                 @rowClick="(e: DataTableRowClickEvent) => emit('open', e.data as JobRun)"
@@ -144,8 +146,15 @@ const counts = computed(() => {
     font-size: 0.85rem;
     color: var(--app-text-muted);
 }
-.runs-table :deep(.c-datatable-tbody > tr) {
+/* PrimeVue's classes keep their p- prefix: the theme's c prefix renames only
+   its CSS variables. "No runs yet" opens nothing: no pointer, and the plain
+   row colours over rowHover's. */
+.runs-table :deep(.p-datatable-tbody > tr:not(.p-datatable-empty-message)) {
     cursor: pointer;
+}
+.runs-table.p-datatable-hoverable :deep(.p-datatable-tbody > tr.p-datatable-empty-message:hover) {
+    background: var(--c-datatable-row-background);
+    color: var(--c-datatable-row-color);
 }
 .run-tags {
     display: flex;
