@@ -1118,6 +1118,41 @@ describe('Pipeline editor', () => {
             expect(meta()?.textContent?.trim()).toBe('complete')
         })
 
+        // A runs fetch still in flight when the dialog closed holds the run as
+        // it was then: the next preview cancels it, so its late answer is not
+        // taken for a fetch made after the request answered.
+        it('ignores a runs fetch left in flight by the closed dialog', async () => {
+            vi.mocked(api.previewPipeline).mockResolvedValue({ run: previewRun, reused: false })
+            const answers: ((runs: JobRun[]) => void)[] = []
+            vi.mocked(api.listPipelineRuns).mockImplementation(
+                () => new Promise((resolve) => answers.push(resolve))
+            )
+            await mountEditor()
+            previewButton().click()
+            await flushPromises()
+            expect(answers).toHaveLength(1)
+            dialog()!.querySelector<HTMLButtonElement>('.p-dialog-close-button')!.click()
+            await flushPromises()
+
+            vi.mocked(api.previewPipeline).mockResolvedValue({
+                run: { ...previewRun, status: 'running', startedAt: '2026-11-30T10:00:01Z' },
+                reused: true
+            })
+            previewButton().click()
+            await flushPromises()
+            const meta = () => document.body.querySelector('[data-test="run-log-meta"] .p-tag')
+            expect(meta()?.textContent?.trim()).toBe('running')
+
+            answers[0]([previewRun])
+            await flushPromises()
+            expect(meta()?.textContent?.trim()).toBe('running')
+
+            expect(answers).toHaveLength(2)
+            answers[1]([ended])
+            await flushPromises()
+            expect(meta()?.textContent?.trim()).toBe('complete')
+        })
+
         it('links to the Run tab when a property has no value', async () => {
             vi.mocked(api.previewPipeline).mockRejectedValue(
                 problem(422, {

@@ -497,12 +497,19 @@ export function useRunPipeline() {
 // hidden preview job. The runs are refetched (the pipeline's runs list its
 // previews too); the pipeline and the list are not, as a preview is never a
 // pipeline's last run. The caller reads `reused` like useRunPipeline's.
+// A fetch of the pipeline's runs started before the request answered is
+// canceled first (its cache reverted): it could hold a reused run as it was
+// before and still land after the answer. mutateAsync resolves only after
+// this, so the caller's "fetched after the answer" check holds.
 export function usePreviewPipeline() {
     const qc = useQueryClient()
     return useMutation({
         mutationFn: ({ id, properties }: { id: string; properties: Record<string, unknown> }) =>
             previewPipeline(id, properties),
-        onSettled: () => qc.invalidateQueries({ queryKey: queryKeys.jobRuns })
+        onSettled: async (_data, _err, { id }) => {
+            await qc.cancelQueries({ queryKey: queryKeys.pipelineRuns(id) })
+            await qc.invalidateQueries({ queryKey: queryKeys.jobRuns })
+        }
     })
 }
 
