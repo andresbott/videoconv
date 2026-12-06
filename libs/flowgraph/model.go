@@ -84,8 +84,9 @@ const (
 	RoleProperty  Role = "property"
 )
 
-// NodeContext is what a node's function receives when it runs. The maps are
-// copies made for each call; changing them does not affect other calls.
+// NodeContext is what a node's function receives when it runs. The maps, and
+// the []string and []any setting values in them, are copies made for each call;
+// changing them does not affect other calls.
 type NodeContext struct {
 	NodeID string
 	// Settings has the defaults applied.

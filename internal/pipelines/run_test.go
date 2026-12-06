@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -486,5 +487,13 @@ func TestLoadFolderSettings(t *testing.T) {
 	}}
 	if got := loadFolder(newExecEnv(false)).Settings; !reflect.DeepEqual(got, want) {
 		t.Errorf("settings = %+v", got)
+	}
+}
+
+func TestLoadFolderOptionsAreItsOwn(t *testing.T) {
+	want := slices.Clone(videoExtensions)
+	loadFolder(newExecEnv(false)).Settings[0].Options[0] = "changed"
+	if !slices.Equal(videoExtensions, want) {
+		t.Errorf("videoExtensions = %v, want %v", videoExtensions, want)
 	}
 }

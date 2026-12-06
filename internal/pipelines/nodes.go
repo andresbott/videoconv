@@ -160,7 +160,7 @@ func loadFolder(env *execEnv) NodeType {
 		Inputs:  []fg.Port{{Name: "folder", Label: "Folder", Type: string(fg.Path)}},
 		Outputs: []fg.Port{{Name: "files", Label: "Files", Type: streamFile, Stream: true}},
 		Settings: []fg.Setting{
-			{Name: "extensions", Label: "Extensions", Kind: fg.KindMultiSelect, Options: videoExtensions,
+			{Name: "extensions", Label: "Extensions", Kind: fg.KindMultiSelect, Options: slices.Clone(videoExtensions),
 				Default: []string{"mkv", "mp4"}, Required: true},
 		},
 		Emit: func(_ context.Context, nc fg.NodeContext) ([]video, error) {
