@@ -34,6 +34,7 @@ import {
     type Candidate,
     type FlowEdge,
     type FlowNode,
+    type ProblemTarget,
     type XY
 } from '@/lib/pipelines'
 
@@ -210,15 +211,28 @@ function titleOf(n: FlowNode) {
 
 const nodeLabels = computed(() => Object.fromEntries(nodes.value.map((n) => [n.id, titleOf(n)])))
 
+// The wires on the canvas, like nodeLabels: a problem of a wire removed since
+// the save has no label, so it reads as a deleted wire and selects nothing.
 const edgeLabels = computed(() => {
     const out: Record<string, string> = {}
-    for (const e of saved.value?.graph.edges ?? []) {
-        const from = nodeLabels.value[e.from.node] ?? e.from.node
-        const to = nodeLabels.value[e.to.node] ?? e.to.node
+    for (const e of edges.value) {
+        const from = nodeLabels.value[e.source] ?? e.source
+        const to = nodeLabels.value[e.target] ?? e.target
         out[e.id] = `Wire ${from} → ${to}`
     }
     return out
 })
+
+// A problem's node shows in the side panel; its wire is selected on the
+// canvas the way Vue Flow selects a clicked wire.
+function selectProblem(t: ProblemTarget) {
+    if (t.kind === 'node') {
+        selectedId.value = t.id
+        return
+    }
+    const e = flow.value?.findEdge(t.id)
+    if (e) flow.value?.addSelectedEdges([e])
+}
 
 // An edge is coloured by its source port's type, and red when it has a problem.
 function edgeClass(e: FlowEdge) {
@@ -588,7 +602,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
                 :node-labels="nodeLabels"
                 :edge-labels="edgeLabels"
                 :stale="dirty"
-                @select="selectedId = $event"
+                @select="selectProblem"
             />
         </div>
     </div>

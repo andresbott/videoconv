@@ -62,6 +62,12 @@ export interface ProblemIndex {
     graph: string[]
 }
 
+/** The node or edge (wire) of a problem, which the editor selects. */
+export interface ProblemTarget {
+    kind: 'node' | 'edge'
+    id: string
+}
+
 export const GRAPH_VERSION = 1
 
 /** The drag data type carrying a node type id from the palette to the canvas. */

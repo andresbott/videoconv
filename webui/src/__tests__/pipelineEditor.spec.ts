@@ -15,12 +15,19 @@ import { nodeTypes, userExample } from './pipelineFixtures'
 vi.mock('@/lib/api/api')
 
 // Vue Flow needs layout and pointer APIs jsdom lacks. The stub renders the
-// custom node slot for each node, and the default slot.
+// custom node slot for each node, a bare element per edge (with the class
+// selected while selected), and the default slot. On mount it hands the view
+// a store with the parts the view uses; selecting edges answers with
+// update:edges, as Vue Flow does.
 vi.mock('@vue-flow/core', async () => {
-    const { defineComponent, h } = await import('vue')
+    const { defineComponent, h, onMounted } = await import('vue')
+    type StubEdge = { id: string; selected?: boolean }
     const VueFlow = defineComponent({
         name: 'VueFlow',
-        props: { nodes: { type: Array, default: () => [] }, edges: Array },
+        props: {
+            nodes: { type: Array, default: () => [] },
+            edges: { type: Array, default: () => [] }
+        },
         emits: [
             'update:nodes',
             'update:edges',
@@ -30,7 +37,22 @@ vi.mock('@vue-flow/core', async () => {
             'pane-click',
             'init'
         ],
-        setup(props, { slots }) {
+        setup(props, { slots, emit }) {
+            const edges = () => props.edges as StubEdge[]
+            onMounted(() =>
+                emit('init', {
+                    fitView: () => Promise.resolve(true),
+                    screenToFlowCoordinate: (p: { x: number; y: number }) => p,
+                    findEdge: (id: string) => edges().find((e) => e.id === id),
+                    addSelectedEdges: (picked: StubEdge[]) => {
+                        const ids = new Set(picked.map((e) => e.id))
+                        emit(
+                            'update:edges',
+                            edges().map((e) => ({ ...e, selected: ids.has(e.id) }))
+                        )
+                    }
+                })
+            )
             return () =>
                 h('div', { 'data-test': 'vue-flow' }, [
                     ...(props.nodes as { id: string; type: string; data: unknown }[]).map((n) =>
@@ -44,6 +66,9 @@ vi.mock('@vue-flow/core', async () => {
                                 selected: false
                             })
                         )
+                    ),
+                    ...edges().map((e) =>
+                        h('div', { key: e.id, 'data-edge': e.id, class: { selected: e.selected } })
                     ),
                     slots.default?.()
                 ])
@@ -438,6 +463,42 @@ describe('Pipeline editor', () => {
         await flushPromises()
         expect(problemsDialog()).toBeNull()
         expect(w.find('[data-test="node-details"]').text()).toContain('Save to folder')
+    })
+
+    it('selects a problem’s wire on the canvas and closes the dialog', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        expect(w.find('[data-edge="e1"]').classes()).not.toContain('selected')
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        const link = Array.from(
+            problemsDialog()!.querySelectorAll<HTMLButtonElement>('button.where')
+        ).find((b) => b.textContent?.includes('Wire'))
+        link!.click()
+        await flushPromises()
+        expect(problemsDialog()).toBeNull()
+        expect(w.find('[data-edge="e1"]').classes()).toContain('selected')
+        expect(w.find('[data-edge="e2"]').classes()).not.toContain('selected')
+    })
+
+    it('lists the problem of a wire removed since the save as a deleted wire, not a link', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        const flow = w.findComponent({ name: 'VueFlow' })
+        const edges = flow.props('edges') as { id: string }[]
+        flow.vm.$emit(
+            'update:edges',
+            edges.filter((e) => e.id !== 'e1')
+        )
+        await flushPromises()
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        const panel = problemsDialog()!.querySelector('[data-test="problems"]')!
+        const row = Array.from(panel.querySelectorAll('li')).find((li) =>
+            li.textContent?.includes('socket types differ')
+        )!
+        expect(row.textContent).toContain('A deleted wire')
+        expect(row.querySelector('button')).toBeNull()
     })
 
     it('keeps Invalid while there are unsaved changes, saying the problems are the saved version’s', async () => {

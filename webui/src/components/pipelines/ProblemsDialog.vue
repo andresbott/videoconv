@@ -2,11 +2,11 @@
 import { computed } from 'vue'
 import Dialog from 'primevue/dialog'
 import ProblemsPanel from '@/components/pipelines/ProblemsPanel.vue'
-import type { ProblemIndex } from '@/lib/pipelines'
+import type { ProblemIndex, ProblemTarget } from '@/lib/pipelines'
 
 // The saved version's problems, opened by the editor's Invalid button, with
-// their count in the title. Clicking a node's problem emits select and closes
-// the dialog, so the selected node is not hidden behind it.
+// their count in the title. Clicking the problem of a node or a wire emits
+// select and closes the dialog, so the selection is not hidden behind it.
 const props = defineProps<{
     index: ProblemIndex
     nodeLabels: Record<string, string>
@@ -14,7 +14,7 @@ const props = defineProps<{
     // The canvas has unsaved changes the problems do not cover.
     stale: boolean
 }>()
-const emit = defineEmits<{ select: [nodeId: string] }>()
+const emit = defineEmits<{ select: [target: ProblemTarget] }>()
 const visible = defineModel<boolean>('visible', { required: true })
 
 const header = computed(() => {
@@ -26,9 +26,9 @@ const header = computed(() => {
     return `${count} ${count === 1 ? 'problem' : 'problems'} in the saved pipeline`
 })
 
-function select(nodeId: string) {
+function select(target: ProblemTarget) {
     visible.value = false
-    emit('select', nodeId)
+    emit('select', target)
 }
 </script>
 
