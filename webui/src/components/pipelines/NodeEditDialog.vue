@@ -21,6 +21,9 @@ const visible = defineModel<boolean>('visible', { required: true })
 
 const settings = ref<Record<string, unknown>>({})
 const inputs = ref<Record<string, unknown>>({})
+// While the form's folder picker is open, Escape closes only the picker: every
+// open PrimeVue dialog listens for it on the document.
+const picking = ref(false)
 
 function copy<T>(v: T): T {
     return JSON.parse(JSON.stringify(v)) as T
@@ -31,6 +34,7 @@ watch(
     () => [visible.value, props.node?.id] as const,
     ([open]) => {
         if (!open || !props.node) return
+        picking.value = false
         settings.value = copy(props.node.data.settings)
         inputs.value = copy(props.node.data.inputs)
     },
@@ -55,6 +59,7 @@ function apply() {
         v-model:visible="visible"
         :header="`Edit ${title}`"
         modal
+        :close-on-escape="!picking"
         :style="{ width: '28rem' }"
         :breakpoints="{ '640px': '100vw' }"
         data-test="node-edit-dialog"
@@ -68,6 +73,7 @@ function apply() {
             :wired="wired"
             @update="(k, v) => (settings = withValue(settings, k, v))"
             @input="(k, v) => (inputs = withValue(inputs, k, v))"
+            @picking="picking = $event"
         />
         <p v-else class="muted">
             This node's type is not in the catalogue; there is nothing to edit.

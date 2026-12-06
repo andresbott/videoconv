@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, reactive, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
+import Button from 'primevue/button'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
 import MultiSelect from 'primevue/multiselect'
 import Select from 'primevue/select'
 import Textarea from 'primevue/textarea'
 import ToggleSwitch from 'primevue/toggleswitch'
+import FolderPickerDialog from '@/components/files/FolderPickerDialog.vue'
 import type { NodePort, NodeSetting, NodeType } from '@/lib/api/types'
 import {
     acceptsValue,
@@ -30,6 +32,8 @@ const props = defineProps<{
 const emit = defineEmits<{
     update: [name: string, value: unknown]
     input: [port: string, value: unknown]
+    // Whether the folder picker is open, so a host dialog can leave Escape to it.
+    picking: [open: boolean]
 }>()
 
 const valueType = computed(() =>
@@ -147,6 +151,39 @@ function inputNum(p: NodePort) {
     const v = props.inputs?.[p.name]
     return typeof v === 'number' ? v : null
 }
+
+// --- The folder picker of a path setting or path input ---
+
+// It opens at the typed folder; the folder chosen there fills the field. The
+// dialog is mounted on the first browse, as most nodes have no folder field.
+const pickerFor = ref<{ kind: 'setting' | 'input'; name: string }>()
+const pickerVisible = ref(false)
+const pickerMounted = ref(false)
+
+watch(pickerVisible, (open) => emit('picking', open))
+
+function browse(kind: 'setting' | 'input', name: string) {
+    pickerFor.value = { kind, name }
+    pickerMounted.value = true
+    pickerVisible.value = true
+}
+
+const pickerStart = computed(() => {
+    const f = pickerFor.value
+    const v = f && (f.kind === 'setting' ? props.settings : props.inputs)?.[f.name]
+    return typeof v === 'string' ? v : ''
+})
+
+function pickFolder(path: string) {
+    const f = pickerFor.value
+    if (!f) return
+    if (f.kind === 'input') {
+        emit('input', f.name, path)
+        return
+    }
+    const s = props.nodeType.settings.find((x) => x.name === f.name)
+    if (s) setText(s, path)
+}
 </script>
 
 <template>
@@ -222,11 +259,28 @@ function inputNum(p: NodePort) {
                 :data-test="`setting-${s.name}`"
                 @update:model-value="setList(s, $event ?? '')"
             />
+            <div v-else-if="kindOf(s) === 'path'" class="path-input">
+                <InputText
+                    :id="`setting-${s.name}`"
+                    :model-value="text(s)"
+                    placeholder="/path"
+                    fluid
+                    :data-test="`setting-${s.name}`"
+                    @update:model-value="setText(s, $event)"
+                />
+                <Button
+                    icon="pi pi-folder-open"
+                    severity="secondary"
+                    outlined
+                    :aria-label="`Browse folders for ${s.label}`"
+                    :data-test="`setting-${s.name}-browse`"
+                    @click="browse('setting', s.name)"
+                />
+            </div>
             <InputText
                 v-else
                 :id="`setting-${s.name}`"
                 :model-value="text(s)"
-                :placeholder="kindOf(s) === 'path' ? '/path' : ''"
                 fluid
                 :data-test="`setting-${s.name}`"
                 @update:model-value="setText(s, $event)"
@@ -251,17 +305,41 @@ function inputNum(p: NodePort) {
                 :data-test="`input-${p.name}`"
                 @update:model-value="emit('input', p.name, $event)"
             />
+            <div v-else-if="p.type === 'path'" class="path-input">
+                <InputText
+                    :id="`input-${p.name}`"
+                    :model-value="inputText(p)"
+                    placeholder="/path"
+                    fluid
+                    :data-test="`input-${p.name}`"
+                    @update:model-value="emit('input', p.name, $event || undefined)"
+                />
+                <Button
+                    icon="pi pi-folder-open"
+                    severity="secondary"
+                    outlined
+                    :aria-label="`Browse folders for ${p.label}`"
+                    :data-test="`input-${p.name}-browse`"
+                    @click="browse('input', p.name)"
+                />
+            </div>
             <InputText
                 v-else
                 :id="`input-${p.name}`"
                 :model-value="inputText(p)"
-                :placeholder="p.type === 'path' ? '/path' : ''"
                 fluid
                 :data-test="`input-${p.name}`"
                 @update:model-value="emit('input', p.name, $event || undefined)"
             />
             <small class="muted">Or wire a property into it on the canvas.</small>
         </div>
+
+        <FolderPickerDialog
+            v-if="pickerMounted"
+            v-model:visible="pickerVisible"
+            :start="pickerStart"
+            @select="pickFolder"
+        />
     </form>
 </template>
 
@@ -279,6 +357,10 @@ function inputNum(p: NodePort) {
 .field label {
     font-size: 0.85rem;
     font-weight: 500;
+}
+.path-input {
+    display: flex;
+    gap: 0.5rem;
 }
 .required {
     margin-left: 0.15rem;
