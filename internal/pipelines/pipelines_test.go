@@ -150,6 +150,40 @@ func TestCreateGetRoundTrip(t *testing.T) {
 	})
 }
 
+// TestOldGraphRoundTrip saves a graph shaped before list properties and
+// optional inputs (load folder's extensions as a setting, no options on the
+// property) and reads it back exactly as sent, valid.
+func TestOldGraphRoundTrip(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		doc := userExample()
+		if ps := problems(doc); len(ps) != 0 {
+			t.Fatalf("problems = %v", ps)
+		}
+		p, err := s.Create(ctx, draft("Old"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, save := range []func() (Pipeline, error){
+			func() (Pipeline, error) { return s.Create(ctx, Input{Name: "Created", Graph: doc}) },
+			func() (Pipeline, error) { return s.Update(ctx, p.ID, Input{Name: "Old", Graph: doc}) },
+		} {
+			saved, err := save()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Get(ctx, saved.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got.Graph, withMaps(doc)) || !got.Valid {
+				t.Errorf("%s: valid=%v graph differs:\n got %+v\nwant %+v", got.Name, got.Valid, got.Graph, withMaps(doc))
+			}
+		}
+	})
+}
+
 func TestUnknownNodeTypeIsAProblemNotAnError(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB) {
 		ctx := context.Background()

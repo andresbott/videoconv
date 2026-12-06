@@ -122,8 +122,10 @@ func str(m map[string]any, k string) string {
 var videoExtensions = []string{"mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "wmv", "flv", "mpg"}
 
 // listVideos returns, in name order, the regular files of folder whose
-// extension, without the dot and in any case, is one of exts. Dot files,
-// directories and symlinks are skipped. folder must be an absolute path.
+// extension, without the dot and in any case, is one of exts. It trims spaces,
+// strips a leading dot and lowercases each of exts, and skips one left empty,
+// as a wired value is free text. Dot files, directories and symlinks are
+// skipped. folder must be an absolute path.
 func listVideos(folder string, exts []string) ([]string, error) {
 	if strings.TrimSpace(folder) == "" {
 		return nil, errors.New("load folder: no folder given")
@@ -137,7 +139,9 @@ func listVideos(folder string, exts []string) ([]string, error) {
 	}
 	want := make(map[string]bool, len(exts))
 	for _, e := range exts {
-		want[strings.ToLower(e)] = true
+		if e = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(e), ".")); e != "" {
+			want[e] = true
+		}
 	}
 	var names []string
 	for _, e := range entries {
@@ -153,11 +157,17 @@ func listVideos(folder string, exts []string) ([]string, error) {
 }
 
 // loadFolder lists the files of its folder with the selected extensions; the
-// media of each file is made up from its name (mockMedia).
+// media of each file is made up from its name (mockMedia). Its optional
+// extensions input shadows the extensions setting: a wired list replaces it
+// for the run, unchecked against the setting's options, and listVideos
+// normalizes it.
 func loadFolder(env *execEnv) NodeType {
 	return NodeType{
 		ID: "mock.load_folder", Label: "Load videos from folder", Category: "Sources", Role: fg.RoleSource,
-		Inputs:  []fg.Port{{Name: "folder", Label: "Folder", Type: string(fg.Path)}},
+		Inputs: []fg.Port{
+			{Name: "folder", Label: "Folder", Type: string(fg.Path)},
+			{Name: "extensions", Label: "Extensions", Type: string(fg.List), Optional: true},
+		},
 		Outputs: []fg.Port{{Name: "files", Label: "Files", Type: streamFile, Stream: true}},
 		Settings: []fg.Setting{
 			{Name: "extensions", Label: "Extensions", Kind: fg.KindMultiSelect, Options: slices.Clone(videoExtensions),

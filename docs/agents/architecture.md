@@ -94,7 +94,10 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   unsaved changes with it. The engine (model, validation, runner) is `libs/flowgraph`, with no video words; the node
   catalogue is the module's. Only mock nodes ship, and pipelines built from them carry no compatibility promise.
   There is one property node type; its `type` setting chooses the type of its value (`flowgraph.PropertyNodeType`,
-  resolved by the validator and the runner from the node, not the type). The catalogue has a **preview mode**
+  resolved by the validator and the runner from the node, not the type). A `list` property (2026-12-06) has an
+  `options` setting, and its default and every run value must be a non-empty pick of those options
+  (`Registry.CheckPropertyValue`, the one place that knows the rule; a list property without options is a graph
+  problem). The catalogue has a **preview mode**
   (2026-12-01, `execEnv` in `nodes.go`): the same node types, built for one run or one preview, where in a preview
   no node writes anything, the sources log the files they find and the sinks the files they would write. Every node
   predicts the media of its item (the mock source lists the real folder, 2026-12-06, and makes the tracks up from
@@ -103,6 +106,14 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   both modes. The mock source lists any folder the server process can read, ignoring `Files.Roots`. With no
   authentication, anyone who reaches the port can list file names through a preview. Root limits come with the
   transcode job.
+- **A value input may be optional** (2026-12-06, `flowgraph.Port.Optional`): it shadows the node's setting of the
+  same name; unwired, the setting applies, wired, the value replaces it for the run (written over the setting after
+  validation, so the setting's options do not constrain it, and a node relying on them must check the value itself).
+  An optional input takes no inline value, and while it is wired the setting it shadows is not checked. The registry
+  refuses an optional output, an optional stream input, and an optional input without a same-named setting whose
+  kind holds its type. Wiring is an exact type match. Load folder's `extensions` is the first one: a wired `list`
+  property picks the extensions of a run or preview, normalized by `listVideos`. Old graphs, with no such wire,
+  keep their setting and stay valid.
 - **A pipeline runs as a job** (2026-11-30, scheduled 2026-12-01): `internal/jobs` has a hidden job `pipeline` (not
   listed, triggered or scheduled by name) whose run params carry the pipeline id and property values; it calls the
   `jobs.PipelineExecutor` interface, which `pipelines.Service.Execute` satisfies and `app/cmd` passes in. So a
