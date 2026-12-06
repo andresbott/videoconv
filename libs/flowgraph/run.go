@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 )
@@ -150,7 +149,8 @@ func (rn *runner[T]) propertyValues(props map[string]any) (map[int]any, error) {
 }
 
 // buildContexts prepares each node's settings (defaults applied) and value
-// inputs (from the wired property, else the inline value).
+// inputs (from the wired property, else the inline value). A wired optional
+// input also replaces the setting it shadows.
 func (rn *runner[T]) buildContexts(propVals map[int]any) {
 	rn.ncs = make([]NodeContext, len(rn.g.Nodes))
 	for i := range rn.g.Nodes {
@@ -163,8 +163,17 @@ func (rn *runner[T]) buildContexts(propVals map[int]any) {
 			continue
 		}
 		if v, ok := propVals[from]; ok {
-			rn.ncs[to].Values[e.To.Port] = v
+			rn.setInput(to, e.To.Port, v)
 		}
+	}
+}
+
+// setInput gives node i the wired value v on its value input port; on an
+// optional input v also replaces the setting of the same name.
+func (rn *runner[T]) setInput(i int, port string, v any) {
+	rn.ncs[i].Values[port] = v
+	if p, _ := findPort(rn.types[i].Inputs, port); p.Optional {
+		rn.ncs[i].Settings[port] = v
 	}
 }
 
@@ -189,22 +198,28 @@ func (rn *runner[T]) baseContext(i int) NodeContext {
 }
 
 // callContext returns node i's context with its own copies of the maps and of
-// the list settings, so a node cannot affect other calls, the graph's stored
-// settings or the type's defaults by mutating them.
+// the list values in them, so a node cannot affect other calls, the graph's
+// stored settings and values, the property values or the type's defaults by
+// mutating them.
 func (rn *runner[T]) callContext(i int) NodeContext {
 	nc := rn.ncs[i]
-	settings := make(map[string]any, len(nc.Settings))
-	for k, v := range nc.Settings {
-		settings[k] = cloneList(v)
-	}
-	nc.Settings = settings
-	nc.Values = maps.Clone(nc.Values)
+	nc.Settings = cloneValues(nc.Settings)
+	nc.Values = cloneValues(nc.Values)
 	return nc
 }
 
-// cloneList returns a copy of a []string or []any setting value, so a node
-// changing its list in place does not change the stored value or the type's
-// default; other values are returned as they are.
+// cloneValues returns a copy of m with its list values copied too.
+func cloneValues(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = cloneList(v)
+	}
+	return out
+}
+
+// cloneList returns a copy of a []string or []any value, so a node changing
+// its list in place does not change the stored value, the property value or
+// the type's default; other values are returned as they are.
 func cloneList(v any) any {
 	switch l := v.(type) {
 	case []string:

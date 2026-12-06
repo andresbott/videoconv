@@ -343,6 +343,65 @@ func TestValidateInlineListValue(t *testing.T) {
 	}
 }
 
+func TestValidateOptionalInput(t *testing.T) {
+	r, err := NewRegistry(
+		srcType(),
+		NodeType[items]{ID: "sink", Role: RoleSink, Consume: consume,
+			Inputs:   []Port{stream("x", "x"), {Name: "exts", Type: "list", Optional: true}},
+			Settings: []Setting{{Name: "exts", Kind: KindMultiSelect, Options: []string{"a", "b"}, Required: true}}},
+		PropertyNodeType[items]("prop", "Property", List),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prop := func(id string, settings map[string]any) Node {
+		return nodeWith(id, "prop", settings, nil)
+	}
+	listProp := prop("p", map[string]any{"name": "exts"})
+	wire := e("e1", "p", "value", "k", "exts")
+	cases := []struct {
+		name     string
+		settings map[string]any
+		inputs   map[string]any
+		props    []Node
+		edges    []Edge
+		want     []Problem
+	}{
+		{name: "unwired uses the setting", settings: map[string]any{"exts": []any{"a"}}},
+		{name: "unwired checks the setting", settings: map[string]any{"exts": []any{"c"}},
+			want: []Problem{{"/nodes/1/settings/exts", `setting "exts": expected a list of values from [a b], got [c]`}}},
+		{name: "unwired requires the setting",
+			want: []Problem{{"/nodes/1/settings/exts", `setting "exts" is required`}}},
+		{name: "inline value", settings: map[string]any{"exts": []any{"a"}}, inputs: map[string]any{"exts": []any{"b"}},
+			want: []Problem{{"/nodes/1/inputs/exts", `optional input "exts" takes no inline value; use the "exts" setting`}}},
+		{name: "wired skips a missing setting", props: []Node{listProp}, edges: []Edge{wire}},
+		{name: "wired skips a bad setting", settings: map[string]any{"exts": []any{"c"}}, props: []Node{listProp}, edges: []Edge{wire}},
+		{name: "wired and inline", settings: map[string]any{"exts": []any{"a"}}, inputs: map[string]any{"exts": []any{"b"}},
+			props: []Node{listProp}, edges: []Edge{wire},
+			want: []Problem{{"/nodes/1/inputs/exts", `optional input "exts" takes no inline value; use the "exts" setting`}}},
+		{name: "two wires", props: []Node{listProp, prop("q", map[string]any{"name": "more"})},
+			edges: []Edge{wire, e("e2", "q", "value", "k", "exts")},
+			want:  []Problem{{"/edges/2", `value input "exts" has more than one wire`}}},
+		{name: "miswired skips the setting", props: []Node{prop("p", map[string]any{"name": "exts", "type": "text"})},
+			edges: []Edge{wire},
+			want: []Problem{
+				{"/edges/1", "cannot connect text to list"},
+				{"/nodes/2", "property is not connected to anything"},
+			}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := Graph{
+				Nodes: append([]Node{n("s", "src"), nodeWith("k", "sink", tc.settings, tc.inputs)}, tc.props...),
+				Edges: append([]Edge{e("e0", "s", "x", "k", "x")}, tc.edges...),
+			}
+			if got := r.Validate(g); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("problems = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestValidateReportsBadIDs(t *testing.T) {
 	cases := []struct {
 		name string

@@ -379,6 +379,64 @@ func TestPropertyTypeSettingDecidesTheValueType(t *testing.T) {
 	}
 }
 
+func TestOptionalInputShadowsItsSetting(t *testing.T) {
+	var seen []string
+	reg, err := NewRegistry(
+		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")},
+			Emit: func(context.Context, NodeContext) ([]thing, error) { return []thing{{Name: "a"}, {Name: "b"}}, nil }},
+		NodeType[thing]{ID: "sink", Role: RoleSink,
+			Inputs:   []Port{stream("x", "x"), {Name: "exts", Type: "list", Optional: true}},
+			Settings: []Setting{{Name: "exts", Kind: KindTextList, Default: []string{"a"}}},
+			Consume: func(_ context.Context, nc NodeContext, _ thing) error {
+				set, _ := textItems(nc.Settings["exts"])
+				val, _ := textItems(nc.Values["exts"])
+				seen = append(seen, strings.Join(set, ",")+"|"+strings.Join(val, ","))
+				for _, v := range []any{nc.Settings["exts"], nc.Values["exts"]} {
+					switch l := v.(type) {
+					case []string:
+						l[0] = "changed"
+					case []any:
+						l[0] = "changed"
+					}
+				}
+				return nil
+			}},
+		PropertyNodeType[thing]("prop", "Property", List),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unwired := Graph{Nodes: []Node{n("src", "src"), n("sink", "sink")}, Edges: []Edge{sw("e1", "src", "sink")}}
+	wired := Graph{
+		Nodes: []Node{n("src", "src"), n("sink", "sink"), nodeWith("p", "prop", map[string]any{"name": "exts"}, nil)},
+		Edges: []Edge{sw("e1", "src", "sink"), e("e2", "p", "value", "sink", "exts")},
+	}
+	picked := []any{"b"}
+	cases := []struct {
+		name  string
+		g     Graph
+		props map[string]any
+		want  []string
+	}{
+		{"unwired", unwired, nil, []string{"a|", "a|"}},
+		{"wired", wired, map[string]any{"exts": picked}, []string{"b|b", "b|b"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			seen = nil
+			if _, err := reg.Run(context.Background(), tc.g, tc.props, nil); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(seen, tc.want) {
+				t.Fatalf("seen = %v, want %v", seen, tc.want)
+			}
+		})
+	}
+	if picked[0] != "b" {
+		t.Fatalf("the property value was changed: %v", picked)
+	}
+}
+
 func TestListSettingsArePerCall(t *testing.T) {
 	def := []string{"mkv", "mp4"}
 	var seen []string

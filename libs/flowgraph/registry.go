@@ -3,6 +3,7 @@ package flowgraph
 import (
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Registry holds the node types a graph may use.
@@ -104,7 +105,10 @@ func checkType[T any](t NodeType[T]) error {
 	if err := checkStreams(t); err != nil {
 		return err
 	}
-	return checkValuePorts(t)
+	if err := checkValuePorts(t); err != nil {
+		return err
+	}
+	return checkOptional(t)
 }
 
 func checkRole[T any](t NodeType[T]) error {
@@ -157,6 +161,43 @@ func checkValuePorts[T any](t NodeType[T]) error {
 	for _, p := range append(append([]Port(nil), t.Inputs...), t.Outputs...) {
 		if !p.Stream && !ValueType(p.Type).valid() {
 			return fmt.Errorf("value port %q has invalid type %q", p.Name, p.Type)
+		}
+	}
+	return nil
+}
+
+// shadowKinds lists, by value type, the setting kinds an optional input of
+// that type may shadow: the kinds whose values the type accepts.
+var shadowKinds = map[ValueType][]SettingKind{
+	Text:   {KindText, KindSelect},
+	Path:   {KindPath},
+	Number: {KindNumber},
+	Bool:   {KindBool},
+	List:   {KindTextList, KindMultiSelect},
+}
+
+// checkOptional checks the optional ports of t: only value inputs may be
+// optional, each one over a setting of the same name whose kind holds the
+// port's type. It runs after checkValuePorts, so the port types are valid.
+func checkOptional[T any](t NodeType[T]) error {
+	for _, p := range t.Outputs {
+		if p.Optional {
+			return fmt.Errorf("output %q cannot be optional", p.Name)
+		}
+	}
+	for _, p := range t.Inputs {
+		if !p.Optional {
+			continue
+		}
+		if p.Stream {
+			return fmt.Errorf("stream input %q cannot be optional", p.Name)
+		}
+		i := slices.IndexFunc(t.Settings, func(s Setting) bool { return s.Name == p.Name })
+		if i < 0 {
+			return fmt.Errorf("optional input %q has no setting of the same name", p.Name)
+		}
+		if kind := t.Settings[i].Kind; !slices.Contains(shadowKinds[ValueType(p.Type)], kind) {
+			return fmt.Errorf("optional input %q of type %s cannot shadow a %s setting", p.Name, p.Type, kind)
 		}
 	}
 	return nil

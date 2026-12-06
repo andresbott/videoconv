@@ -49,6 +49,14 @@ func (v ValueType) Accepts(val any) bool {
 type Port struct {
 	Name, Label, Type string
 	Stream            bool
+	// Optional is only allowed on a value input, and only when the node type
+	// has a setting of the same name whose kind holds the port's type. The
+	// input shadows that setting: unwired, the setting applies; wired, the
+	// wired value replaces the setting for the run. An optional input takes no
+	// inline value. The wired value is written over the setting after
+	// validation, so the setting's Options do not constrain it: a node that
+	// relies on them must check the value itself.
+	Optional bool
 }
 
 // SettingKind is the kind of a node setting.
@@ -91,11 +99,12 @@ const (
 )
 
 // NodeContext is what a node's function receives when it runs. The maps, and
-// the []string and []any setting values in them, are copies made for each call;
+// the []string and []any values in them, are copies made for each call;
 // changing them does not affect other calls.
 type NodeContext struct {
 	NodeID string
-	// Settings has the defaults applied.
+	// Settings has the defaults applied. A setting shadowed by a wired
+	// optional input holds the wired value instead.
 	Settings map[string]any
 	// Values holds the resolved value inputs by port name.
 	Values map[string]any

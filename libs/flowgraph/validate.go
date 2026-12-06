@@ -97,9 +97,23 @@ func (v *validator[T]) checkNodes() {
 			continue
 		}
 		for _, s := range v.types[i].Settings {
+			if v.wiredOptional(i, s.Name) {
+				continue // the wire replaces the setting
+			}
 			v.checkSetting(i, s)
 		}
 	}
+}
+
+// wiredOptional reports whether node i has an optional input with the given
+// name and an edge ends at it. It reads the raw edges, as it runs before
+// resolveEdges: a bad edge is reported there.
+func (v *validator[T]) wiredOptional(i int, name string) bool {
+	if p, ok := findPort(v.types[i].Inputs, name); !ok || !p.Optional {
+		return false
+	}
+	id := v.g.Nodes[i].ID
+	return slices.ContainsFunc(v.g.Edges, func(e Edge) bool { return e.To.Node == id && e.To.Port == name })
 }
 
 func (v *validator[T]) checkSetting(i int, s Setting) {
@@ -289,7 +303,9 @@ func (v *validator[T]) outgoing(node int) []wire {
 }
 
 // checkValueInputs reports value inputs with several wires, with neither a
-// wire nor an inline value, or with an inline value of the wrong type.
+// wire nor an inline value, or with an inline value of the wrong type, and
+// optional inputs with an inline value. An unwired optional input is fine:
+// its setting applies.
 func (v *validator[T]) checkValueInputs() {
 	for i := range v.g.Nodes {
 		if !v.known[i] {
@@ -310,6 +326,12 @@ func (v *validator[T]) checkValueInput(i int, p Port) {
 	}
 	ptr := nodePtr(i) + "/inputs/" + p.Name
 	inline := v.g.Nodes[i].Inputs[p.Name]
+	if p.Optional {
+		if inline != nil {
+			v.add(ptr, "optional input %q takes no inline value; use the %q setting", p.Name, p.Name)
+		}
+		return
+	}
 	switch {
 	case len(in) == 0 && inline == nil:
 		v.add(ptr, "value input %q has no wire and no value", p.Name)
