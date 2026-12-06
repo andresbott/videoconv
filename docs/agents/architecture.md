@@ -95,9 +95,12 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   resolved by the validator and the runner from the node, not the type). The catalogue has a **preview mode**
   (2026-12-01, `execEnv` in `nodes.go`): the same node types, built for one run or one preview, where in a preview
   no node writes anything, the sources log the files they find and the sinks the files they would write. Every node
-  predicts the media of its item (the mock source makes it up from the file name), so a preview shows inputs and
-  outputs with their tracks; `pipelines.Service.Preview` stores the result (`pipeline_previews`,
-  [database.md](database.md)). Validation builds a run catalogue, so it is the same in both modes.
+  predicts the media of its item (the mock source lists the real folder, 2026-12-06, and makes the tracks up from
+  each file name), so a preview shows inputs and outputs with their tracks; `pipelines.Service.Preview` stores the
+  result (`pipeline_previews`, [database.md](database.md)). Validation builds a run catalogue, so it is the same in
+  both modes. The mock source lists any folder the server process can read, ignoring `Files.Roots`. With no
+  authentication, anyone who reaches the port can list file names through a preview. Root limits come with the
+  transcode job.
 - **A pipeline runs as a job** (2026-11-30, scheduled 2026-12-01): `internal/jobs` has a hidden job `pipeline` (not
   listed, triggered or scheduled by name) whose run params carry the pipeline id and property values; it calls the
   `jobs.PipelineExecutor` interface, which `pipelines.Service.Execute` satisfies and `app/cmd` passes in. So a
