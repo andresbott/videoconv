@@ -1316,6 +1316,28 @@ describe('Pipeline editor', () => {
             expect(notChecked()).toBeNull()
         })
 
+        it('checks again a graph whose check failed when an undone edit is redone', async () => {
+            vi.mocked(api.validatePipelineGraph).mockRejectedValueOnce(
+                problem(500, { detail: 'boom' })
+            )
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            await editTag(w, 'high', 'hq')
+            await vi.advanceTimersByTimeAsync(600)
+            expect(notChecked()).not.toBeNull()
+
+            // undone: back to the saved graph, nothing left to check
+            await editTag(w, 'high', '')
+            await vi.advanceTimersByTimeAsync(0)
+            expect(notChecked()).toBeNull()
+
+            // redone: the failed graph again, so it is checked again
+            await editTag(w, 'high', 'hq')
+            await vi.advanceTimersByTimeAsync(600)
+            expect(api.validatePipelineGraph).toHaveBeenCalledTimes(2)
+            expect(notChecked()).toBeNull()
+        })
+
         it('goes back to the saved status after a save', async () => {
             vi.mocked(api.validatePipelineGraph).mockResolvedValue(nodeProblem(9))
             vi.mocked(api.updatePipeline).mockImplementation(async (_id, input) =>
