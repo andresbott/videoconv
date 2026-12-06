@@ -1,6 +1,8 @@
 package flowgraph
 
 import (
+	"errors"
+	"maps"
 	"reflect"
 	"strconv"
 	"strings"
@@ -264,11 +266,230 @@ func TestValueTypeAccepts(t *testing.T) {
 		{Path, "a", true}, {Path, true, false},
 		{Number, 1.5, true}, {Number, int32(2), true}, {Number, "1", false},
 		{Bool, true, true}, {Bool, "true", false},
+		{List, []string{}, true}, {List, []string{"a"}, true}, {List, []any{"a"}, true}, {List, []any{}, true},
+		{List, "a", false}, {List, []any{1}, false}, {List, []any{"a", 1}, false}, {List, nil, false},
 	}
 	for _, tc := range cases {
 		if got := tc.vt.Accepts(tc.val); got != tc.want {
 			t.Errorf("%s.Accepts(%#v) = %t, want %t", tc.vt, tc.val, got, tc.want)
 		}
+	}
+}
+
+// listRegistry has a sink with a text and a list value input and a property
+// node whose type defaults to text.
+func listRegistry(t *testing.T) *Registry[items] {
+	t.Helper()
+	r, err := NewRegistry(
+		srcType(),
+		NodeType[items]{ID: "sink", Role: RoleSink, Consume: consume,
+			Inputs: []Port{stream("x", "x"), {Name: "label", Type: "text"}, {Name: "tags", Type: "list"}}},
+		PropertyNodeType[items]("prop", "Property", Text),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestListPropertyWiring(t *testing.T) {
+	listProp := nodeWith("p", "prop", map[string]any{"name": "tags", "type": "list", "options": []any{"a"}, "default": []any{"a"}}, nil)
+	cases := []struct {
+		name   string
+		inputs map[string]any
+		port   string
+		want   []Problem
+	}{
+		{"into a list input", map[string]any{"label": "l"}, "tags", nil},
+		{"into a text input", map[string]any{"label": "l", "tags": []any{"a"}}, "label", []Problem{
+			{"/edges/0", "cannot connect list to text"},
+			{"/nodes/2", "property is not connected to anything"},
+		}},
+	}
+	r := listRegistry(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := Graph{
+				Nodes: []Node{n("s", "src"), nodeWith("k", "sink", nil, tc.inputs), listProp},
+				Edges: []Edge{e("e0", "p", "value", "k", tc.port), e("e1", "s", "x", "k", "x")},
+			}
+			if got := r.Validate(g); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("problems = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidateListPropertyOptions(t *testing.T) {
+	list := func(extra map[string]any) map[string]any {
+		s := map[string]any{"name": "tags", "type": "list"}
+		maps.Copy(s, extra)
+		return s
+	}
+	type m = map[string]any
+	opts := []any{"mkv", "mp4"}
+	noOption := Problem{"/nodes/2/settings/options", "a list property needs at least one option"}
+	cases := []struct {
+		name     string
+		settings map[string]any
+		port     string
+		want     []Problem
+	}{
+		{"pick of the options", list(m{"options": opts, "default": []any{"mkv"}}), "tags", nil},
+		{"no default", list(m{"options": opts}), "tags", nil},
+		{"strings", list(m{"options": []string{"mkv"}, "default": []string{"mkv"}}), "tags", nil},
+		{"not an option", list(m{"options": opts, "default": []any{"mkv", "avi"}}), "tags",
+			[]Problem{{"/nodes/2/settings/default", `setting "default": "avi" is not one of the options`}}},
+		{"empty pick", list(m{"options": opts, "default": []any{}}), "tags",
+			[]Problem{{"/nodes/2/settings/default", `setting "default": pick at least one`}}},
+		{"scalar default", list(m{"options": opts, "default": "mkv"}), "tags",
+			[]Problem{{"/nodes/2/settings/default", `setting "default": expected list, got string`}}},
+		{"options missing", list(nil), "tags", []Problem{noOption}},
+		{"options empty", list(m{"options": []any{}}), "tags", []Problem{noOption}},
+		{"options blank", list(m{"options": []any{" ", ""}}), "tags", []Problem{noOption}},
+		{"options not a list", list(m{"options": "mkv"}), "tags",
+			[]Problem{{"/nodes/2/settings/options", `setting "options": expected a list of text, got mkv`}}},
+		{"text property ignores options", map[string]any{"name": "tags", "options": opts, "default": "x"}, "label", nil},
+		{"text property without options", map[string]any{"name": "tags", "default": "x"}, "label", nil},
+	}
+	r := listRegistry(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			inputs := map[string]any{"label": "l", "tags": []any{"a"}}
+			delete(inputs, tc.port)
+			g := Graph{
+				Nodes: []Node{n("s", "src"), nodeWith("k", "sink", nil, inputs), nodeWith("p", "prop", tc.settings, nil)},
+				Edges: []Edge{e("e0", "s", "x", "k", "x"), e("e1", "p", "value", "k", tc.port)},
+			}
+			if got := r.Validate(g); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("problems = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckPropertyValue(t *testing.T) {
+	r := listRegistry(t)
+	list := Node{Type: "prop", Settings: map[string]any{"type": "list", "options": []any{"mkv", "mp4"}}}
+	cases := []struct {
+		name    string
+		n       Node
+		val     any
+		wantIs  error
+		wantMsg string
+	}{
+		{name: "pick", n: list, val: []any{"mp4", "mkv"}},
+		{name: "strings", n: list, val: []string{"mkv"}},
+		{name: "empty pick", n: list, val: []any{}, wantIs: ErrEmptyPick, wantMsg: "pick at least one"},
+		{name: "not an option", n: list, val: []any{"avi"}, wantIs: ErrNotAnOption, wantMsg: `"avi" is not one of the options`},
+		{name: "a blank option is no option", val: []any{" "}, wantIs: ErrNotAnOption, wantMsg: `" " is not one of the options`,
+			n: Node{Type: "prop", Settings: map[string]any{"type": "list", "options": []any{"mkv", " "}}}},
+		{name: "wrong type", n: list, val: "mkv", wantMsg: "expected list, got string"},
+		{name: "text property", n: Node{Type: "prop"}, val: "x"},
+		{name: "text property, wrong type", n: Node{Type: "prop"}, val: 3, wantMsg: "expected text, got int"},
+		{name: "unknown type", n: Node{Type: "nope"}, val: "x", wantMsg: `node type "nope" is not a property type`},
+		{name: "not a property", n: Node{Type: "sink"}, val: "x", wantMsg: `node type "sink" is not a property type`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := r.CheckPropertyValue(tc.n, tc.val)
+			if tc.wantMsg == "" {
+				if err != nil {
+					t.Fatalf("err = %v", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != tc.wantMsg {
+				t.Fatalf("err = %v, want %q", err, tc.wantMsg)
+			}
+			if tc.wantIs != nil && !errors.Is(err, tc.wantIs) {
+				t.Fatalf("err = %v, want it to be %v", err, tc.wantIs)
+			}
+		})
+	}
+}
+
+func TestValidateInlineListValue(t *testing.T) {
+	cases := []struct {
+		name string
+		val  any
+		want []string
+	}{
+		{"strings", []string{"a"}, []string{}},
+		{"any of strings", []any{"a"}, []string{}},
+		{"scalar", "a", []string{"/nodes/1/inputs/tags"}},
+		{"mixed", []any{"a", 1}, []string{"/nodes/1/inputs/tags"}},
+	}
+	r := listRegistry(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := Graph{
+				Nodes: []Node{n("s", "src"), nodeWith("k", "sink", nil, map[string]any{"label": "l", "tags": tc.val})},
+				Edges: []Edge{e("e0", "s", "x", "k", "x")},
+			}
+			if got := pointers(r.Validate(g)); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("pointers = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidateOptionalInput(t *testing.T) {
+	r, err := NewRegistry(
+		srcType(),
+		NodeType[items]{ID: "sink", Role: RoleSink, Consume: consume,
+			Inputs:   []Port{stream("x", "x"), {Name: "exts", Type: "list", Optional: true}},
+			Settings: []Setting{{Name: "exts", Kind: KindMultiSelect, Options: []string{"a", "b"}, Required: true}}},
+		PropertyNodeType[items]("prop", "Property", List),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prop := func(id string, settings map[string]any) Node {
+		return nodeWith(id, "prop", settings, nil)
+	}
+	listProp := prop("p", map[string]any{"name": "exts", "options": []any{"a"}})
+	wire := e("e1", "p", "value", "k", "exts")
+	cases := []struct {
+		name     string
+		settings map[string]any
+		inputs   map[string]any
+		props    []Node
+		edges    []Edge
+		want     []Problem
+	}{
+		{name: "unwired uses the setting", settings: map[string]any{"exts": []any{"a"}}},
+		{name: "unwired checks the setting", settings: map[string]any{"exts": []any{"c"}},
+			want: []Problem{{"/nodes/1/settings/exts", `setting "exts": expected a list of values from [a b], got [c]`}}},
+		{name: "unwired requires the setting",
+			want: []Problem{{"/nodes/1/settings/exts", `setting "exts" is required`}}},
+		{name: "inline value", settings: map[string]any{"exts": []any{"a"}}, inputs: map[string]any{"exts": []any{"b"}},
+			want: []Problem{{"/nodes/1/inputs/exts", `optional input "exts" takes no inline value; use the "exts" setting`}}},
+		{name: "wired skips a missing setting", props: []Node{listProp}, edges: []Edge{wire}},
+		{name: "wired skips a bad setting", settings: map[string]any{"exts": []any{"c"}}, props: []Node{listProp}, edges: []Edge{wire}},
+		{name: "wired and inline", settings: map[string]any{"exts": []any{"a"}}, inputs: map[string]any{"exts": []any{"b"}},
+			props: []Node{listProp}, edges: []Edge{wire},
+			want: []Problem{{"/nodes/1/inputs/exts", `optional input "exts" takes no inline value; use the "exts" setting`}}},
+		{name: "two wires", props: []Node{listProp, prop("q", map[string]any{"name": "more", "options": []any{"a"}})},
+			edges: []Edge{wire, e("e2", "q", "value", "k", "exts")},
+			want:  []Problem{{"/edges/2", `value input "exts" has more than one wire`}}},
+		{name: "miswired skips the setting", props: []Node{prop("p", map[string]any{"name": "exts", "type": "text"})},
+			edges: []Edge{wire},
+			want: []Problem{
+				{"/edges/1", "cannot connect text to list"},
+				{"/nodes/2", "property is not connected to anything"},
+			}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := Graph{
+				Nodes: append([]Node{n("s", "src"), nodeWith("k", "sink", tc.settings, tc.inputs)}, tc.props...),
+				Edges: append([]Edge{e("e0", "s", "x", "k", "x")}, tc.edges...),
+			}
+			if got := r.Validate(g); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("problems = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

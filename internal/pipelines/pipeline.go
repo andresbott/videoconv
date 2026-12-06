@@ -55,6 +55,12 @@ type Pipeline struct {
 	UpdatedAt time.Time
 }
 
+// Validation is the answer of Validate for a graph that is not stored.
+type Validation struct {
+	Valid    bool
+	Problems []Problem
+}
+
 // Summary is a pipeline as listed.
 type Summary struct {
 	ID, Name, Description string

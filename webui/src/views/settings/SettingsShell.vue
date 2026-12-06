@@ -22,11 +22,6 @@ import SettingsSidebar from '@/components/settings/SettingsSidebar.vue'
 </template>
 
 <style scoped>
-.settings-page {
-    max-width: 60rem;
-    margin: 0 auto;
-}
-
 .settings-head {
     margin-bottom: 1.5rem;
     padding-bottom: 1rem;

@@ -25,6 +25,7 @@ type PipelinesService interface {
 	Delete(ctx context.Context, id string) error
 	SetDefaults(ctx context.Context, id string, values map[string]any) error
 	GetPreview(ctx context.Context, pipelineID, runID string) (pipelines.Preview, error)
+	Validate(doc pipelines.Document) (pipelines.Validation, error)
 	Catalogue() []pipelines.NodeType
 }
 
@@ -67,6 +68,17 @@ type pipelineRequest struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	Graph       *graphDocument `json:"graph"`
+}
+
+// pipelineValidationRequest is schema PipelineValidationInput.
+type pipelineValidationRequest struct {
+	Graph *graphDocument `json:"graph"`
+}
+
+// pipelineValidationResponse is schema PipelineValidation.
+type pipelineValidationResponse struct {
+	Valid    bool           `json:"valid"`
+	Problems []graphProblem `json:"problems"`
 }
 
 // graphDocument is schema Graph.
@@ -162,6 +174,8 @@ type nodePortResponse struct {
 	Label  string `json:"label"`
 	Type   string `json:"type"`
 	Stream bool   `json:"stream"`
+	// Optional is sent only when true, so the ports of older catalogues read the same.
+	Optional bool `json:"optional,omitempty"`
 }
 
 type nodeSettingResponse struct {
@@ -183,22 +197,26 @@ func (req pipelineRequest) toInput() pipelines.Input {
 		in.Graph = pipelines.Document{Version: pipelines.DocVersion}
 		return in
 	}
-	doc := pipelines.Document{Version: req.Graph.Version}
-	for _, n := range req.Graph.Nodes {
+	in.Graph = req.Graph.toDocument()
+	return in
+}
+
+func (g graphDocument) toDocument() pipelines.Document {
+	doc := pipelines.Document{Version: g.Version}
+	for _, n := range g.Nodes {
 		doc.Nodes = append(doc.Nodes, pipelines.DocNode{
 			ID: n.ID, Type: n.Type, Position: pipelines.Position{X: n.Position.X, Y: n.Position.Y},
 			Settings: n.Settings, Inputs: n.Inputs,
 		})
 	}
-	for _, e := range req.Graph.Edges {
+	for _, e := range g.Edges {
 		doc.Edges = append(doc.Edges, pipelines.DocEdge{
 			ID:   e.ID,
 			From: pipelines.PortRef{Node: e.From.Node, Port: e.From.Port},
 			To:   pipelines.PortRef{Node: e.To.Node, Port: e.To.Port},
 		})
 	}
-	in.Graph = doc
-	return in
+	return doc
 }
 
 func toGraphDocument(doc pipelines.Document) graphDocument {
@@ -230,14 +248,18 @@ func toGraphDocument(doc pipelines.Document) graphDocument {
 	return g
 }
 
-func toPipelineResponse(p pipelines.Pipeline) pipelineResponse {
-	problems := make([]graphProblem, 0, len(p.Problems))
-	for _, pr := range p.Problems {
-		problems = append(problems, graphProblem{Pointer: pr.Pointer, Detail: pr.Msg})
+func toGraphProblems(probs []pipelines.Problem) []graphProblem {
+	out := make([]graphProblem, 0, len(probs))
+	for _, pr := range probs {
+		out = append(out, graphProblem{Pointer: pr.Pointer, Detail: pr.Msg})
 	}
+	return out
+}
+
+func toPipelineResponse(p pipelines.Pipeline) pipelineResponse {
 	return pipelineResponse{
 		ID: p.ID, Name: p.Name, Description: p.Description, Graph: toGraphDocument(p.Graph),
-		Valid: p.Valid, Problems: problems, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+		Valid: p.Valid, Problems: toGraphProblems(p.Problems), CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 	}
 }
 
@@ -264,7 +286,8 @@ func (h *PipelinesHandler) withLastRun(ctx context.Context, p pipelines.Pipeline
 func toNodePorts(ports []fg.Port) []nodePortResponse {
 	out := make([]nodePortResponse, 0, len(ports))
 	for _, p := range ports {
-		out = append(out, nodePortResponse{Name: p.Name, Label: p.Label, Type: p.Type, Stream: p.Stream})
+		out = append(out, nodePortResponse{Name: p.Name, Label: p.Label, Type: p.Type, Stream: p.Stream,
+			Optional: p.Optional})
 	}
 	return out
 }
@@ -345,8 +368,7 @@ func (h *PipelinesHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Graph == nil {
-		h.Problems.WriteValidation(w, r, "invalid pipeline: graph: graph is required",
-			problemjson.FieldError{Pointer: "/graph", Detail: "graph is required"})
+		h.writeGraphRequired(w, r)
 		return
 	}
 	p, err := h.Pipelines.Update(r.Context(), mux.Vars(r)["pipelineId"], req.toInput())
@@ -582,6 +604,32 @@ func (h *PipelinesHandler) DeleteSchedule(w http.ResponseWriter, r *http.Request
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// writeGraphRequired answers the 422 of a body without a graph.
+func (h *PipelinesHandler) writeGraphRequired(w http.ResponseWriter, r *http.Request) {
+	h.Problems.WriteValidation(w, r, "invalid pipeline: graph: graph is required",
+		problemjson.FieldError{Pointer: "/graph", Detail: "graph is required"})
+}
+
+// Validate handles POST /pipeline-validations: the validity and problems of a
+// graph, which is not stored.
+func (h *PipelinesHandler) Validate(w http.ResponseWriter, r *http.Request) {
+	var req pipelineValidationRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.Problems.Write(w, r, http.StatusBadRequest, SlugBadRequest, err.Error())
+		return
+	}
+	if req.Graph == nil {
+		h.writeGraphRequired(w, r)
+		return
+	}
+	v, err := h.Pipelines.Validate(req.Graph.toDocument())
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, pipelineValidationResponse{Valid: v.Valid, Problems: toGraphProblems(v.Problems)})
 }
 
 // NodeTypes handles GET /pipeline-node-types.

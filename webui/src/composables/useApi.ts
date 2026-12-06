@@ -30,9 +30,11 @@ import {
     updateJobSchedule,
     updatePipeline,
     updatePipelineSchedule,
-    updateProfile
+    updateProfile,
+    validatePipelineGraph
 } from '@/lib/api/api'
 import type {
+    Graph,
     JobSchedule,
     JobScheduleInput,
     JobSchedulePatch,
@@ -43,6 +45,7 @@ import type {
 } from '@/lib/api/types'
 import { apiErrorStatus } from '@/lib/apiError'
 import { hasActiveRuns, isActiveStatus } from '@/lib/jobs'
+import { withoutPositions } from '@/lib/pipelines'
 
 // How often the runs are refetched while one is active, and a run's open log.
 const JOB_RUNS_POLL_MS = 1000
@@ -73,6 +76,9 @@ export const queryKeys = {
     // pipeline's exact invalidations leave it alone.
     pipelinePreview: (id: string, runId: string) => ['pipelines', id, 'previews', runId] as const,
     nodeTypes: ['pipeline-node-types'] as const,
+    // The validity of an unsaved graph, keyed by the graph (without positions);
+    // outside 'pipelines', so no pipeline change refetches it.
+    pipelineValidation: (graph: Graph | null) => ['pipeline-validations', graph] as const,
     // The server's folders, by path and whether dot-folders are included.
     directories: (path: string, hidden: boolean) => ['fs', 'directories', path, hidden] as const
 }
@@ -303,6 +309,30 @@ export function useNodeTypes() {
         queryKey: queryKeys.nodeTypes,
         queryFn: listNodeTypes,
         staleTime: Infinity
+    })
+}
+
+// The validity of an unsaved graph (POST /pipeline-validations, which stores
+// nothing), with the graph that was sent, so its problems are read against
+// that graph. Keyed by the graph without node positions (withoutPositions),
+// which is also what is sent: a node move alone asks nothing, and an answer
+// for a graph the caller has moved on from lands under that graph's key and
+// never shows for the newer one. Never stale (the catalogue is fixed for the
+// life of the server), never retried; an undefined graph asks nothing.
+export function usePipelineValidation(graph: MaybeRefOrGetter<Graph | undefined>) {
+    const sent = computed(() => {
+        const g = toValue(graph)
+        return g ? withoutPositions(g) : null
+    })
+    return useQuery({
+        queryKey: computed(() => queryKeys.pipelineValidation(sent.value)),
+        queryFn: async ({ queryKey: [, g], signal }) => {
+            if (!g) throw new Error('no graph to validate')
+            return { graph: g, ...(await validatePipelineGraph(g, signal)) }
+        },
+        enabled: computed(() => sent.value !== null),
+        staleTime: Infinity,
+        retry: false
     })
 }
 

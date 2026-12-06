@@ -47,11 +47,17 @@ describe('App', () => {
     it('gives a fullWidth route the whole area under the bar and the whole bar', async () => {
         const w = await mountWithApp(App)
         expect(w.find('.main-content').classes()).not.toContain('full-width')
-        expect(w.find('.topbar-inner').classes()).not.toContain('full-width')
+        expect(w.find('header.topbar').classes()).not.toContain('full-width')
         await w.vm.$router.push('/pipelines/a1/edit')
         await flushPromises()
         expect(w.find('.main-content').classes()).toContain('full-width')
-        expect(w.find('.topbar-inner').classes()).toContain('full-width')
+        // On the bar itself, which then takes the editor panels' side padding.
+        expect(w.find('header.topbar').classes()).toContain('full-width')
+
+        await w.vm.$router.push('/settings/jobs')
+        await flushPromises()
+        expect(w.find('.main-content').classes()).not.toContain('full-width')
+        expect(w.find('header.topbar').classes()).not.toContain('full-width')
     })
 
     it('has an empty context region in the bar, between the brand and the actions', async () => {

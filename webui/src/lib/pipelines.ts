@@ -127,11 +127,22 @@ export function fromFlow(nodes: FlowNode[], edges: FlowEdge[]): Graph {
     }
 }
 
+/**
+ * g with every node at 0,0. Positions change nothing the server checks, so a
+ * validation is keyed and sent without them: a node move alone asks nothing.
+ */
+export function withoutPositions(g: Graph): Graph {
+    return { ...g, nodes: g.nodes.map((n) => ({ ...n, position: { x: 0, y: 0 } })) }
+}
+
 /** The setting of a property node that chooses the type of its value. */
 export const PROPERTY_TYPE_SETTING = 'type'
 
+/** The setting of a list property that holds its choices; other types ignore it. */
+export const PROPERTY_OPTIONS_SETTING = 'options'
+
 /** The value types a property can have, as the server names them. */
-export const VALUE_TYPES = ['text', 'number', 'bool', 'path'] as const
+export const VALUE_TYPES = ['text', 'number', 'bool', 'path', 'list'] as const
 export type ValueType = (typeof VALUE_TYPES)[number]
 
 /** How a value type is shown to the user. */
@@ -139,7 +150,8 @@ export const VALUE_TYPE_LABELS: Record<ValueType, string> = {
     text: 'Text',
     number: 'Number',
     bool: 'Toggle',
-    path: 'Folder'
+    path: 'Folder',
+    list: 'List'
 }
 
 function isValueType(v: unknown): v is ValueType {
@@ -166,16 +178,41 @@ export function outputsOf(t: NodeType, settings: Record<string, unknown>): NodeP
     return t.outputs.map((p) => (p.stream ? p : { ...p, type: vt }))
 }
 
-/** Whether v is a value of type vt. */
+/** Whether v is a value of type vt; for a list, any list of strings (even empty). */
 export function acceptsValue(vt: ValueType, v: unknown): boolean {
     switch (vt) {
         case 'number':
             return typeof v === 'number'
         case 'bool':
             return typeof v === 'boolean'
+        case 'list':
+            return Array.isArray(v) && v.every((x) => typeof x === 'string')
         default:
             return typeof v === 'string'
     }
+}
+
+/**
+ * The options of a list property: the strings of its "options" setting as
+ * stored (the server compares a pick with them exactly), without blank or
+ * repeated ones.
+ */
+export function propertyOptions(settings: Record<string, unknown>): string[] {
+    const raw = settings[PROPERTY_OPTIONS_SETTING]
+    if (!Array.isArray(raw)) return []
+    const out: string[] = []
+    for (const o of raw) {
+        if (typeof o === 'string' && o.trim() !== '' && !out.includes(o)) out.push(o)
+    }
+    return out
+}
+
+/** Whether v is a value of the property: of its type, and for a list a non-empty pick of options. */
+function fitsProperty(vt: ValueType, options: string[], v: unknown): boolean {
+    if (!acceptsValue(vt, v)) return false
+    if (vt !== 'list') return true
+    const picked = v as string[]
+    return picked.length > 0 && picked.every((x) => options.includes(x))
 }
 
 /** The base of a new property's name: its label's words without "property" ("folder"). */
@@ -334,10 +371,16 @@ export function groupByCategory(types: NodeType[]): { category: string; types: N
 export interface PipelineProperty {
     name: string
     type: ValueType
+    /** The choices of a list property (propertyOptions); absent for other types. */
+    options?: string[]
     default?: unknown
 }
 
-/** The properties of a graph, in node order; a node without a name is skipped. */
+/**
+ * The properties of a graph, in node order; a node without a name is skipped.
+ * A default that is not a value of the property (the wrong type, or for a list
+ * not a non-empty pick of its options) is left out, as if missing.
+ */
 export function propertiesOf(g: Graph, types: NodeType[]): PipelineProperty[] {
     const out: PipelineProperty[] = []
     for (const n of g.nodes) {
@@ -345,17 +388,30 @@ export function propertiesOf(g: Graph, types: NodeType[]): PipelineProperty[] {
         const name = n.settings.name
         if (!t || t.role !== 'property' || typeof name !== 'string' || name === '') continue
         const type = propertyType(t, n.settings)
+        const options = type === 'list' ? propertyOptions(n.settings) : []
+        const prop: PipelineProperty = type === 'list' ? { name, type, options } : { name, type }
         const def = n.settings.default
-        out.push(acceptsValue(type, def) ? { name, type, default: def } : { name, type })
+        out.push(fitsProperty(type, options, def) ? { ...prop, default: def } : prop)
     }
     return out
+}
+
+/**
+ * Whether two property values are the same: lists item by item (a refetch
+ * answers an equal default as a new array), anything else with ===.
+ */
+export function sameValue(a: unknown, b: unknown): boolean {
+    if (Array.isArray(a) && Array.isArray(b))
+        return a.length === b.length && a.every((x, i) => x === b[i])
+    return a === b
 }
 
 /**
  * What makes a scheduled run of the pipeline fail, as the schedule dialog
  * warns about it: a fire runs with the saved values only, so an invalid
  * pipeline fails, and so does one with a property whose default is missing or
- * does not fit its type (each with its own message). Schedules can still be
+ * does not fit its type (each with its own message; a list's saved pick that is
+ * empty or not among its options is worded like the server's check). Schedules can still be
  * added; fixing these later makes the next fire succeed.
  */
 export function scheduleWarnings(
@@ -372,13 +428,22 @@ export function scheduleWarnings(
                 n.settings.name === prop.name &&
                 types.find((t) => t.id === n.type)?.role === 'property'
         )
-        if (node?.settings.default !== undefined)
-            out.push(
-                `${prop.name} has a saved value of the wrong type; scheduled runs will fail until it is fixed.`
-            )
-        else out.push(`${prop.name} has no saved value; scheduled runs will fail until it has one.`)
+        const saved = node?.settings.default
+        if (saved === undefined)
+            out.push(`${prop.name} has no saved value; scheduled runs will fail until it has one.`)
+        else out.push(savedValueWarning(prop, saved))
     }
     return out
+}
+
+/** The schedule warning for a saved value that does not fit the property, worded like the server's check. */
+function savedValueWarning(prop: PipelineProperty, saved: unknown): string {
+    if (prop.type === 'list' && acceptsValue('list', saved)) {
+        if ((saved as string[]).length === 0)
+            return `${prop.name} has a saved value with nothing picked; scheduled runs will fail until at least one is picked.`
+        return `${prop.name} has a saved value that is not one of the options: ${(prop.options ?? []).join(', ')}; scheduled runs will fail until it is fixed.`
+    }
+    return `${prop.name} has a saved value of the wrong type; scheduled runs will fail until it is fixed.`
 }
 
 const RUN_ERROR_PREFIX = 'properties/'
@@ -445,25 +510,46 @@ export interface NodeField {
 }
 
 /**
+ * Whether the node form shows setting s: a property's options only for a list,
+ * and no setting an optional input shadows while that input is wired (the
+ * wired value replaces it).
+ */
+export function showsSetting(
+    t: NodeType,
+    settings: Record<string, unknown>,
+    s: NodeSetting,
+    wired: string[]
+): boolean {
+    if (t.role === 'property' && s.name === PROPERTY_OPTIONS_SETTING)
+        return propertyType(t, settings) === 'list'
+    return !t.inputs.some((p) => p.optional && p.name === s.name && wired.includes(p.name))
+}
+
+/**
  * The read-only view of a node: each setting (an optional one with no value
  * shows its default, a required one shows as missing), a property's type by its
  * label, then each value input with its inline value or the wire it gets it from.
+ * Like the edit form, it shows a property's options only for a list; an
+ * optional input shows only while wired, and hides the setting it shadows.
  */
 export function nodeFields(
     t: NodeType,
     data: FlowNode['data'],
     wiredFrom: Record<string, string> = {}
 ): NodeField[] {
-    const out: NodeField[] = t.settings.map((s: NodeSetting) => {
-        const v = data.settings[s.name] ?? (s.required ? undefined : s.default)
-        if (t.role === 'property' && s.name === PROPERTY_TYPE_SETTING) {
-            return { label: s.label, value: VALUE_TYPE_LABELS[propertyType(t, data.settings)] }
-        }
-        return { label: s.label, value: displayValue(v) }
-    })
+    const wired = Object.keys(wiredFrom)
+    const out: NodeField[] = t.settings
+        .filter((s) => showsSetting(t, data.settings, s, wired))
+        .map((s: NodeSetting) => {
+            const v = data.settings[s.name] ?? (s.required ? undefined : s.default)
+            if (t.role === 'property' && s.name === PROPERTY_TYPE_SETTING) {
+                return { label: s.label, value: VALUE_TYPE_LABELS[propertyType(t, data.settings)] }
+            }
+            return { label: s.label, value: displayValue(v) }
+        })
     for (const p of t.inputs) {
-        if (p.stream) continue
         const from = wiredFrom[p.name]
+        if (p.stream || (p.optional && !from)) continue
         out.push({ label: p.label, value: from ? `← ${from}` : displayValue(data.inputs[p.name]) })
     }
     return out

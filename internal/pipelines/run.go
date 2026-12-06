@@ -106,9 +106,11 @@ func runEnv(ctx context.Context, env *execEnv, doc Document, props map[string]an
 // CheckProperties fails with a *ValidationError, one field
 // "properties/<name>" per property sorted by name, when a property would have
 // no value in a run with props (props has no value for it and one of its
-// nodes no default) or props has a value of the wrong type for it, checked as
-// for a default. A null in props is no value and hides the default, as in the
-// run itself. Names in props that no property has are ignored.
+// nodes no default) or the value it would get is not usable for it: a value
+// in props, else each node's stored default, checked as for a default (so an
+// empty list is "pick at least one"). A null in props is no value and hides
+// the default, as in the run itself. Names in props that no property has are
+// ignored.
 func (p Pipeline) CheckProperties(props map[string]any) error {
 	reg, err := newRegistry(newExecEnv(false))
 	if err != nil {
@@ -125,12 +127,27 @@ func (p Pipeline) CheckProperties(props map[string]any) error {
 		}
 		if missingValue(p.Graph, byName[name], props, name) {
 			errs.add(propertyField(name), "a value is required: the request has none and the property no default")
+			continue
+		}
+		if msg := defaultProblem(reg, p.Graph, byName[name]); msg != "" {
+			errs.add(propertyField(name), msg)
 		}
 	}
 	if len(errs) > 0 {
 		return &ValidationError{Errors: errs}
 	}
 	return nil
+}
+
+// defaultProblem returns why the stored default of one of the property nodes
+// at indexes nodes cannot be a run's value, or "" when all can.
+func defaultProblem(reg *fg.Registry[video], doc Document, nodes []int) string {
+	for _, i := range nodes {
+		if msg := checkDefault(reg, doc, []int{i}, doc.Nodes[i].Settings[defaultSetting]); msg != "" {
+			return msg
+		}
+	}
+	return ""
 }
 
 // missingValue reports whether the property name, on the nodes at indexes

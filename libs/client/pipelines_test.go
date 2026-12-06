@@ -22,7 +22,12 @@ const pipelineJSON = `{"id":"pl1","name":"Main","description":"d","valid":false,
 const nodeTypesJSON = `{"items":[{"id":"mock.reencode","label":"Re-encode","category":"Video","role":"transform",` +
 	`"inputs":[{"name":"in","label":"In","type":"file","stream":true}],` +
 	`"outputs":[{"name":"out","label":"Out","type":"file","stream":true}],` +
-	`"settings":[{"name":"quality","label":"Quality","kind":"select","options":["high","low"],"default":"high","required":false}]}]}`
+	`"settings":[{"name":"quality","label":"Quality","kind":"select","options":["high","low"],"default":"high","required":false}]},` +
+	`{"id":"mock.load_folder","label":"Load videos from folder","category":"Sources","role":"source",` +
+	`"inputs":[{"name":"folder","label":"Folder","type":"path","stream":false},` +
+	`{"name":"extensions","label":"Extensions","type":"list","stream":false,"optional":true}],` +
+	`"outputs":[{"name":"files","label":"Files","type":"file","stream":true}],` +
+	`"settings":[{"name":"extensions","label":"Extensions","kind":"multiSelect","options":["mkv","mp4"],"default":["mkv","mp4"],"required":true}]}]}`
 
 // pipelinesServer answers the pipelines paths with canned responses and
 // records the last request body.
@@ -83,6 +88,12 @@ func pipelinesServer(t *testing.T, body *string) http.Handler {
 			writeProblem(w, http.StatusNotFound, "not_found", "pipeline schedule a/b not found")
 		case "GET /api/v0/pipeline-node-types":
 			writeJSON(w, http.StatusOK, nodeTypesJSON)
+		case "POST /api/v0/pipeline-validations":
+			if strings.Contains(*body, `"version":2`) {
+				writeProblem(w, http.StatusUnprocessableEntity, "validation_error", "invalid pipeline")
+				return
+			}
+			writeJSON(w, http.StatusOK, `{"valid":false,"problems":[{"pointer":"/graph/nodes/0/settings/quality","detail":"must be one of high, low"}]}`)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.EscapedPath())
 			http.NotFound(w, r)
@@ -168,10 +179,33 @@ func TestPipelines(t *testing.T) {
 		t.Errorf("bad defaults: got %v, want ErrValidation", err)
 	}
 
+	if err := c.SetPipelineDefaults(ctx, "pl1", map[string]any{"exts": []string{"mkv", "mp4"}}); err != nil ||
+		body != `{"properties":{"exts":["mkv","mp4"]}}` {
+		t.Errorf("set a list default: %v; body %s", err, body)
+	}
+	if _, _, err := c.RunPipeline(ctx, "pl1", map[string]any{"exts": []string{"mkv"}}); err != nil ||
+		body != `{"properties":{"exts":["mkv"]}}` {
+		t.Errorf("run with a list value: %v; body %s", err, body)
+	}
+
 	types, err := c.PipelineNodeTypes(ctx)
-	if err != nil || len(types) != 1 || types[0].Role != "transform" || !types[0].Inputs[0].Stream ||
-		types[0].Settings[0].Options[1] != "low" || types[0].Settings[0].Default != "high" {
+	if err != nil || len(types) != 2 || types[0].Role != "transform" || !types[0].Inputs[0].Stream ||
+		types[0].Inputs[0].Optional || types[0].Settings[0].Options[1] != "low" || types[0].Settings[0].Default != "high" {
 		t.Errorf("node types: got %+v, %v", types, err)
+	}
+	if in := types[1].Inputs; len(in) != 2 || in[0].Optional || !in[1].Optional || in[1].Type != "list" {
+		t.Errorf("load folder inputs: got %+v, want extensions optional and folder not", in)
+	}
+
+	v, err := c.ValidatePipelineGraph(ctx, Graph{Version: 1})
+	if err != nil || v.Valid || len(v.Problems) != 1 || v.Problems[0].Pointer != "/graph/nodes/0/settings/quality" {
+		t.Errorf("validate: got %+v, %v", v, err)
+	}
+	if body != `{"graph":{"version":1,"nodes":[],"edges":[]}}` {
+		t.Errorf("validate body: %s", body)
+	}
+	if _, err := c.ValidatePipelineGraph(ctx, Graph{Version: 2}); !errors.Is(err, ErrValidation) {
+		t.Errorf("validate version 2: got %v, want ErrValidation", err)
 	}
 }
 

@@ -3,6 +3,8 @@ package flowgraph
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 )
 
 // Registry holds the node types a graph may use.
@@ -15,10 +17,24 @@ type Registry[T any] struct {
 // of its value.
 const PropertyTypeSetting = "type"
 
+// PropertyOptionsSetting is the setting of a property node that holds the
+// choices of a list property; other types ignore it.
+const PropertyOptionsSetting = "options"
+
+// The reasons a list property's value is refused, beside a wrong type; see
+// Registry.CheckPropertyValue.
+var (
+	// ErrEmptyPick is an empty list: a list property needs at least one pick.
+	ErrEmptyPick = errors.New("pick at least one")
+	// ErrNotAnOption is an item that is not one of the property's options.
+	ErrNotAnOption = errors.New("not one of the options")
+)
+
 // PropertyNodeType returns a property node type: a named, user-set value that
 // can be wired into value inputs. It has the settings "name" (required),
-// "type" (one of the ValueTypes, vt when unset) and "default" (a value of the
-// node's type), and one value output "value" whose type is the node's type.
+// "type" (one of the ValueTypes, vt when unset), "options" (the choices of a
+// list property, ignored by other types) and "default" (a value of the node's
+// type), and one value output "value" whose type is the node's type.
 func PropertyNodeType[T any](id, label string, vt ValueType) NodeType[T] {
 	return NodeType[T]{
 		ID:       id,
@@ -29,7 +45,8 @@ func PropertyNodeType[T any](id, label string, vt ValueType) NodeType[T] {
 		Settings: []Setting{
 			{Name: "name", Label: "Name", Kind: KindText, Required: true},
 			{Name: PropertyTypeSetting, Label: "Type", Kind: KindSelect,
-				Options: []string{string(Text), string(Number), string(Bool), string(Path)}, Default: string(vt)},
+				Options: []string{string(Text), string(Number), string(Bool), string(Path), string(List)}, Default: string(vt)},
+			{Name: PropertyOptionsSetting, Label: "Options", Kind: KindTextList},
 			{Name: "default", Label: "Default", Kind: KindValue},
 		},
 	}
@@ -51,6 +68,31 @@ func propertyType[T any](t NodeType[T], n Node) ValueType {
 		return ValueType(t.Outputs[0].Type)
 	}
 	return Text
+}
+
+// checkPropertyValue returns why val cannot be the value of the property node
+// n of type t, or nil when it can: it must be of n's value type, and for a
+// list a non-empty pick of n's non-blank options (ErrEmptyPick, ErrNotAnOption).
+func checkPropertyValue[T any](t NodeType[T], n Node, val any) error {
+	vt := propertyType(t, n)
+	if !vt.Accepts(val) {
+		return fmt.Errorf("expected %s, got %T", vt, val)
+	}
+	if vt != List {
+		return nil
+	}
+	items, _ := textItems(val)
+	if len(items) == 0 {
+		return ErrEmptyPick
+	}
+	options, _ := textItems(n.Settings[PropertyOptionsSetting])
+	for _, item := range items {
+		// A blank option is no option, so a blank item matches none.
+		if strings.TrimSpace(item) == "" || !slices.Contains(options, item) {
+			return fmt.Errorf("%q is %w", item, ErrNotAnOption)
+		}
+	}
+	return nil
 }
 
 // NewRegistry validates the given types and returns a registry of them.
@@ -94,6 +136,20 @@ func (r *Registry[T]) PropertyType(n Node) (vt ValueType, ok bool) {
 	return propertyType(t, n), true
 }
 
+// CheckPropertyValue returns why val cannot be the value (a default or a
+// run's value) of the property node n, or nil when it can. A value must be of
+// n's value type; a list value must also hold at least one item
+// (ErrEmptyPick) and only items of n's options setting, where a blank option
+// counts as none (ErrNotAnOption). An
+// unknown or non-property n.Type is an error too.
+func (r *Registry[T]) CheckPropertyValue(n Node, val any) error {
+	t, ok := r.Type(n.Type)
+	if !ok || t.Role != RoleProperty {
+		return fmt.Errorf("node type %q is not a property type", n.Type)
+	}
+	return checkPropertyValue(t, n, val)
+}
+
 func checkType[T any](t NodeType[T]) error {
 	if t.ID == "" {
 		return errors.New("empty id")
@@ -104,7 +160,10 @@ func checkType[T any](t NodeType[T]) error {
 	if err := checkStreams(t); err != nil {
 		return err
 	}
-	return checkValuePorts(t)
+	if err := checkValuePorts(t); err != nil {
+		return err
+	}
+	return checkOptional(t)
 }
 
 func checkRole[T any](t NodeType[T]) error {
@@ -157,6 +216,43 @@ func checkValuePorts[T any](t NodeType[T]) error {
 	for _, p := range append(append([]Port(nil), t.Inputs...), t.Outputs...) {
 		if !p.Stream && !ValueType(p.Type).valid() {
 			return fmt.Errorf("value port %q has invalid type %q", p.Name, p.Type)
+		}
+	}
+	return nil
+}
+
+// shadowKinds lists, by value type, the setting kinds an optional input of
+// that type may shadow: the kinds whose values the type accepts.
+var shadowKinds = map[ValueType][]SettingKind{
+	Text:   {KindText, KindSelect},
+	Path:   {KindPath},
+	Number: {KindNumber},
+	Bool:   {KindBool},
+	List:   {KindTextList, KindMultiSelect},
+}
+
+// checkOptional checks the optional ports of t: only value inputs may be
+// optional, each one over a setting of the same name whose kind holds the
+// port's type. It runs after checkValuePorts, so the port types are valid.
+func checkOptional[T any](t NodeType[T]) error {
+	for _, p := range t.Outputs {
+		if p.Optional {
+			return fmt.Errorf("output %q cannot be optional", p.Name)
+		}
+	}
+	for _, p := range t.Inputs {
+		if !p.Optional {
+			continue
+		}
+		if p.Stream {
+			return fmt.Errorf("stream input %q cannot be optional", p.Name)
+		}
+		i := slices.IndexFunc(t.Settings, func(s Setting) bool { return s.Name == p.Name })
+		if i < 0 {
+			return fmt.Errorf("optional input %q has no setting of the same name", p.Name)
+		}
+		if kind := t.Settings[i].Kind; !slices.Contains(shadowKinds[ValueType(p.Type)], kind) {
+			return fmt.Errorf("optional input %q of type %s cannot shadow a %s setting", p.Name, p.Type, kind)
 		}
 	}
 	return nil

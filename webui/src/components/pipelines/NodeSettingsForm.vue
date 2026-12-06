@@ -2,25 +2,30 @@
 import { computed, reactive, ref, watch } from 'vue'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
-import MultiSelect from 'primevue/multiselect'
 import Select from 'primevue/select'
 import Textarea from 'primevue/textarea'
 import ToggleSwitch from 'primevue/toggleswitch'
 import FolderPickerDialog from '@/components/files/FolderPickerDialog.vue'
 import PathInput from '@/components/files/PathInput.vue'
+import MultiSelectAll from '@/components/forms/MultiSelectAll.vue'
 import type { NodePort, NodeSetting, NodeType } from '@/lib/api/types'
 import {
     acceptsValue,
+    PROPERTY_OPTIONS_SETTING,
     PROPERTY_TYPE_SETTING,
+    propertyOptions,
     propertyType,
+    showsSetting,
     VALUE_TYPE_LABELS,
     VALUE_TYPES
 } from '@/lib/pipelines'
 
 // A node's settings and the values of its unwired value inputs: a form
 // generated from its type's schema by kind. A `value` setting (a property's
-// default) takes the kind of the property's type. An emptied optional field
-// drops the setting (undefined).
+// default) takes the kind of the property's type; a list property also shows
+// its options, and its default is a pick of them. An emptied optional field
+// drops the setting (undefined). An optional input has no field: its value is
+// the setting of the same name, which is hidden while the input is wired.
 const props = defineProps<{
     nodeId: string
     nodeType: NodeType
@@ -45,17 +50,39 @@ function kindOf(s: NodeSetting) {
     return s.kind === 'value' ? valueType.value : s.kind
 }
 
-const isTypeSetting = (s: NodeSetting) =>
-    props.nodeType.role === 'property' && s.name === PROPERTY_TYPE_SETTING
+const isProperty = computed(() => props.nodeType.role === 'property')
+
+const isTypeSetting = (s: NodeSetting) => isProperty.value && s.name === PROPERTY_TYPE_SETTING
+
+const isOptionsSetting = (s: NodeSetting) => isProperty.value && s.name === PROPERTY_OPTIONS_SETTING
+
+const shownSettings = computed(() =>
+    props.nodeType.settings.filter((s) =>
+        showsSetting(props.nodeType, props.settings, s, props.wired ?? [])
+    )
+)
 
 const TYPE_OPTIONS = VALUE_TYPES.map((v) => ({ label: VALUE_TYPE_LABELS[v], value: v }))
 
-// Changing a property's type drops a default the new type cannot hold.
+// Changing a property's type drops a default the new type cannot hold, and
+// leaving list drops the options, which no other type uses.
 function setType(v: string) {
     emit('update', PROPERTY_TYPE_SETTING, v)
     const def = props.settings.default
     const vt = VALUE_TYPES.find((x) => x === v)
     if (def !== undefined && vt && !acceptsValue(vt, def)) emit('update', 'default', undefined)
+    if (v !== 'list' && props.settings[PROPERTY_OPTIONS_SETTING] !== undefined)
+        emit('update', PROPERTY_OPTIONS_SETTING, undefined)
+}
+
+// The options of a list property, which its default picks from.
+const listOptions = computed(() => propertyOptions(props.settings))
+
+// A list default is stored in the order of the options; an emptied one is
+// dropped, as a default is optional.
+function setListDefault(name: string, picked: string[] | null | undefined) {
+    const value = listOptions.value.filter((o) => (picked ?? []).includes(o))
+    emit('update', name, value.length ? value : undefined)
 }
 
 // A textList is edited as one value per line. The text is kept as typed, so a
@@ -67,6 +94,12 @@ function parseList(text: string) {
         .split('\n')
         .map((l) => l.trim())
         .filter((l) => l !== '')
+}
+
+// A property's options also drop repeats.
+function parseSetting(s: NodeSetting, text: string) {
+    const items = parseList(text)
+    return isOptionsSetting(s) ? [...new Set(items)] : items
 }
 
 function asList(v: unknown): string[] {
@@ -82,7 +115,10 @@ watch(
             if (s.kind !== 'textList') continue
             const value = asList(settings[s.name])
             const draft = lists[s.name]
-            if (draft === undefined || JSON.stringify(parseList(draft)) !== JSON.stringify(value)) {
+            if (
+                draft === undefined ||
+                JSON.stringify(parseSetting(s, draft)) !== JSON.stringify(value)
+            ) {
                 lists[s.name] = value.join('\n')
             }
         }
@@ -92,7 +128,23 @@ watch(
 
 function setList(s: NodeSetting, text: string) {
     lists[s.name] = text
-    emit('update', s.name, parseList(text))
+    emit('update', s.name, parseSetting(s, text))
+}
+
+// When a textList field blurs (its change event). Only the options use it, so
+// retyping an option does not lose its pick; a click on Apply blurs the field
+// first, so the default is trimmed before it is applied.
+function blurList(s: NodeSetting) {
+    if (isOptionsSetting(s)) pruneDefault(parseSetting(s, lists[s.name] ?? ''))
+}
+
+// A list property's default keeps only the picks still among its options.
+function pruneDefault(options: string[]) {
+    const def = props.settings.default
+    if (!Array.isArray(def)) return
+    const kept = options.filter((o) => def.includes(o))
+    if (kept.length === def.length) return
+    emit('update', 'default', kept.length ? kept : undefined)
 }
 
 // A multiSelect is stored in the order of its options, whatever the click order.
@@ -138,8 +190,11 @@ function num(s: NodeSetting) {
 
 // --- Value inputs without a wire ---
 
+// An optional input never has a field: its setting is its value.
 const valueInputs = computed(() =>
-    props.nodeType.inputs.filter((p) => !p.stream && !(props.wired ?? []).includes(p.name))
+    props.nodeType.inputs.filter(
+        (p) => !p.stream && !p.optional && !(props.wired ?? []).includes(p.name)
+    )
 )
 
 function inputText(p: NodePort) {
@@ -188,7 +243,7 @@ function pickFolder(path: string) {
 
 <template>
     <form class="fields" data-test="node-settings-form" @submit.prevent>
-        <div v-for="s in nodeType.settings" :key="s.name" class="field">
+        <div v-for="s in shownSettings" :key="s.name" class="field">
             <label :for="`setting-${s.name}`">
                 {{ s.label }}<span v-if="s.required" class="required" aria-hidden="true">*</span>
             </label>
@@ -238,7 +293,7 @@ function pickFolder(path: string) {
                 fluid
                 @update:model-value="emit('update', s.name, $event)"
             />
-            <MultiSelect
+            <MultiSelectAll
                 v-else-if="kindOf(s) === 'multiSelect'"
                 :input-id="`setting-${s.name}`"
                 :model-value="asList(settings[s.name])"
@@ -249,6 +304,17 @@ function pickFolder(path: string) {
                 fluid
                 @update:model-value="setPicked(s, $event)"
             />
+            <MultiSelectAll
+                v-else-if="kindOf(s) === 'list'"
+                :input-id="`setting-${s.name}`"
+                :model-value="asList(settings[s.name])"
+                :options="listOptions"
+                placeholder="Choose the default"
+                display="chip"
+                :data-test="`setting-${s.name}`"
+                fluid
+                @update:model-value="setListDefault(s.name, $event)"
+            />
             <Textarea
                 v-else-if="kindOf(s) === 'textList'"
                 :id="`setting-${s.name}`"
@@ -258,6 +324,7 @@ function pickFolder(path: string) {
                 fluid
                 :data-test="`setting-${s.name}`"
                 @update:model-value="setList(s, $event ?? '')"
+                @change="blurList(s)"
             />
             <PathInput
                 v-else-if="kindOf(s) === 'path'"

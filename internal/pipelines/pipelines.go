@@ -138,6 +138,19 @@ func (s *Service) Update(ctx context.Context, id string, in Input) (Pipeline, er
 	return row.toPipeline()
 }
 
+// Validate checks doc as saving would and stores nothing: a broken document
+// shape is a *ValidationError with the fields Create and Update name, and
+// any other broken rule is a problem of the answer.
+func (s *Service) Validate(doc Document) (Validation, error) {
+	var errs fieldErrors
+	doc = prepareGraph(&errs, doc)
+	if len(errs) > 0 {
+		return Validation{}, &ValidationError{Errors: errs}
+	}
+	probs := problems(doc)
+	return Validation{Valid: len(probs) == 0, Problems: probs}, nil
+}
+
 // Delete removes a pipeline and its previews, or answers ErrNotFound.
 func (s *Service) Delete(ctx context.Context, id string) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

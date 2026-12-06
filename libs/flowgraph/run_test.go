@@ -379,6 +379,99 @@ func TestPropertyTypeSettingDecidesTheValueType(t *testing.T) {
 	}
 }
 
+func TestListPropertyRunValue(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{n("s", "src"), nodeWith("k", "sink", nil, map[string]any{"label": "l"}),
+			nodeWith("p", "prop", map[string]any{"name": "exts", "type": "list", "options": []any{"mkv", "mp4"}}, nil)},
+		Edges: []Edge{e("e0", "s", "x", "k", "x"), e("e1", "p", "value", "k", "tags")},
+	}
+	cases := []struct {
+		name   string
+		props  map[string]any
+		wantIs []error
+	}{
+		{"pick", map[string]any{"exts": []any{"mp4"}}, nil},
+		{"empty pick counts as missing", map[string]any{"exts": []any{}}, []error{ErrMissingProperty, ErrEmptyPick}},
+		{"not an option", map[string]any{"exts": []any{"avi"}}, []error{ErrNotAnOption}},
+		{"no value", nil, []error{ErrMissingProperty}},
+	}
+	r := listRegistry(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := r.Run(context.Background(), g, tc.props, nil)
+			if len(tc.wantIs) == 0 && err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if len(tc.wantIs) > 0 && (err == nil || !strings.Contains(err.Error(), `property "exts"`)) {
+				t.Fatalf("err = %v, want one naming the property", err)
+			}
+			for _, want := range tc.wantIs {
+				if !errors.Is(err, want) {
+					t.Fatalf("err = %v, want it to be %v", err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestOptionalInputShadowsItsSetting(t *testing.T) {
+	var seen []string
+	reg, err := NewRegistry(
+		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")},
+			Emit: func(context.Context, NodeContext) ([]thing, error) { return []thing{{Name: "a"}, {Name: "b"}}, nil }},
+		NodeType[thing]{ID: "sink", Role: RoleSink,
+			Inputs:   []Port{stream("x", "x"), {Name: "exts", Type: "list", Optional: true}},
+			Settings: []Setting{{Name: "exts", Kind: KindTextList, Default: []string{"a"}}},
+			Consume: func(_ context.Context, nc NodeContext, _ thing) error {
+				set, _ := textItems(nc.Settings["exts"])
+				val, _ := textItems(nc.Values["exts"])
+				seen = append(seen, strings.Join(set, ",")+"|"+strings.Join(val, ","))
+				for _, v := range []any{nc.Settings["exts"], nc.Values["exts"]} {
+					switch l := v.(type) {
+					case []string:
+						l[0] = "changed"
+					case []any:
+						l[0] = "changed"
+					}
+				}
+				return nil
+			}},
+		PropertyNodeType[thing]("prop", "Property", List),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unwired := Graph{Nodes: []Node{n("src", "src"), n("sink", "sink")}, Edges: []Edge{sw("e1", "src", "sink")}}
+	wired := Graph{
+		Nodes: []Node{n("src", "src"), n("sink", "sink"), nodeWith("p", "prop", map[string]any{"name": "exts", "options": []any{"b"}}, nil)},
+		Edges: []Edge{sw("e1", "src", "sink"), e("e2", "p", "value", "sink", "exts")},
+	}
+	picked := []any{"b"}
+	cases := []struct {
+		name  string
+		g     Graph
+		props map[string]any
+		want  []string
+	}{
+		{"unwired", unwired, nil, []string{"a|", "a|"}},
+		{"wired", wired, map[string]any{"exts": picked}, []string{"b|b", "b|b"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			seen = nil
+			if _, err := reg.Run(context.Background(), tc.g, tc.props, nil); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(seen, tc.want) {
+				t.Fatalf("seen = %v, want %v", seen, tc.want)
+			}
+		})
+	}
+	if picked[0] != "b" {
+		t.Fatalf("the property value was changed: %v", picked)
+	}
+}
+
 func TestListSettingsArePerCall(t *testing.T) {
 	def := []string{"mkv", "mp4"}
 	var seen []string

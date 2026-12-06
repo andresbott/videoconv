@@ -15,17 +15,25 @@ export function problem(status: number, body: Record<string, unknown> = {}) {
 
 /**
  * Options of mountWithApp: a route component by route name, the path to start at,
- * and the element to attach the mount to (needed when a view teleports into an
- * element the host renders, as Teleport looks its target up in the document).
+ * the element to attach the mount to (needed when a view teleports into an
+ * element the host renders, as Teleport looks its target up in the document),
+ * and the query client to use, to mount with data already in its cache.
  */
 export interface MountOptions {
     views?: Record<string, Component>
     path?: string
     attachTo?: Element | string
+    queryClient?: QueryClient
+}
+
+/** A query client as the tests use it: no retries. */
+export function testQueryClient() {
+    return new QueryClient({ defaultOptions: { queries: { retry: false } } })
 }
 
 /**
- * Mounts a component with the app's plugins: PrimeVue, a fresh query client and a router.
+ * Mounts a component with the app's plugins: PrimeVue, a query client (a fresh
+ * one unless `opts.queryClient` is given) and a router.
  * `opts.views` replaces the placeholder component of named routes, so a host
  * rendering <RouterView> shows the real view at `opts.path`.
  */
@@ -70,7 +78,7 @@ export async function mountWithApp(
         await router.push(opts.path)
         await router.isReady()
     }
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const queryClient = opts.queryClient ?? testQueryClient()
     const wrapper = mount(component, {
         props,
         attachTo: opts.attachTo,

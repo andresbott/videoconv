@@ -127,11 +127,23 @@ export interface Graph {
     edges: GraphEdge[]
 }
 
-// A broken graph rule: the pipeline is still saved. The pointer is a JSON
-// pointer into the pipeline; /graph is the whole graph.
+// A broken graph rule: a pipeline with one is still saved. The pointer is a
+// JSON pointer into the pipeline; /graph is the whole graph.
 export interface GraphProblem {
     pointer: string
     detail: string
+}
+
+// The body of POST /pipeline-validations.
+export interface PipelineValidationInput {
+    graph: Graph
+}
+
+// The answer of POST /pipeline-validations: the validity of a graph that was
+// not stored; the pointers point into the graph sent.
+export interface PipelineValidation {
+    valid: boolean
+    problems: GraphProblem[]
 }
 
 // The body of POST /pipelines (graph optional) and PUT /pipelines/{id} (graph required).
@@ -142,9 +154,10 @@ export interface PipelineInput {
 }
 
 // The body of PATCH /pipelines/{id}/defaults: new defaults by property name;
-// null removes a property's default.
+// null removes a property's default. A list property's default is a non-empty
+// list of its options.
 export interface PipelineDefaultsInput {
-    properties: Record<string, string | number | boolean | null>
+    properties: Record<string, string | number | boolean | string[] | null>
 }
 
 export interface Pipeline {
@@ -244,13 +257,18 @@ export interface PreviewItemError {
 export interface NodePort {
     name: string
     label: string
-    // 'file' for a stream, or text, number, bool, path for a value.
+    // 'file' for a stream, or text, number, bool, path, list for a value.
     type: string
     stream: boolean
+    // Only on a value input: an optional input shadows the node's setting of
+    // the same name. Unwired, the setting applies; wired, the wired value
+    // replaces it for the run. Absent when the input is not optional.
+    optional?: boolean
 }
 
 // 'multiSelect' is a list of strings, each one of options. 'value' is a value
-// of the node's own type: a property's default, typed by its 'type' setting.
+// of the node's own type: a property's default, typed by its 'type' setting
+// (for a list, a non-empty list of strings, each one of its 'options' setting).
 export type NodeSettingKind =
     'text' | 'number' | 'bool' | 'path' | 'select' | 'textList' | 'multiSelect' | 'value'
 

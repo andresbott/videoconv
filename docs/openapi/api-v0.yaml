@@ -536,9 +536,13 @@ paths:
         `/job-runs`. A property without a value uses the property's default;
         `{"properties": {}}` runs with the stored defaults. A property with
         neither a value (a `null` is none) nor a default, or with a value of
-        the wrong type for it, is a `422` with one error per such property,
-        pointer `/properties/<name>`, and nothing is queued; values for names
-        no property has are ignored. While a run of the pipeline is waiting
+        the wrong type for it (detail `must be a <type> value`), is a `422`
+        with one error per such property, pointer `/properties/<name>`, and
+        nothing is queued; values for names no property has are ignored. The
+        value of a `list` property is a list of strings: an empty one is a
+        `422` `pick at least one`, one holding an item that is not among the
+        property's `options` a `422` `must be one of the options: <options>`;
+        a stored default that would be used is checked the same way. While a run of the pipeline is waiting
         or running, no second one is queued: the answer is `200` with that
         run. A pipeline with problems is a `422`.
       requestBody:
@@ -694,7 +698,10 @@ paths:
         Properties not named are left as they are, and the pipeline's
         `updatedAt` does not change. Allowed on a pipeline with problems. An
         unknown property name or a value that does not match the property's
-        type is a `422` on `/properties/{name}`, and nothing is stored.
+        type is a `422` on `/properties/{name}`, and nothing is stored. The
+        default of a `list` property is a list of strings: an empty one is a
+        `422` `pick at least one`, one holding an item that is not among the
+        property's `options` a `422` `must be one of the options: <options>`.
       requestBody:
         required: true
         content:
@@ -826,7 +833,12 @@ paths:
       description: >
         The catalogue of node types a pipeline graph can use, with their ports
         and settings. The mock nodes ship today; pipelines built from them
-        carry no compatibility promise.
+        carry no compatibility promise. An `optional` value input shadows the
+        node's setting of the same name: unwired, the setting applies; wired,
+        the wired value replaces it for the run (load folder's `extensions`).
+        The `property` type's `type` setting chooses `text`, `number`, `bool`,
+        `path` or `list`; its `options` setting holds the choices of a `list`
+        property.
       responses:
         '200':
           description: The node types.
@@ -834,6 +846,39 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/NodeTypeList'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /pipeline-validations:
+    post:
+      operationId: validatePipelineGraph
+      tags: [pipelines]
+      summary: Validate a pipeline graph
+      description: >
+        Checks a graph as saving a pipeline would and answers its validity and
+        problems, the same `valid` and `problems` a pipeline saved with this
+        graph would carry. Nothing is stored. A `422` is only for the shape of
+        the document (version, empty or duplicate ids, an edge naming a missing
+        node) or a missing `graph`, with the field pointers of
+        `PUT /pipelines/{pipelineId}`; any other broken rule is a problem of the
+        answer. The web editor validates its unsaved changes with it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineValidationInput'
+      responses:
+        '200':
+          description: The validity and problems of the graph; nothing was stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineValidation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         '500':
           $ref: '#/components/responses/Internal'
 
@@ -1443,10 +1488,32 @@ components:
         port:
           type: string
 
+    PipelineValidationInput:
+      type: object
+      additionalProperties: false
+      required: [graph]
+      properties:
+        graph:
+          $ref: '#/components/schemas/Graph'
+
+    PipelineValidation:
+      type: object
+      additionalProperties: false
+      description: The validity of a graph that was not stored.
+      required: [valid, problems]
+      properties:
+        valid:
+          type: boolean
+          description: True when the graph breaks no rule.
+        problems:
+          type: array
+          items:
+            $ref: '#/components/schemas/GraphProblem'
+
     GraphProblem:
       type: object
       additionalProperties: false
-      description: A broken graph rule; the pipeline is still saved.
+      description: A broken graph rule; a pipeline with one is still saved.
       required: [pointer, detail]
       properties:
         pointer:
@@ -1494,10 +1561,18 @@ components:
           type: string
         type:
           type: string
-          description: Socket type, e.g. `file` for a stream or `text`, `number`, `bool`, `path` for a value.
+          description: Socket type, e.g. `file` for a stream or `text`, `number`, `bool`, `path`, `list` (a list of strings) for a value.
         stream:
           type: boolean
           description: True for a stream of items, false for a single value.
+        optional:
+          type: boolean
+          description: >
+            Present and true only on an optional value input, which shadows the
+            node's setting of the same name: unwired, the setting applies;
+            wired, the wired value replaces it for the run, and the setting's
+            `options` do not constrain it. It takes no inline value. Absent
+            means false.
 
     NodeSetting:
       type: object
@@ -1512,10 +1587,13 @@ components:
           type: string
           enum: [text, number, bool, path, select, textList, multiSelect, value]
           description: >
-            `multiSelect` is a list of strings, each one of `options`.
-            `value` is a value of the node's own type: on a property node, the
-            type its `type` setting chooses (`text`, `number`, `bool` or `path`),
-            which is also the type of its `value` output.
+            `textList` is a list of strings. `multiSelect` is a list of
+            strings, each one of `options`. `value` is a value of the node's
+            own type: on a property node, the type its `type` setting chooses
+            (`text`, `number`, `bool`, `path` or `list`), which is also the
+            type of its `value` output. For `list` it is a non-empty list of
+            strings, each one of the property node's `options` setting (a
+            `textList`; other types ignore it).
         options:
           type: array
           items:
@@ -1535,7 +1613,10 @@ components:
           description: >
             Property values by property name; a missing one uses the
             property's default. A `null` is no value and does not fall back to
-            the default.
+            the default. A string for `text` and `path`, a number for
+            `number`, a boolean for `bool`, and a list of strings, each one of
+            the property's options, for `list` (an empty list is a `422`
+            `pick at least one`).
           additionalProperties: true
 
     PipelineDefaultsInput:
@@ -1547,10 +1628,13 @@ components:
           type: object
           description: >
             New defaults by property name: a string for `text` and `path`, a
-            number for `number`, a boolean for `bool`, or `null` to remove the
-            default.
+            number for `number`, a boolean for `bool`, a list of strings, each
+            one of the property's options, for `list` (an empty list is a
+            `422` `pick at least one`), or `null` to remove the default.
           additionalProperties:
-            type: [string, number, boolean, 'null']
+            type: [string, number, boolean, array, 'null']
+            items:
+              type: string
 
     PipelinePreview:
       type: object

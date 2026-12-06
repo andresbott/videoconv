@@ -3,6 +3,7 @@ package flowgraph
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Validate checks g against the registered types and returns one Problem per
@@ -89,7 +90,8 @@ func (v *validator[T]) checkID(seen map[string]bool, id, ptr, what string) {
 	seen[id] = true
 }
 
-// checkNodes reports unknown node types and bad settings.
+// checkNodes reports unknown node types, bad settings and list properties
+// without options.
 func (v *validator[T]) checkNodes() {
 	for i, n := range v.g.Nodes {
 		if !v.known[i] {
@@ -97,9 +99,42 @@ func (v *validator[T]) checkNodes() {
 			continue
 		}
 		for _, s := range v.types[i].Settings {
+			if v.wiredOptional(i, s.Name) {
+				continue // the wire replaces the setting
+			}
 			v.checkSetting(i, s)
 		}
+		v.checkPropertyOptions(i)
 	}
+}
+
+// checkPropertyOptions reports a list property node i without a non-blank
+// option, as no value could be picked. Options that are not a list of text
+// are already reported by checkSetting.
+func (v *validator[T]) checkPropertyOptions(i int) {
+	n := v.g.Nodes[i]
+	if v.types[i].Role != RoleProperty || propertyType(v.types[i], n) != List {
+		return
+	}
+	val := n.Settings[PropertyOptionsSetting]
+	options, ok := textItems(val)
+	if val != nil && !ok {
+		return
+	}
+	if !slices.ContainsFunc(options, func(o string) bool { return strings.TrimSpace(o) != "" }) {
+		v.add(nodePtr(i)+"/settings/"+PropertyOptionsSetting, "a list property needs at least one option")
+	}
+}
+
+// wiredOptional reports whether node i has an optional input with the given
+// name and an edge ends at it. It reads the raw edges, as it runs before
+// resolveEdges: a bad edge is reported there.
+func (v *validator[T]) wiredOptional(i int, name string) bool {
+	if p, ok := findPort(v.types[i].Inputs, name); !ok || !p.Optional {
+		return false
+	}
+	id := v.g.Nodes[i].ID
+	return slices.ContainsFunc(v.g.Edges, func(e Edge) bool { return e.To.Node == id && e.To.Port == name })
 }
 
 func (v *validator[T]) checkSetting(i int, s Setting) {
@@ -112,8 +147,8 @@ func (v *validator[T]) checkSetting(i int, s Setting) {
 		return
 	}
 	if s.Kind == KindValue {
-		if vt := propertyType(v.types[i], v.g.Nodes[i]); !vt.Accepts(val) {
-			v.add(ptr, "setting %q: expected %s, got %T", s.Name, vt, val)
+		if err := checkPropertyValue(v.types[i], v.g.Nodes[i], val); err != nil {
+			v.add(ptr, "setting %q: %s", s.Name, err)
 		}
 		return
 	}
@@ -289,7 +324,9 @@ func (v *validator[T]) outgoing(node int) []wire {
 }
 
 // checkValueInputs reports value inputs with several wires, with neither a
-// wire nor an inline value, or with an inline value of the wrong type.
+// wire nor an inline value, or with an inline value of the wrong type, and
+// optional inputs with an inline value. An unwired optional input is fine:
+// its setting applies.
 func (v *validator[T]) checkValueInputs() {
 	for i := range v.g.Nodes {
 		if !v.known[i] {
@@ -310,6 +347,12 @@ func (v *validator[T]) checkValueInput(i int, p Port) {
 	}
 	ptr := nodePtr(i) + "/inputs/" + p.Name
 	inline := v.g.Nodes[i].Inputs[p.Name]
+	if p.Optional {
+		if inline != nil {
+			v.add(ptr, "optional input %q takes no inline value; use the %q setting", p.Name, p.Name)
+		}
+		return
+	}
 	switch {
 	case len(in) == 0 && inline == nil:
 		v.add(ptr, "value input %q has no wire and no value", p.Name)

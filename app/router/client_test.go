@@ -31,7 +31,60 @@ func TestClientAgainstRouter(t *testing.T) {
 	testJobsClient(ctx, t, c)
 	testProfilesClient(ctx, t, c)
 	testPipelinesClient(ctx, t, c, videoFolder(t))
+	testListPropertyClient(ctx, t, c)
 	testFoldersClient(ctx, t, c, deps.filesRoot)
+}
+
+// testListPropertyClient reads load folder's optional extensions input from
+// the catalogue and sets the default of a list property wired into it through
+// the client: a pick of the options is stored, an empty pick refused.
+func testListPropertyClient(ctx context.Context, t *testing.T, c *client.Client) {
+	t.Helper()
+	types, err := c.PipelineNodeTypes(ctx)
+	if err != nil {
+		t.Fatalf("node types: %v", err)
+	}
+	optional := map[string]bool{}
+	for _, nt := range types {
+		if nt.ID == "mock.load_folder" {
+			for _, p := range nt.Inputs {
+				optional[p.Name] = p.Optional
+			}
+		}
+	}
+	if !optional["extensions"] || optional["folder"] {
+		t.Errorf("load folder inputs optional: got %v, want extensions only", optional)
+	}
+
+	graph := &client.Graph{Version: 1,
+		Nodes: []client.GraphNode{
+			{ID: "in", Type: "property", Settings: map[string]any{"name": "in", "type": "path"}},
+			{ID: "exts", Type: "property", Settings: map[string]any{"name": "exts", "type": "list", "options": []string{"mkv", "mp4"}}},
+			{ID: "load", Type: "mock.load_folder", Settings: map[string]any{"extensions": []string{"mp4"}}},
+			{ID: "save", Type: "mock.save_folder", Inputs: map[string]any{"folder": "/out"}},
+		},
+		Edges: []client.GraphEdge{
+			{ID: "e1", From: client.PortRef{Node: "in", Port: "value"}, To: client.PortRef{Node: "load", Port: "folder"}},
+			{ID: "e2", From: client.PortRef{Node: "exts", Port: "value"}, To: client.PortRef{Node: "load", Port: "extensions"}},
+			{ID: "e3", From: client.PortRef{Node: "load", Port: "files"}, To: client.PortRef{Node: "save", Port: "in"}},
+		}}
+	p, err := c.CreatePipeline(ctx, client.PipelineInput{Name: "List property", Graph: graph})
+	if err != nil || !p.Valid {
+		t.Fatalf("create: got %+v, %v; want a valid pipeline", p, err)
+	}
+	if err := c.SetPipelineDefaults(ctx, p.ID, map[string]any{"exts": []string{"mkv"}}); err != nil {
+		t.Errorf("set a list default: %v", err)
+	}
+	got, err := c.Pipeline(ctx, p.ID)
+	if def, _ := got.Graph.Nodes[1].Settings["default"].([]any); err != nil || len(def) != 1 || def[0] != "mkv" {
+		t.Errorf("list default not stored: got %+v, %v", got.Graph.Nodes[1].Settings, err)
+	}
+	if err := c.SetPipelineDefaults(ctx, p.ID, map[string]any{"exts": []string{}}); !errors.Is(err, client.ErrValidation) {
+		t.Errorf("empty list default: got %v, want ErrValidation", err)
+	}
+	if err := c.DeletePipeline(ctx, p.ID); err != nil {
+		t.Errorf("delete: %v", err)
+	}
 }
 
 // testFoldersClient lists the roots, a folder with its hidden one, and the
@@ -180,6 +233,16 @@ func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client, fo
 			edge("e2", "load", "files", "box", "in"),
 			edge("e3", "box", "out", "save", "in"),
 		}}
+	v, err := c.ValidatePipelineGraph(ctx, *graph)
+	if err != nil || !v.Valid || v.Problems == nil || len(v.Problems) != 0 {
+		t.Errorf("validate graph: got %+v, %v; want valid with no problems", v, err)
+	}
+	if v, err := c.ValidatePipelineGraph(ctx, client.Graph{Version: 1}); err != nil || v.Valid || len(v.Problems) == 0 {
+		t.Errorf("validate empty graph: got %+v, %v; want problems", v, err)
+	}
+	if _, err := c.ValidatePipelineGraph(ctx, client.Graph{Version: 2}); !errors.Is(err, client.ErrValidation) {
+		t.Errorf("validate graph version 2: got %v, want ErrValidation", err)
+	}
 	put, err := c.UpdatePipeline(ctx, p.ID, client.PipelineInput{Name: "Client pipeline", Graph: graph})
 	if err != nil || !put.Valid || len(put.Problems) != 0 || len(put.Graph.Nodes) != 4 {
 		t.Fatalf("update pipeline: got %+v, %v; want a valid pipeline", put, err)

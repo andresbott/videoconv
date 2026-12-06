@@ -2,6 +2,8 @@ package flowgraph
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -72,6 +74,73 @@ func TestRegistryRejects(t *testing.T) {
 	}
 }
 
+func TestRegistryRejectsOptional(t *testing.T) {
+	cases := map[string]struct {
+		typ  NodeType[items]
+		want string
+	}{
+		"value output": {NodeType[items]{ID: "a", Role: RoleProperty,
+			Outputs: []Port{{Name: "v", Type: "text", Optional: true}}},
+			`output "v" cannot be optional`},
+		"stream output": {NodeType[items]{ID: "a", Role: RoleSource, Emit: emit,
+			Outputs: []Port{{Name: "x", Type: "x", Stream: true, Optional: true}}},
+			`output "x" cannot be optional`},
+		"stream input": {NodeType[items]{ID: "a", Role: RoleSink, Consume: consume,
+			Inputs:   []Port{{Name: "x", Type: "x", Stream: true, Optional: true}},
+			Settings: []Setting{{Name: "x", Kind: KindText}}},
+			`stream input "x" cannot be optional`},
+		"input without its setting": {NodeType[items]{ID: "a", Role: RoleSink, Consume: consume,
+			Inputs:   []Port{stream("x", "x"), {Name: "v", Type: "text", Optional: true}},
+			Settings: []Setting{{Name: "w", Kind: KindText}}},
+			`optional input "v" has no setting of the same name`},
+		"list input over a text setting":   {optionalSink("list", Setting{Kind: KindText}), "type list cannot shadow a text setting"},
+		"text input over a list setting":   {optionalSink("text", Setting{Kind: KindTextList}), "type text cannot shadow a textList setting"},
+		"number input over a text setting": {optionalSink("number", Setting{Kind: KindText}), "type number cannot shadow a text setting"},
+		"path input over a select setting": {optionalSink("path", Setting{Kind: KindSelect, Options: []string{"a"}}),
+			"type path cannot shadow a select setting"},
+		"bool input over a value setting": {optionalSink("bool", Setting{Kind: KindValue}), "type bool cannot shadow a value setting"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewRegistry(tc.typ)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// optionalSink returns a sink with an optional value input "v" of type typ
+// over the setting s, renamed to "v".
+func optionalSink(typ string, s Setting) NodeType[items] {
+	s.Name = "v"
+	return NodeType[items]{ID: "a", Role: RoleSink, Consume: consume,
+		Inputs:   []Port{stream("x", "x"), {Name: "v", Type: typ, Optional: true}},
+		Settings: []Setting{s}}
+}
+
+func TestRegistryAcceptsOptionalInputs(t *testing.T) {
+	cases := []struct {
+		typ string
+		s   Setting
+	}{
+		{"text", Setting{Kind: KindText}},
+		{"text", Setting{Kind: KindSelect, Options: []string{"a"}}},
+		{"path", Setting{Kind: KindPath}},
+		{"number", Setting{Kind: KindNumber}},
+		{"bool", Setting{Kind: KindBool}},
+		{"list", Setting{Kind: KindTextList}},
+		{"list", Setting{Kind: KindMultiSelect, Options: []string{"a"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.typ+" over "+string(tc.s.Kind), func(t *testing.T) {
+			if _, err := NewRegistry(optionalSink(tc.typ, tc.s)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestRegistryLookup(t *testing.T) {
 	r := testRegistry(t)
 	got := r.Types()
@@ -94,10 +163,14 @@ func TestPropertyNodeType(t *testing.T) {
 	if o := nt.Outputs[0]; o.Name != "value" || o.Type != "number" || o.Stream {
 		t.Fatalf("bad output: %+v", o)
 	}
-	if len(nt.Settings) != 3 || nt.Settings[0].Name != "name" || !nt.Settings[0].Required ||
+	if len(nt.Settings) != 4 || nt.Settings[0].Name != "name" || !nt.Settings[0].Required ||
 		nt.Settings[1].Name != PropertyTypeSetting || nt.Settings[1].Kind != KindSelect || nt.Settings[1].Default != "number" ||
-		nt.Settings[2].Name != "default" || nt.Settings[2].Kind != KindValue || nt.Settings[2].Required {
+		nt.Settings[2].Name != PropertyOptionsSetting || nt.Settings[2].Kind != KindTextList || nt.Settings[2].Required ||
+		nt.Settings[3].Name != "default" || nt.Settings[3].Kind != KindValue || nt.Settings[3].Required {
 		t.Fatalf("bad settings: %+v", nt.Settings)
+	}
+	if want := []string{"text", "number", "bool", "path", "list"}; !slices.Equal(nt.Settings[1].Options, want) {
+		t.Fatalf("type options = %v, want %v", nt.Settings[1].Options, want)
 	}
 }
 
@@ -108,6 +181,7 @@ func TestPropertyType(t *testing.T) {
 		want     ValueType
 	}{
 		"setting wins":         {map[string]any{"type": "bool"}, Bool},
+		"list":                 {map[string]any{"type": "list"}, List},
 		"unset uses default":   {nil, Path},
 		"invalid uses default": {map[string]any{"type": "file"}, Path},
 	}
@@ -131,6 +205,9 @@ func TestRegistryPropertyType(t *testing.T) {
 	r := testRegistry(t)
 	if vt, ok := r.PropertyType(Node{Type: "prop.path", Settings: map[string]any{"type": "number"}}); !ok || vt != Number {
 		t.Fatalf("typed property: got %s %t", vt, ok)
+	}
+	if vt, ok := r.PropertyType(Node{Type: "prop.path", Settings: map[string]any{"type": "list"}}); !ok || vt != List {
+		t.Fatalf("list property: got %s %t", vt, ok)
 	}
 	if vt, ok := r.PropertyType(Node{Type: "prop.path"}); !ok || vt != Path {
 		t.Fatalf("untyped property: got %s %t", vt, ok)

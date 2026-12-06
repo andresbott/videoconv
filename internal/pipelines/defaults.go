@@ -2,6 +2,7 @@ package pipelines
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -19,8 +20,9 @@ const defaultSetting = "default"
 // property node with that name gets it, and a nil value removes the default.
 // Properties not named keep theirs. It is allowed on a pipeline with problems
 // and does not change UpdatedAt. An unknown name or a value that does not match
-// the property's type is a *ValidationError on "properties/<name>", and then
-// nothing is stored.
+// the property's type (for a list, an empty one or one with an item that is
+// not among the property's options) is a *ValidationError on
+// "properties/<name>", and then nothing is stored.
 func (s *Service) SetDefaults(ctx context.Context, id string, values map[string]any) error {
 	reg, err := newRegistry(newExecEnv(false))
 	if err != nil {
@@ -92,7 +94,8 @@ func propertyNodes(reg *fg.Registry[video], doc Document) map[string][]int {
 }
 
 // checkDefault returns why val cannot be the default, or a run's value, of the
-// property nodes at indexes nodes, or "" when it can.
+// property nodes at indexes nodes, or "" when it can: it must be of each
+// node's type, and for a list a non-empty pick of the node's options.
 func checkDefault(reg *fg.Registry[video], doc Document, nodes []int, val any) string {
 	if len(nodes) == 0 {
 		return "no property has this name"
@@ -101,10 +104,21 @@ func checkDefault(reg *fg.Registry[video], doc Document, nodes []int, val any) s
 		return ""
 	}
 	for _, i := range nodes {
-		n := doc.Nodes[i]
-		if vt, _ := reg.PropertyType(fg.Node{Type: n.Type, Settings: n.Settings}); !vt.Accepts(val) {
-			return fmt.Sprintf("must be a %s value", vt)
+		n := fg.Node{Type: doc.Nodes[i].Type, Settings: doc.Nodes[i].Settings}
+		err := reg.CheckPropertyValue(n, val)
+		switch {
+		case err == nil:
+			continue
+		case errors.Is(err, fg.ErrEmptyPick):
+			return "pick at least one"
+		case errors.Is(err, fg.ErrNotAnOption):
+			// A blank option is no option, so the message leaves it out.
+			options := slices.DeleteFunc(slices.Clone(textList(n.Settings[fg.PropertyOptionsSetting])),
+				func(o string) bool { return strings.TrimSpace(o) == "" })
+			return "must be one of the options: " + strings.Join(options, ", ")
 		}
+		vt, _ := reg.PropertyType(n)
+		return fmt.Sprintf("must be a %s value", vt)
 	}
 	return ""
 }

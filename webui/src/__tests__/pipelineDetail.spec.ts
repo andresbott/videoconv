@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import { RouterView } from 'vue-router'
+import MultiSelect from 'primevue/multiselect'
 import Toast from 'primevue/toast'
 import { useQueryClient, type QueryClient } from '@tanstack/vue-query'
 import { queryKeys } from '@/composables/useApi'
@@ -984,6 +985,190 @@ describe('Pipeline page', () => {
                 expect(document.body.textContent).toContain('The change was not saved.')
             })
         })
+    })
+})
+
+describe('Pipeline page → a list property', () => {
+    // The options of `exts` the server holds.
+    let options: string[] = []
+
+    // Only timers are faked: the query client and flushPromises keep their own scheduling.
+    beforeEach(() => {
+        options = ['mkv', 'mp4', 'avi']
+        vi.resetAllMocks()
+        document.body.innerHTML = ''
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+        vi.mocked(api.listNodeTypes).mockResolvedValue(nodeTypes)
+        vi.mocked(api.listPipelineRuns).mockResolvedValue([done])
+        server()
+    })
+    afterEach(() => vi.useRealTimers())
+
+    async function wait(ms: number) {
+        await vi.advanceTimersByTimeAsync(ms)
+        await flushPromises()
+    }
+
+    /**
+     * A server holding the defaults of `in`, `count` and the list property
+     * `exts` (options mkv, mp4, avi). Every answer is a new pipeline, so equal
+     * defaults come back as new arrays. The pipeline is running, so the page
+     * polls it every second.
+     */
+    function server() {
+        const stored: Record<string, unknown> = { in: '/videos', count: 2, exts: ['mkv'] }
+        vi.mocked(api.getPipeline).mockImplementation(async () => {
+            const g = graph()
+            g.nodes.push({
+                id: 'x',
+                type: 'property',
+                position: { x: 0, y: 0 },
+                settings: { name: 'exts', type: 'list', options: [...options] },
+                inputs: {}
+            })
+            for (const n of g.nodes) {
+                const name = n.settings.name as string
+                if (n.type === 'property' && name in stored)
+                    n.settings = { ...n.settings, default: structuredClone(stored[name]) }
+            }
+            return pipeline({ graph: g, lastRun: { id: 'r2', status: 'running' } })
+        })
+        vi.mocked(api.setPipelineDefaults).mockImplementation(async (_id, props) => {
+            for (const [k, v] of Object.entries(props)) stored[k] = v ?? undefined
+        })
+        return stored
+    }
+
+    const picker = (w: Awaited<ReturnType<typeof mountDetail>>) =>
+        w.findAllComponents(MultiSelect).find((c) => c.props('inputId') === 'prop-exts')!
+
+    const error = (w: Awaited<ReturnType<typeof mountDetail>>) =>
+        w.find('[data-test="prop-exts-error"]')
+
+    it('is a multi-select of its options with the stored default picked', async () => {
+        const w = await mountDetail()
+        const ms = picker(w)
+        expect(ms.props('options')).toEqual(['mkv', 'mp4', 'avi'])
+        expect(ms.props('modelValue')).toEqual(['mkv'])
+        expect(ms.props('display')).toBe('chip')
+        expect(ms.attributes('data-test')).toBe('prop-exts')
+        expect(w.find('label[for="prop-exts"]').text()).toContain('List')
+    })
+
+    it('saves a pick in option order, 600 ms after the last change', async () => {
+        const w = await mountDetail()
+        picker(w).vm.$emit('update:modelValue', ['avi', 'mkv'])
+        await wait(599)
+        expect(api.setPipelineDefaults).not.toHaveBeenCalled()
+        await wait(1)
+        expect(api.setPipelineDefaults).toHaveBeenCalledTimes(1)
+        expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { exts: ['mkv', 'avi'] })
+    })
+
+    it('saves the pick at once when the dropdown closes', async () => {
+        const w = await mountDetail()
+        picker(w).vm.$emit('update:modelValue', ['mp4'])
+        picker(w).vm.$emit('hide')
+        await flushPromises()
+        expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { exts: ['mp4'] })
+        await wait(600)
+        expect(api.setPipelineDefaults).toHaveBeenCalledTimes(1)
+    })
+
+    it('removes the default of an emptied pick, and asks for one on Run', async () => {
+        const w = await mountDetail()
+        picker(w).vm.$emit('update:modelValue', [])
+        await wait(600)
+        expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { exts: null })
+        expect(picker(w).props('modelValue')).toEqual([])
+        await w.find('[data-test="run-form"]').trigger('submit')
+        await flushPromises()
+        expect(api.runPipeline).not.toHaveBeenCalled()
+        expect(error(w).text()).toBe('Pick at least one')
+    })
+
+    it('runs with the picked list', async () => {
+        vi.mocked(api.runPipeline).mockResolvedValue({
+            run: { ...done, status: 'waiting' },
+            reused: false
+        })
+        const w = await mountDetail()
+        picker(w).vm.$emit('update:modelValue', ['mp4', 'mkv'])
+        await w.find('[data-test="run-form"]').trigger('submit')
+        await flushPromises()
+        expect(api.runPipeline).toHaveBeenCalledWith('p1', {
+            in: '/videos',
+            count: 2,
+            exts: ['mkv', 'mp4']
+        })
+    })
+
+    it('shows the server’s message under the field, and keeps it across equal refetches', async () => {
+        vi.mocked(api.runPipeline).mockRejectedValue(
+            problem(422, {
+                detail: 'invalid pipeline: properties/exts: must be one of the options: mkv, mp4',
+                errors: [
+                    { pointer: '/properties/exts', detail: 'must be one of the options: mkv, mp4' }
+                ]
+            })
+        )
+        const w = await mountDetail()
+        await w.find('[data-test="run-form"]').trigger('submit')
+        await flushPromises()
+        expect(error(w).text()).toBe('must be one of the options: mkv, mp4')
+        // Each poll answers the same default as a new array: nothing changes.
+        await wait(3000)
+        expect(vi.mocked(api.getPipeline).mock.calls.length).toBeGreaterThan(3)
+        expect(error(w).text()).toBe('must be one of the options: mkv, mp4')
+        expect(picker(w).props('modelValue')).toEqual(['mkv'])
+    })
+
+    it('keeps the server’s message when a save of an equal pick settles after the run', async () => {
+        vi.mocked(api.runPipeline).mockRejectedValue(
+            problem(422, {
+                detail: 'invalid pipeline: properties/exts: must be one of the options: mkv, mp4',
+                errors: [
+                    { pointer: '/properties/exts', detail: 'must be one of the options: mkv, mp4' }
+                ]
+            })
+        )
+        let saved: () => void = () => {}
+        vi.mocked(api.setPipelineDefaults).mockImplementation(
+            () => new Promise<void>((resolve) => (saved = resolve))
+        )
+        const w = await mountDetail()
+        // Picked again as stored: a new array with the stored default's items.
+        picker(w).vm.$emit('update:modelValue', ['mkv', 'mp4'])
+        picker(w).vm.$emit('update:modelValue', ['mkv'])
+        await w.find('[data-test="run-form"]').trigger('submit')
+        await flushPromises()
+        expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { exts: ['mkv'] })
+        expect(error(w).text()).toBe('must be one of the options: mkv, mp4')
+
+        saved()
+        await flushPromises()
+        expect(error(w).text()).toBe('must be one of the options: mkv, mp4')
+        expect(picker(w).props('modelValue')).toEqual(['mkv'])
+    })
+
+    it('starts the field again from the default when its options change', async () => {
+        vi.mocked(api.setPipelineDefaults).mockImplementation(() => new Promise<void>(() => {}))
+        const w = await mountDetail()
+        // A pick still being saved when the editor removes its option.
+        picker(w).vm.$emit('update:modelValue', ['avi'])
+        await wait(600)
+        options = ['mkv', 'mp4']
+        await wait(1000)
+        expect(picker(w).props('options')).toEqual(['mkv', 'mp4'])
+        expect(picker(w).props('modelValue')).toEqual(['mkv'])
+    })
+
+    it('shows a default changed elsewhere in a field the user did not touch', async () => {
+        const stored = server()
+        const w = await mountDetail()
+        stored.exts = ['mp4', 'avi']
+        await wait(1000)
+        expect(picker(w).props('modelValue')).toEqual(['mp4', 'avi'])
     })
 })
 

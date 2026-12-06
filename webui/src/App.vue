@@ -15,8 +15,8 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
 
 <template>
     <div class="app-container">
-        <header class="topbar">
-            <div class="topbar-inner" :class="{ 'full-width': fullWidth }">
+        <header class="topbar" :class="{ 'full-width': fullWidth }">
+            <div class="topbar-inner">
                 <RouterLink to="/" class="topbar-brand-link" aria-label="Videoconv — home">
                     <span class="topbar-brand-icon" aria-hidden="true">
                         <i class="pi pi-video" />
@@ -54,8 +54,9 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
 <style scoped>
 /* App scaffolding: a full-viewport column, the accent top bar over the one
    scroll container for views. The bar's content and the views share one
-   centred column, so the brand lines up with the page titles; a fullWidth
-   route drops the column in both. */
+   centred column, so the brand's tile and the gear's glyph line up with the
+   page's edges; a fullWidth route drops the column in both, and its bar takes
+   the editor panels' side padding. */
 .app-container {
     display: flex;
     flex-direction: column;
@@ -68,11 +69,25 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
 
 /* --- Top bar --- */
 .topbar {
+    --topbar-btn-size: 2.25rem;
+    --topbar-icon-size: 1rem;
     flex-shrink: 0;
     height: var(--app-topbar-height);
     padding: 0 2rem;
     background: var(--app-accent);
     color: var(--c-primary-contrast-color);
+    /* The same gutter as .main-content reserves for its scrollbar (none with
+       overlay scrollbars), so the bar's column is as wide as the content's,
+       whether the page scrolls or not. A gutter needs overflow other than
+       visible; nothing in this bar draws outside it. */
+    overflow: hidden;
+    scrollbar-gutter: stable;
+}
+/* A fullWidth view scrolls itself, so there is no gutter to match; its
+   header controls live in this bar, which must not clip them. */
+.topbar.full-width {
+    padding: 0 0.75rem;
+    overflow: visible;
 }
 
 .topbar-inner {
@@ -84,7 +99,7 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
     max-width: var(--app-content-max-width);
     margin: 0 auto;
 }
-.topbar-inner.full-width {
+.topbar.full-width .topbar-inner {
     max-width: none;
 }
 
@@ -134,19 +149,23 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
     display: flex;
     align-items: center;
     gap: 0.25rem;
+    /* The gear's glyph, not its button, ends on the column's right edge. */
+    margin-right: calc((var(--topbar-icon-size) - var(--topbar-btn-size)) / 2);
 }
 
 .topbar-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 2.25rem;
-    height: 2.25rem;
+    width: var(--topbar-btn-size);
+    height: var(--topbar-btn-size);
     border-radius: var(--app-radius);
     color: inherit;
     text-decoration: none;
-    font-size: 1.05rem;
     transition: background 0.15s;
+}
+.topbar-btn i {
+    font-size: var(--topbar-icon-size);
 }
 .topbar-btn:hover,
 .topbar-btn.active {
@@ -166,6 +185,8 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
     padding: 2rem;
     overflow-x: hidden;
     overflow-y: auto;
+    /* Matched by .topbar: see there. */
+    scrollbar-gutter: stable;
 }
 
 .content-inner {
@@ -174,10 +195,12 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
     margin: 0 auto;
 }
 
-/* A fullWidth view gets the whole area, no padding, and scrolls itself. */
+/* A fullWidth view gets the whole area, no padding, and scrolls itself.
+   clip, not hidden: nothing can scroll this box (so it reserves no gutter
+   either). */
 .main-content.full-width {
     padding: 0;
-    overflow: hidden;
+    overflow: clip;
 }
 .main-content.full-width .content-inner {
     max-width: none;
@@ -185,14 +208,14 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
 }
 
 @media (max-width: 640px) {
-    .topbar,
+    .topbar:not(.full-width),
     .main-content:not(.full-width) {
         padding-left: 1rem;
         padding-right: 1rem;
     }
     /* A fullWidth view's header controls need the room: the brand keeps its
        icon, still a link home named by its aria-label. */
-    .topbar-inner.full-width .topbar-title {
+    .topbar.full-width .topbar-title {
         display: none;
     }
 }

@@ -472,6 +472,22 @@ func TestOpenAPIResponseContract(t *testing.T) {
 					specPath: "/pipelines/{pipelineId}", wantStatus: http.StatusNotFound},
 				{name: "list node types", method: http.MethodGet, path: "/pipeline-node-types",
 					specPath: "/pipeline-node-types", wantStatus: http.StatusOK},
+				// pipeline validations
+				{name: "validate valid graph", method: http.MethodPost, path: "/pipeline-validations",
+					specPath: "/pipeline-validations", body: `{"graph":` + userExampleGraph + `}`, wantStatus: http.StatusOK},
+				{name: "validate graph with problems", method: http.MethodPost, path: "/pipeline-validations",
+					specPath: "/pipeline-validations", body: `{"graph":{"version":1,"nodes":[],"edges":[]}}`,
+					wantStatus: http.StatusOK},
+				{name: "validate malformed json", method: http.MethodPost, path: "/pipeline-validations",
+					specPath: "/pipeline-validations", body: `{"graph":`, wantStatus: http.StatusBadRequest},
+				{name: "validate unknown field", method: http.MethodPost, path: "/pipeline-validations",
+					specPath: "/pipeline-validations", body: `{"graph":{"version":1,"nodes":[],"edges":[]},"name":"x"}`,
+					wantStatus: http.StatusBadRequest},
+				{name: "validate ghost node", method: http.MethodPost, path: "/pipeline-validations",
+					specPath: "/pipeline-validations", body: `{"graph":` + ghostEdgeGraph + `}`,
+					wantStatus: http.StatusUnprocessableEntity},
+				{name: "validate without graph", method: http.MethodPost, path: "/pipeline-validations",
+					specPath: "/pipeline-validations", body: `{}`, wantStatus: http.StatusUnprocessableEntity},
 
 				// folders
 				{name: "list roots", method: http.MethodGet, path: "/fs/directories",
@@ -832,6 +848,8 @@ var pipelinesCases = []contractCase{
 	{method: http.MethodPatch, path: "/pipelines/x/schedules/s", specPath: "/pipelines/{pipelineId}/schedules/{scheduleId}",
 		body: `{"enabled":true}`},
 	{method: http.MethodDelete, path: "/pipelines/x/schedules/s", specPath: "/pipelines/{pipelineId}/schedules/{scheduleId}"},
+	{method: http.MethodPost, path: "/pipeline-validations", specPath: "/pipeline-validations",
+		body: `{"graph":{"version":1,"nodes":[],"edges":[]}}`},
 }
 
 // foldersCases are one request to every folders operation, for the 500 contract.
@@ -941,11 +959,15 @@ func (failingPipelines) GetPreview(context.Context, string, string) (pipelines.P
 	return pipelines.Preview{}, errors.New("db down")
 }
 
+func (failingPipelines) Validate(pipelines.Document) (pipelines.Validation, error) {
+	return pipelines.Validation{}, errors.New("db down")
+}
+
 func (failingPipelines) Catalogue() []pipelines.NodeType { return nil }
 
-// userExamplePipeline is a property feeding a source, which is re-encoded in
-// two qualities, each into two containers, all saved into one folder.
-var userExamplePipeline = func() string {
+// userExampleGraph is a property feeding a source, which is re-encoded in two
+// qualities, each into two containers, all saved into one folder.
+var userExampleGraph = func() string {
 	node := func(id, typ string, settings, inputs string) string {
 		return `{"id":"` + id + `","type":"` + typ + `","position":{"x":0,"y":0},"settings":` + settings + `,"inputs":` + inputs + `}`
 	}
@@ -976,9 +998,16 @@ var userExamplePipeline = func() string {
 		edge("e10", "lo-mp4", "out", "save", "in"),
 		edge("e11", "lo-mkv", "out", "save", "in"),
 	}
-	return `{"name":"Contract","description":"user example","graph":{"version":1,"nodes":[` +
-		strings.Join(nodes, ",") + `],"edges":[` + strings.Join(edges, ",") + `]}}`
+	return `{"version":1,"nodes":[` + strings.Join(nodes, ",") + `],"edges":[` + strings.Join(edges, ",") + `]}`
 }()
+
+// userExamplePipeline is the pipeline of userExampleGraph.
+var userExamplePipeline = `{"name":"Contract","description":"user example","graph":` + userExampleGraph + `}`
+
+// ghostEdgeGraph has a wire to a node that is not in the graph.
+const ghostEdgeGraph = `{"version":1,"nodes":[` +
+	`{"id":"a","type":"mock.load_folder","position":{"x":0,"y":0},"settings":{},"inputs":{}}],` +
+	`"edges":[{"id":"e","from":{"node":"a","port":"files"},"to":{"node":"ghost","port":"in"}}]}`
 
 // videoFolder returns a new folder holding movie.mkv, show.mp4 and notes.srt,
 // for the load-folder node of a pipeline run or previewed in these tests.
@@ -1003,9 +1032,7 @@ func inBody(t *testing.T, folder string) string {
 	return string(b)
 }
 
-const ghostEdgePipeline = `{"name":"Contract","graph":{"version":1,"nodes":[` +
-	`{"id":"a","type":"mock.load_folder","position":{"x":0,"y":0},"settings":{},"inputs":{}}],` +
-	`"edges":[{"id":"e","from":{"node":"a","port":"files"},"to":{"node":"ghost","port":"in"}}]}}`
+const ghostEdgePipeline = `{"name":"Contract","graph":` + ghostEdgeGraph + `}`
 
 // TestPipelineContractDetails checks the pieces the contract table cannot:
 // Location, validity, the pointer of a document-shape 422 and the catalogue size.
@@ -1049,6 +1076,57 @@ func TestPipelineContractDetails(t *testing.T) {
 	}
 	if len(cat.Items) != 5 {
 		t.Errorf("catalogue: got %d node types, want 5", len(cat.Items))
+	}
+}
+
+// TestValidatePipelineContractDetails checks the answers of a validation: a
+// valid graph, the problems of a broken one, the pointers of a shape 422 (the
+// same as a save's) and that nothing is stored.
+func TestValidatePipelineContractDetails(t *testing.T) {
+	deps := newDeps(t)
+	r := newTestRouter(t, deps, false)
+	type validation struct {
+		Valid    bool `json:"valid"`
+		Problems []struct {
+			Pointer string `json:"pointer"`
+			Detail  string `json:"detail"`
+		} `json:"problems"`
+	}
+	validate := func(body string) (int, validation, string) {
+		t.Helper()
+		rec := serve(r, http.MethodPost, "/pipeline-validations", body)
+		var v validation
+		if rec.Code == http.StatusOK {
+			if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return rec.Code, v, rec.Body.String()
+	}
+
+	code, v, body := validate(`{"graph":` + userExampleGraph + `}`)
+	if code != http.StatusOK || !v.Valid || len(v.Problems) != 0 || !strings.Contains(body, `"problems":[]`) {
+		t.Errorf("user example: got %d %s, want 200 valid with no problems", code, body)
+	}
+
+	broken := strings.Replace(userExampleGraph, `{"quality":"high"}`, `{"quality":"nope"}`, 1)
+	code, v, body = validate(`{"graph":` + broken + `}`)
+	if code != http.StatusOK || v.Valid || len(v.Problems) == 0 || v.Problems[0].Pointer != "/graph/nodes/2/settings/quality" {
+		t.Errorf("broken quality: got %d %s, want 200 with a problem on /graph/nodes/2/settings/quality", code, body)
+	}
+
+	code, _, body = validate(`{"graph":` + ghostEdgeGraph + `}`)
+	if code != http.StatusUnprocessableEntity || !strings.Contains(body, `"/graph/edges/0/to/node"`) {
+		t.Errorf("ghost edge: got %d %s, want a 422 pointing at /graph/edges/0/to/node", code, body)
+	}
+	code, _, body = validate(`{"graph":null}`)
+	if code != http.StatusUnprocessableEntity || !strings.Contains(body, `"pointer":"/graph"`) {
+		t.Errorf("null graph: got %d %s, want a 422 pointing at /graph", code, body)
+	}
+
+	list, err := deps.pipelines.List(context.Background())
+	if err != nil || len(list) != 0 {
+		t.Errorf("a validation stored a pipeline: %+v, %v", list, err)
 	}
 }
 
@@ -1171,6 +1249,230 @@ func TestSetPipelineDefaults(t *testing.T) {
 	rec = serve(r, http.MethodPatch, "/pipelines/"+before.ID+"/defaults", `{"properties":{"in":true}}`)
 	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"/properties/in"`) {
 		t.Errorf("wrong type: got %d %s, want a 422 pointing at /properties/in", rec.Code, rec.Body.String())
+	}
+}
+
+// listPropertyPipeline is a pipeline whose list property exts (options mkv and
+// mp4, no default) is wired into load folder's optional extensions input; the
+// path property in picks the folder.
+var listPropertyPipeline = func() string {
+	node := func(id, typ string, settings, inputs string) string {
+		return `{"id":"` + id + `","type":"` + typ + `","position":{"x":0,"y":0},"settings":` + settings + `,"inputs":` + inputs + `}`
+	}
+	edge := func(id, from, fromPort, to, toPort string) string {
+		return `{"id":"` + id + `","from":{"node":"` + from + `","port":"` + fromPort + `"},"to":{"node":"` + to + `","port":"` + toPort + `"}}`
+	}
+	nodes := []string{
+		node("in", "property", `{"name":"in","type":"path"}`, `{}`),
+		node("exts", "property", `{"name":"exts","type":"list","options":["mkv","mp4"]}`, `{}`),
+		node("load", "mock.load_folder", `{"extensions":["mp4"]}`, `{}`),
+		node("box", "mock.container", `{}`, `{}`),
+		node("save", "mock.save_folder", `{}`, `{"folder":"/out"}`),
+	}
+	edges := []string{
+		edge("e1", "in", "value", "load", "folder"),
+		edge("e2", "exts", "value", "load", "extensions"),
+		edge("e3", "load", "files", "box", "in"),
+		edge("e4", "box", "out", "save", "in"),
+	}
+	return `{"name":"List property","graph":{"version":1,"nodes":[` + strings.Join(nodes, ",") +
+		`],"edges":[` + strings.Join(edges, ",") + `]}}`
+}()
+
+// createPipeline posts the pipeline body and returns the new pipeline's id.
+func createPipeline(t *testing.T, r http.Handler, body string) string {
+	t.Helper()
+	rec := serve(r, http.MethodPost, "/pipelines", body)
+	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"valid":true`) {
+		t.Fatalf("create: got %d %s, want a valid pipeline", rec.Code, rec.Body.String())
+	}
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	return p.ID
+}
+
+// validateRequestBody checks that body matches the request schema the spec
+// documents for the operation; want false checks that the schema refuses it.
+func validateRequestBody(t *testing.T, doc *openapi3.T, method, specPath, body string, want bool) {
+	t.Helper()
+	op := doc.Paths.Value(specPath).GetOperation(method)
+	if op == nil || op.RequestBody == nil {
+		t.Fatalf("spec has no request body for %s %s", method, specPath)
+	}
+	media := op.RequestBody.Value.Content.Get("application/json")
+	if media == nil || media.Schema == nil {
+		t.Fatalf("spec has no JSON request schema for %s %s", method, specPath)
+	}
+	var v any
+	if err := json.Unmarshal([]byte(body), &v); err != nil {
+		t.Fatal(err)
+	}
+	err := media.Schema.Value.VisitJSON(v, openapi3.EnableJSONSchema2020())
+	if want && err != nil {
+		t.Errorf("%s %s: the spec refuses the body %s: %v", method, specPath, body, err)
+	}
+	if !want && err == nil {
+		t.Errorf("%s %s: the spec accepts the body %s", method, specPath, body)
+	}
+}
+
+// listCase is a request carrying a list property value and its expected answer.
+type listCase struct {
+	name, path, specPath, body string
+	wantStatus                 int
+	// wantDetail is the detail on /properties/exts of a 422.
+	wantDetail string
+}
+
+// checkListCases sends each case, checks its status, the field error of a 422
+// and that request and response match the spec.
+func checkListCases(t *testing.T, doc *openapi3.T, r http.Handler, method string, cases []listCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			validateRequestBody(t, doc, method, tc.specPath, tc.body, true)
+			rec := serve(r, method, tc.path, tc.body)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status: got %d, want %d; body: %s", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			validateResponse(t, doc, method, tc.specPath, rec)
+			if tc.wantDetail == "" {
+				return
+			}
+			want := `{"pointer":"/properties/exts","detail":"` + tc.wantDetail + `"}`
+			if !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("body: got %s, want the field error %s", rec.Body.String(), want)
+			}
+		})
+	}
+}
+
+// TestSetPipelineDefaultsListProperty checks a list property's default is a
+// list of strings, stored when it is a non-empty pick of the options and a 422
+// on /properties/exts otherwise, and that the spec takes such bodies.
+func TestSetPipelineDefaultsListProperty(t *testing.T) {
+	doc := loadSpec(t)
+	r := newTestRouter(t, newDeps(t), false)
+	id := createPipeline(t, r, listPropertyPipeline)
+	path := "/pipelines/" + id + "/defaults"
+	const spec = "/pipelines/{pipelineId}/defaults"
+
+	checkListCases(t, doc, r, http.MethodPatch, []listCase{
+		{name: "a pick of the options", path: path, specPath: spec, body: `{"properties":{"exts":["mkv"]}}`,
+			wantStatus: http.StatusNoContent},
+		{name: "an item not among the options", path: path, specPath: spec, body: `{"properties":{"exts":["mkv","avi"]}}`,
+			wantStatus: http.StatusUnprocessableEntity, wantDetail: "must be one of the options: mkv, mp4"},
+		{name: "an empty pick", path: path, specPath: spec, body: `{"properties":{"exts":[]}}`,
+			wantStatus: http.StatusUnprocessableEntity, wantDetail: "pick at least one"},
+		{name: "a string for a list", path: path, specPath: spec, body: `{"properties":{"exts":"mkv"}}`,
+			wantStatus: http.StatusUnprocessableEntity, wantDetail: "must be a list value"},
+	})
+	rec := serve(r, http.MethodGet, "/pipelines/"+id, "")
+	if !strings.Contains(rec.Body.String(), `"default":["mkv"]`) {
+		t.Errorf("get: got %s, want the stored default [\"mkv\"]", rec.Body.String())
+	}
+	// a list holds strings only
+	validateRequestBody(t, doc, http.MethodPatch, spec, `{"properties":{"exts":[1]}}`, false)
+}
+
+// TestRunPipelineListProperty checks a run or preview value of a list property
+// is a non-empty pick of its options, a 422 on /properties/exts otherwise with
+// nothing queued, and that a run loads only the picked extensions.
+func TestRunPipelineListProperty(t *testing.T) {
+	doc := loadSpec(t)
+	deps := newDeps(t)
+	r := newTestRouter(t, deps, false)
+	id := createPipeline(t, r, listPropertyPipeline)
+	folder := videoFolder(t)
+	body := func(exts any) string {
+		b, err := json.Marshal(map[string]any{"properties": map[string]any{"in": folder, "exts": exts}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	runs, previews := "/pipelines/"+id+"/runs", "/pipelines/"+id+"/previews"
+	const runsSpec, previewsSpec = "/pipelines/{pipelineId}/runs", "/pipelines/{pipelineId}/previews"
+
+	checkListCases(t, doc, r, http.MethodPost, []listCase{
+		{name: "run with an empty pick", path: runs, specPath: runsSpec, body: body([]string{}),
+			wantStatus: http.StatusUnprocessableEntity, wantDetail: "pick at least one"},
+		{name: "run with an item not among the options", path: runs, specPath: runsSpec, body: body([]string{"avi"}),
+			wantStatus: http.StatusUnprocessableEntity, wantDetail: "must be one of the options: mkv, mp4"},
+		{name: "run without a value or a default", path: runs, specPath: runsSpec, body: body(nil),
+			wantStatus: http.StatusUnprocessableEntity},
+		{name: "preview with an item not among the options", path: previews, specPath: previewsSpec,
+			body: body([]string{"avi"}), wantStatus: http.StatusUnprocessableEntity,
+			wantDetail: "must be one of the options: mkv, mp4"},
+	})
+	rec := serve(r, http.MethodGet, runs, "")
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"id"`) {
+		t.Fatalf("runs: got %d %s, want none", rec.Code, rec.Body.String())
+	}
+
+	validateRequestBody(t, doc, http.MethodPost, runsSpec, body([]string{"mkv"}), true)
+	rec = serve(r, http.MethodPost, runs, body([]string{"mkv"}))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("run with a pick: got %d %s, want 202", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodPost, runsSpec, rec)
+	var run struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &run); err != nil {
+		t.Fatal(err)
+	}
+	waitRunStatus(t, deps.jobs, run.ID, "complete")
+	log := serve(r, http.MethodGet, "/job-runs/"+run.ID+"/log", "").Body.String()
+	if !strings.Contains(log, "/out/movie") || strings.Contains(log, "/out/show") {
+		t.Errorf("log: got %s, want movie.mkv written and show.mp4 left out", log)
+	}
+}
+
+// TestNodeTypesOptionalInput checks the catalogue marks load folder's
+// extensions input optional, leaves optional out on other ports, and offers
+// the list property type with its options setting.
+func TestNodeTypesOptionalInput(t *testing.T) {
+	doc := loadSpec(t)
+	r := newTestRouter(t, newDeps(t), false)
+	rec := serve(r, http.MethodGet, "/pipeline-node-types", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("node types: got %d %s", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodGet, "/pipeline-node-types", rec)
+	var cat struct {
+		Items []struct {
+			ID     string           `json:"id"`
+			Inputs []map[string]any `json:"inputs"`
+			// Settings are compared as raw JSON.
+			Settings []json.RawMessage `json:"settings"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil {
+		t.Fatal(err)
+	}
+	inputs := map[string]map[string]any{}
+	settings := map[string]string{}
+	for _, nt := range cat.Items {
+		for _, p := range nt.Inputs {
+			inputs[nt.ID+"."+p["name"].(string)] = p
+		}
+		for _, s := range nt.Settings {
+			settings[nt.ID] += string(s)
+		}
+	}
+	if p := inputs["mock.load_folder.extensions"]; p == nil || p["optional"] != true || p["type"] != "list" {
+		t.Errorf("load folder extensions: got %v, want an optional list input", p)
+	}
+	if p := inputs["mock.load_folder.folder"]; p == nil || p["optional"] != nil {
+		t.Errorf("load folder folder: got %v, want no optional field", p)
+	}
+	if s := settings["property"]; !strings.Contains(s, `"list"`) || !strings.Contains(s, `"name":"options","label":"Options","kind":"textList"`) {
+		t.Errorf("property settings: got %s, want the list type and the options setting", s)
 	}
 }
 

@@ -14,6 +14,7 @@ import ToggleSwitch from 'primevue/toggleswitch'
 import { useToast } from 'primevue/usetoast'
 import FolderPickerDialog from '@/components/files/FolderPickerDialog.vue'
 import PathInput from '@/components/files/PathInput.vue'
+import MultiSelectAll from '@/components/forms/MultiSelectAll.vue'
 import JobRunLogDialog from '@/components/jobs/JobRunLogDialog.vue'
 import JobRunsTable from '@/components/jobs/JobRunsTable.vue'
 import PipelineScheduleDialog from '@/components/pipelines/PipelineScheduleDialog.vue'
@@ -36,6 +37,7 @@ import {
     pipelineRefreshError,
     propertiesOf,
     runErrorsByProperty,
+    sameValue,
     VALUE_TYPE_LABELS,
     type PipelineProperty
 } from '@/lib/pipelines'
@@ -100,10 +102,11 @@ const values = ref<Record<string, unknown>>({})
 const errors = ref<Record<string, string>>({})
 
 // A new pipeline, or new properties: start again from the defaults. Keyed on
-// the names and types only, so the refetch after saving a default does not
-// overwrite what the user is typing.
+// the names, types and a list's options only, so the refetch after saving a
+// default does not overwrite what the user is typing, while an option removed
+// in the editor does not stay picked.
 watch(
-    () => JSON.stringify([id.value, properties.value.map((p) => [p.name, p.type])]),
+    () => JSON.stringify([id.value, properties.value.map((p) => [p.name, p.type, p.options])]),
     () => {
         values.value = Object.fromEntries(properties.value.map((p) => [p.name, p.default]))
         errors.value = {}
@@ -111,14 +114,15 @@ watch(
     { immediate: true }
 )
 
-// Every edit becomes the property's default: typed values 600 ms after the
-// last change (or when the field loses focus), toggles at once. A cleared field
-// removes the default. What is pending is saved before a run, and when the
+// Every edit becomes the property's default: typed values and list picks 600 ms
+// after the last change (or when the field loses focus, the list's dropdown
+// closes), toggles at once. A cleared field, or an emptied pick, removes the
+// default. What is pending is saved before a run, and when the
 // user leaves the page or moves to another pipeline; when the browser unloads
 // the page (closed, reloaded), through a keepalive request.
 const SAVE_DELAY_MS = 600
 
-type DefaultValue = string | number | boolean | null
+type DefaultValue = string | number | boolean | string[] | null
 
 const defaults = useDebouncedSave<string, DefaultValue>(
     (pipelineId, properties) => setDefaults.mutateAsync({ id: pipelineId, properties }),
@@ -147,7 +151,7 @@ watch(
         const cleared: Record<string, string> = {}
         let changed = false
         for (const [name, stored, busy] of fields) {
-            if (busy || next[name] === stored) continue
+            if (busy || sameValue(next[name], stored)) continue
             next[name] = stored
             cleared[name] = ''
             changed = true
@@ -174,7 +178,7 @@ function saveAfterBlur() {
 }
 
 function setValue(name: string, v: unknown, immediate = false) {
-    const value = v === '' || v === null ? undefined : v
+    const value = v === '' || v === null || (Array.isArray(v) && !v.length) ? undefined : v
     values.value = { ...values.value, [name]: value }
     if (errors.value[name]) errors.value = { ...errors.value, [name]: '' }
     if (deleted.value) return
@@ -189,6 +193,20 @@ const num = (name: string) => {
     const v = values.value[name]
     return typeof v === 'number' ? v : null
 }
+const list = (name: string) => {
+    const v = values.value[name]
+    return Array.isArray(v) ? (v as string[]) : []
+}
+
+// A list pick is kept in the order of the options, whatever the click order, so
+// a reordered pick is no change.
+function ordered(p: PipelineProperty, picked: string[]) {
+    return (p.options ?? []).filter((o) => picked.includes(o))
+}
+
+// The message of a property with no value: a list asks for a pick, as the server does.
+const missingMessage = (p: PipelineProperty) =>
+    p.type === 'list' ? 'Pick at least one' : 'A value is required'
 
 // The folder picker of a folder (path) property: it opens at the typed folder,
 // and a selection is saved at once, like a toggle.
@@ -226,7 +244,7 @@ async function start(
     if (!p || deleted.value) return null
     void defaults.flush()
     const missing = properties.value.filter((x) => values.value[x.name] === undefined)
-    errors.value = Object.fromEntries(missing.map((x) => [x.name, 'A value is required']))
+    errors.value = Object.fromEntries(missing.map((x) => [x.name, missingMessage(x)]))
     if (missing.length) return null
     try {
         return { ...(await send(p.id, values.value)), pipelineId: p.id }
@@ -443,6 +461,19 @@ async function cancel(runId: string) {
                                     :model-value="values[p.name] === true"
                                     :data-test="`prop-${p.name}`"
                                     @update:model-value="setValue(p.name, $event, true)"
+                                />
+                                <MultiSelectAll
+                                    v-else-if="p.type === 'list'"
+                                    :input-id="`prop-${p.name}`"
+                                    :model-value="list(p.name)"
+                                    :options="p.options ?? []"
+                                    :placeholder="`Choose ${p.name}`"
+                                    :invalid="!!errors[p.name]"
+                                    display="chip"
+                                    :data-test="`prop-${p.name}`"
+                                    fluid
+                                    @update:model-value="setValue(p.name, ordered(p, $event))"
+                                    @hide="defaults.flush()"
                                 />
                                 <PathInput
                                     v-else-if="p.type === 'path'"

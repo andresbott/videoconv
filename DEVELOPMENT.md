@@ -3,8 +3,9 @@
 ## Overview
 
 The Go code lives in three tiers: `app/` (CLI, servers, handlers, wiring), `internal/` (business modules: `jobs`,
-plus the media packages `ffmpegtranscode`, `ffprobe` and `tmpl` kept from the old CLI and not wired in yet) and
-`libs/` (agnostic foundation: the Go API client). The Vue web UI lives in `webui/`, packaging, sample config and
+`profiles` and `pipelines`, plus the media packages `ffmpegtranscode`, `ffprobe` and `tmpl` kept from the old CLI and
+not wired in yet) and `libs/` (agnostic foundation: the Go API client, the `flowgraph` pipeline engine and the
+`fsbrowse` folder browser). The Vue web UI lives in `webui/`, packaging, sample config and
 conversion templates in `zarf/`, and the OpenAPI contract and docs in `docs/`.
 [docs/agents/architecture.md](docs/agents/architecture.md) explains each folder, the rules between them, and links to
 every topic doc.

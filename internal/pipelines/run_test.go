@@ -257,6 +257,19 @@ func TestCheckProperties(t *testing.T) {
 			want:  []FieldError{{Field: "properties/title", Msg: "must be a text value"}}},
 		{name: "unknown property names are ignored", doc: propsDoc(),
 			props: map[string]any{"count": 2, "a/b~c": "/x", "nope": []any{1}}},
+		{name: "a list pick", doc: listDoc(nil), props: map[string]any{"exts": []any{"mp4"}}},
+		{name: "a list pick overrides the default", doc: listDoc([]any{"mkv"}), props: map[string]any{"exts": []any{"mp4"}}},
+		{name: "a list default", doc: listDoc([]any{"mkv"})},
+		{name: "an empty list pick", doc: listDoc([]any{"mkv"}), props: map[string]any{"exts": []any{}},
+			want: []FieldError{{Field: "properties/exts", Msg: "pick at least one"}}},
+		{name: "a list value that is not an option", doc: listDoc(nil), props: map[string]any{"exts": []any{"mkv", "avi"}},
+			want: []FieldError{{Field: "properties/exts", Msg: "must be one of the options: mkv, mp4"}}},
+		{name: "an empty stored list default", doc: listDoc([]any{}),
+			want: []FieldError{{Field: "properties/exts", Msg: "pick at least one"}}},
+		{name: "a stored default that is not an option", doc: listDoc([]any{"avi"}),
+			want: []FieldError{{Field: "properties/exts", Msg: "must be one of the options: mkv, mp4"}}},
+		{name: "a wrong-typed stored default", doc: listDoc("mkv"),
+			want: []FieldError{{Field: "properties/exts", Msg: "must be a list value"}}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -426,6 +439,9 @@ func TestLoadFolderListsSelectedExtensions(t *testing.T) {
 		{name: "a path that is not clean", folder: dir + "/./", exts: []string{"avi"}, want: []string{"trailer.avi"}},
 		{name: "no match is no error", folder: dir, exts: []string{"webm"}},
 		{name: "no extensions select nothing", folder: dir},
+		{name: "extensions are trimmed, lose a leading dot and match any case", folder: dir,
+			exts: []string{" .MKV ", "Mp4"}, want: []string{"Clip.MKV", "movie.mkv", "show.mp4"}},
+		{name: "a lone dot or blank selects nothing", folder: dir, exts: []string{".", " ", ""}},
 		{name: "a missing folder", folder: filepath.Join(dir, "missing"), exts: []string{"mkv"}, err: "load folder: "},
 		{name: "a file", folder: filepath.Join(dir, "movie.mkv"), exts: []string{"mkv"}, err: "load folder: "},
 		{name: "a blank folder", folder: " \t", exts: []string{"mkv"}, err: "load folder: no folder given"},
@@ -477,6 +493,65 @@ func TestLoadFolderFailureIsSourceError(t *testing.T) {
 	if e := res.Errors[0]; e.Source != "load" || e.NodeID != "load" || e.Item != -1 ||
 		!strings.HasPrefix(e.Msg, "load folder: ") {
 		t.Errorf("error = %+v", e)
+	}
+}
+
+// wiredExtensions loads folder with the extensions setting ["mp4"] and saves
+// to /out; with wired, a list property "exts" with the options " .MKV ", avi
+// and mp4 feeds load folder's extensions input.
+func wiredExtensions(folder string, wired bool) Document {
+	doc := simpleChain(folder, nil, nil)
+	doc.Nodes[0].Settings["extensions"] = []any{"mp4"}
+	if wired {
+		doc.Nodes = append(doc.Nodes, node("exts", PropertyType,
+			map[string]any{"name": "exts", "type": "list", "options": []any{" .MKV ", "avi", "mp4"}}, nil))
+		doc.Edges = append(doc.Edges, edge("ex", "exts", "value", "load", "extensions"))
+	}
+	return doc
+}
+
+func TestLoadFolderWiredExtensions(t *testing.T) {
+	dir := videoDir(t, "a.mkv", "b.MP4", "c.avi", ".d.mkv")
+	tests := []struct {
+		name  string
+		doc   Document
+		props map[string]any
+		want  string // the one file loaded
+	}{
+		{name: "the wired pick replaces the setting", doc: wiredExtensions(dir, true),
+			props: map[string]any{"exts": []any{" .MKV "}}, want: "a.mkv"},
+		{name: "unwired, the setting applies", doc: wiredExtensions(dir, false), want: "b.MP4"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if ps := problems(tc.doc); len(ps) != 0 {
+				t.Fatalf("problems = %v", ps)
+			}
+			res, err := RunDocument(context.Background(), tc.doc, tc.props)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{"/out/" + tc.want}; !slices.Equal(res.Outputs, want) || len(res.Errors) != 0 {
+				t.Errorf("run = %+v, want outputs %v", res, want)
+			}
+			pv, err := PreviewDocument(context.Background(), tc.doc, tc.props)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(pv.Inputs) != 1 || pv.Inputs[0].Path != filepath.Join(dir, tc.want) {
+				t.Errorf("preview inputs = %+v, want only %s", pv.Inputs, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadFolderInputs(t *testing.T) {
+	want := []flowgraph.Port{
+		{Name: "folder", Label: "Folder", Type: "path"},
+		{Name: "extensions", Label: "Extensions", Type: "list", Optional: true},
+	}
+	if got := loadFolder(newExecEnv(false)).Inputs; !reflect.DeepEqual(got, want) {
+		t.Errorf("inputs = %+v", got)
 	}
 }
 
