@@ -190,5 +190,10 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
         padding-left: 1rem;
         padding-right: 1rem;
     }
+    /* A fullWidth view's header controls need the room: the brand keeps its
+       icon, still a link home named by its aria-label. */
+    .topbar-inner.full-width .topbar-title {
+        display: none;
+    }
 }
 </style>
