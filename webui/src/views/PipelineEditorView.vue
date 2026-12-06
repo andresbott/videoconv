@@ -179,22 +179,6 @@ function reset() {
 
 watch(id, reset)
 
-// Load a pipeline when it is a new one, or a newer version of the open one
-// and nothing is being edited: a refetch of what was just saved changes
-// nothing, so it must not reset the canvas. A newer version is a new updatedAt
-// or different content: saving a property's default (from the pipeline page)
-// leaves updatedAt alone, and a later Save must not put the old default back.
-watch(
-    () => query.data.value,
-    (p) => {
-        if (!p) return
-        const open = saved.value
-        const newer = p.updatedAt !== open?.updatedAt || snapshotOf(p) !== savedSnapshot.value
-        if (!open || p.id !== open.id || (!dirty.value && newer)) load(p)
-    },
-    { immediate: true }
-)
-
 // --- Name and description ---
 
 const infoVisible = ref(false)
@@ -550,6 +534,25 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
 
 onMounted(() => window.addEventListener('beforeunload', onBeforeUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload))
+
+// --- Loading ---
+
+// Load a pipeline when it is a new one, or a newer version of the open one
+// and nothing is being edited: a refetch of what was just saved changes
+// nothing, so it must not reset the canvas. A newer version is a new updatedAt
+// or different content: saving a property's default (from the pipeline page)
+// leaves updatedAt alone, and a later Save must not put the old default back.
+// It runs load during setup, so it must come after everything load reads.
+watch(
+    () => query.data.value,
+    (p) => {
+        if (!p) return
+        const open = saved.value
+        const newer = p.updatedAt !== open?.updatedAt || snapshotOf(p) !== savedSnapshot.value
+        if (!open || p.id !== open.id || (!dirty.value && newer)) load(p)
+    },
+    { immediate: true }
+)
 </script>
 
 <template>

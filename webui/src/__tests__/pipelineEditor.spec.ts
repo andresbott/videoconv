@@ -9,7 +9,9 @@ import type { Graph, Pipeline, PipelineValidation } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
 import { fromFlow, toFlow, withoutPositions } from '@/lib/pipelines'
 import { APP_HEADER_CONTEXT_ID } from '@/lib/appHeader'
-import { mountWithApp, problem } from './helpers'
+import type { QueryClient } from '@tanstack/vue-query'
+import { queryKeys } from '@/composables/useApi'
+import { mountWithApp, problem, testQueryClient } from './helpers'
 import { nodeTypes, userExample } from './pipelineFixtures'
 
 vi.mock('@/lib/api/api')
@@ -142,14 +144,15 @@ const Host = defineComponent({
 // test fires in the next.
 const mounted: VueWrapper[] = []
 
-async function mountEditor() {
+async function mountEditor(queryClient?: QueryClient) {
     const w = await mountWithApp(
         Host,
         {},
         {
             views: { 'pipeline-editor': PipelineEditorView },
             path: '/pipelines/p1/edit',
-            attachTo: document.body
+            attachTo: document.body,
+            queryClient
         }
     )
     mounted.push(w)
@@ -294,6 +297,17 @@ describe('Pipeline editor', () => {
         await openInfo()
         expect(infoInput('name')?.value).toBe('Example')
         expect(infoInput('description')?.value).toBe('Four outputs')
+    })
+
+    // A pipeline already in the cache (opened from its page) loads during
+    // setup, before the editor has declared everything the load reads.
+    it('opens a pipeline with wires that is already in the cache', async () => {
+        const qc = testQueryClient()
+        qc.setQueryData(queryKeys.pipeline('p1'), pipeline())
+        const w = await mountEditor(qc)
+        expect(document.body.querySelector('[data-test="pipeline-save"]')).not.toBeNull()
+        expect(w.find('.canvas').exists()).toBe(true)
+        expect(w.findAll('[data-node]')).toHaveLength(9)
     })
 
     it('changes the name and description in the dialog of the name button, on Apply', async () => {
