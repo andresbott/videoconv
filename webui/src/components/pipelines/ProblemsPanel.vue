@@ -63,10 +63,6 @@ const rows = computed<Row[]>(() => [
 </template>
 
 <style scoped>
-.problems {
-    padding: 0.5rem 0.75rem;
-    font-size: 0.85rem;
-}
 .ok {
     margin: 0;
     color: var(--app-text-muted);
