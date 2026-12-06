@@ -1223,6 +1223,34 @@ describe('Pipeline editor', () => {
             expect(dialog.textContent).toContain('a draft problem')
         })
 
+        it('says the earlier changes’ problems are shown while the later changes’ check runs', async () => {
+            vi.mocked(api.validatePipelineGraph).mockResolvedValueOnce(nodeProblem(9))
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            await addProperty(w)
+            await vi.advanceTimersByTimeAsync(600)
+            expect(invalidButton()).not.toBeNull()
+
+            let answer: (v: PipelineValidation) => void = () => {}
+            vi.mocked(api.validatePipelineGraph).mockImplementationOnce(
+                () => new Promise((resolve) => (answer = resolve))
+            )
+            await editTag(w, 'high', 'hq')
+            await vi.advanceTimersByTimeAsync(600)
+            expect(api.validatePipelineGraph).toHaveBeenCalledTimes(2)
+
+            invalidButton()!.click()
+            await vi.advanceTimersByTimeAsync(0)
+            expect(staleNote()?.trim()).toBe(
+                'These are the problems of your earlier changes; your changes are not checked yet.'
+            )
+
+            answer(nodeProblem(9))
+            await vi.advanceTimersByTimeAsync(0)
+            expect(problemsDialog()).not.toBeNull()
+            expect(staleNote()).toBeUndefined()
+        })
+
         it('drops Not checked when a later check succeeds', async () => {
             vi.mocked(api.validatePipelineGraph).mockRejectedValueOnce(
                 problem(500, { detail: 'boom' })

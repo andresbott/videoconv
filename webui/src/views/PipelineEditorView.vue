@@ -276,9 +276,14 @@ const checkError = computed(() =>
 )
 
 // The problems shown do not cover the graph: the saved version's for graph
-// changes, or an older draft's after the check of a later one failed.
+// changes, or an older draft's while the check of a later one waits, runs or
+// after it failed.
 const problemsStale = computed(
-    () => graphChanged.value && (status.value?.draft === false || !!checkError.value)
+    () =>
+        graphChanged.value &&
+        (status.value?.draft === false ||
+            !!checkError.value ||
+            (status.value !== undefined && graphKeyOf(status.value.graph) !== graphKey.value))
 )
 
 // --- Problems ---
