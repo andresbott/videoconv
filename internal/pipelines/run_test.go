@@ -257,6 +257,19 @@ func TestCheckProperties(t *testing.T) {
 			want:  []FieldError{{Field: "properties/title", Msg: "must be a text value"}}},
 		{name: "unknown property names are ignored", doc: propsDoc(),
 			props: map[string]any{"count": 2, "a/b~c": "/x", "nope": []any{1}}},
+		{name: "a list pick", doc: listDoc(nil), props: map[string]any{"exts": []any{"mp4"}}},
+		{name: "a list pick overrides the default", doc: listDoc([]any{"mkv"}), props: map[string]any{"exts": []any{"mp4"}}},
+		{name: "a list default", doc: listDoc([]any{"mkv"})},
+		{name: "an empty list pick", doc: listDoc([]any{"mkv"}), props: map[string]any{"exts": []any{}},
+			want: []FieldError{{Field: "properties/exts", Msg: "pick at least one"}}},
+		{name: "a list value that is not an option", doc: listDoc(nil), props: map[string]any{"exts": []any{"mkv", "avi"}},
+			want: []FieldError{{Field: "properties/exts", Msg: "must be one of the options: mkv, mp4"}}},
+		{name: "an empty stored list default", doc: listDoc([]any{}),
+			want: []FieldError{{Field: "properties/exts", Msg: "pick at least one"}}},
+		{name: "a stored default that is not an option", doc: listDoc([]any{"avi"}),
+			want: []FieldError{{Field: "properties/exts", Msg: "must be one of the options: mkv, mp4"}}},
+		{name: "a wrong-typed stored default", doc: listDoc("mkv"),
+			want: []FieldError{{Field: "properties/exts", Msg: "must be a list value"}}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

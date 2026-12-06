@@ -150,3 +150,56 @@ func TestSetDefaultsNotFound(t *testing.T) {
 		}
 	})
 }
+
+// listDoc has a list property "exts" with the options mkv and mp4 and the
+// default stored as def (none when nil).
+func listDoc(def any) Document {
+	settings := map[string]any{"name": "exts", "type": "list", "options": []any{"mkv", "mp4"}}
+	if def != nil {
+		settings["default"] = def
+	}
+	return Document{
+		Version: DocVersion,
+		Nodes:   []DocNode{node("p", PropertyType, settings, nil), node("load", "mock.load_folder", nil, nil)},
+	}
+}
+
+func TestApplyDefaultsList(t *testing.T) {
+	reg, err := newRegistry(newExecEnv(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name    string
+		val     any
+		want    any // the default stored; nil: none
+		wantErr string
+	}{
+		{name: "a pick is stored", val: []any{"mp4"}, want: []any{"mp4"}},
+		{name: "every option", val: []any{"mkv", "mp4"}, want: []any{"mkv", "mp4"}},
+		{name: "null removes the default", val: nil},
+		{name: "not an option", val: []any{"avi"}, want: []any{"mkv"}, wantErr: "must be one of the options: mkv, mp4"},
+		{name: "empty pick", val: []any{}, want: []any{"mkv"}, wantErr: "pick at least one"},
+		{name: "a string for a list", val: "mkv", want: []any{"mkv"}, wantErr: "must be a list value"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := listDoc([]any{"mkv"})
+			err := applyDefaults(reg, doc, map[string]any{"exts": tc.val})
+			var verr *ValidationError
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Fatalf("err = %v", err)
+			case tc.wantErr != "" && !errors.As(err, &verr):
+				t.Fatalf("err = %v, want *ValidationError", err)
+			case tc.wantErr != "":
+				if want := []FieldError{{Field: "properties/exts", Msg: tc.wantErr}}; !reflect.DeepEqual(verr.Errors, want) {
+					t.Fatalf("errors = %v, want %v", verr.Errors, want)
+				}
+			}
+			if got := doc.Nodes[0].Settings["default"]; !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("default = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
