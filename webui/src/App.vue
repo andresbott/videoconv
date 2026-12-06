@@ -72,7 +72,7 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
     height: var(--app-topbar-height);
     padding: 0 2rem;
     background: var(--app-accent);
-    color: var(--c-primary-contrast-color, #fff);
+    color: var(--c-primary-contrast-color);
 }
 
 .topbar-inner {
