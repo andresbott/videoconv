@@ -62,7 +62,7 @@ process"; follow them rather than inventing another scheme.
 | Client | `app/router/client_test.go`, `libs/client` | `libs/client` against the real router; client error decoding |
 | Process | `app/cmd/*_test.go` | config precedence and validation, bind errors, forced close of stuck handlers, one failing server stopping all, `runServer` wiring, the startup sweep of orphaned pipeline schedules |
 | Libs | `libs/**/…_test.go` | each lib alone, no app fixtures |
-| UI | `webui/src/__tests__/` | the shell, the nav, the home page, the settings, the router, `apiError.ts`, the jobs helpers, the preview calls of `api.ts`, the preview result and the run dialog's Result and Log tabs, the folder field (`PathInput`), the node settings form (its multi-select and folder picker) and the node edit dialog's Escape with the picker open (real transitions, so PrimeVue binds its listener) (Vitest + jsdom) |
+| UI | `webui/src/__tests__/` | the shell, the nav, the home page, the settings, the router, `apiError.ts`, the jobs helpers, the preview calls of `api.ts`, the preview result and the run dialog's Result and Log tabs, the folder field (`PathInput`), the multi-select with its "All" checkbox (`MultiSelectAll`), the node settings form (its multi-select and folder picker) and the node edit dialog's Escape with the picker open (real transitions, so PrimeVue binds its listener) (Vitest + jsdom) |
 
 ## Conventions
 

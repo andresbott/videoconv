@@ -2,12 +2,12 @@
 import { computed, reactive, ref, watch } from 'vue'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
-import MultiSelect from 'primevue/multiselect'
 import Select from 'primevue/select'
 import Textarea from 'primevue/textarea'
 import ToggleSwitch from 'primevue/toggleswitch'
 import FolderPickerDialog from '@/components/files/FolderPickerDialog.vue'
 import PathInput from '@/components/files/PathInput.vue'
+import MultiSelectAll from '@/components/forms/MultiSelectAll.vue'
 import type { NodePort, NodeSetting, NodeType } from '@/lib/api/types'
 import {
     acceptsValue,
@@ -238,7 +238,7 @@ function pickFolder(path: string) {
                 fluid
                 @update:model-value="emit('update', s.name, $event)"
             />
-            <MultiSelect
+            <MultiSelectAll
                 v-else-if="kindOf(s) === 'multiSelect'"
                 :input-id="`setting-${s.name}`"
                 :model-value="asList(settings[s.name])"

@@ -131,6 +131,32 @@ describe('NodeSettingsForm multi select', () => {
         extensions(w).vm.$emit('update:modelValue', [])
         expect(w.emitted('update')).toEqual([['extensions', undefined]])
     })
+
+    it('labels the select-all checkbox "All", which selects every option, then none', async () => {
+        document.body.innerHTML = ''
+        const w = mount(NodeSettingsForm, {
+            props: { nodeId: 'n1', nodeType: load, settings: { extensions: ['mkv'] } },
+            attachTo: document.body,
+            global: { plugins: [PrimeVue] }
+        })
+        await w.find('[data-test="setting-extensions"]').trigger('click')
+        await flushPromises()
+        const all = document.body.querySelector('[data-test="multiselect-all"]')!
+        const box = all.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+        const label = all.querySelector('label')!
+        expect(label.textContent?.trim()).toBe('All')
+        expect(label.htmlFor).toBe(box.id)
+
+        box.click()
+        const options = load.settings[0]!.options
+        await w.setProps({ settings: { extensions: options } })
+        expect(box.checked).toBe(true)
+        box.click()
+        expect(w.emitted('update')).toEqual([
+            ['extensions', options],
+            ['extensions', []]
+        ])
+    })
 })
 
 describe('NodeSettingsForm value inputs', () => {
