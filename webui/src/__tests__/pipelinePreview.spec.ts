@@ -220,8 +220,20 @@ describe('Pipeline preview result', () => {
         expect(text('[data-test="preview-outputs"]')).toContain('No files would be written.')
     })
 
+    it('says a preview that ended before it started has no result, and does not ask for it', async () => {
+        vi.mocked(api.getPipelinePreview).mockResolvedValue(previewFixture())
+        await mountResult({ ...complete, status: 'canceled', startedAt: undefined })
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(text('[data-test="preview-not-started"]')).toBe(
+            'This preview did not start, so it has no result.'
+        )
+        expect($('[data-test="preview-waiting"]')).toBeNull()
+        expect(api.getPipelinePreview).not.toHaveBeenCalled()
+    })
+
     it('says the result is no longer kept when the server has none', async () => {
         vi.mocked(api.getPipelinePreview).mockRejectedValue(problem(404))
+        // a run that started, so it had a result
         await mountResult({ ...complete, status: 'canceled' })
         await vi.advanceTimersByTimeAsync(5000)
         // a 404 is an answer: not retried

@@ -26,6 +26,9 @@ const props = defineProps<{
 // A stopping run (cancel_error) is still going: it ends with its own status,
 // and the preview is stored only then.
 const ended = computed(() => !isActiveStatus(props.run.status))
+// startedAt is set only once the run's task runs, so a run that ended without
+// it (canceled or failed while waiting) never stored a result to read.
+const neverStarted = computed(() => ended.value && !props.run.startedAt)
 const waitingLabel = computed(() => {
     if (ended.value) return 'Loading the preview…'
     return props.run.status === 'cancel_error' ? 'Stopping the preview…' : 'Preparing preview…'
@@ -34,13 +37,15 @@ const waitingLabel = computed(() => {
 const previewQuery = usePipelinePreview(
     () => props.run.pipelineId ?? '',
     () => props.run.id,
-    ended
+    () => ended.value && !neverStarted.value
 )
 const preview = computed(() => previewQuery.data.value)
 
-// What is shown, in order: the preview once loaded (a later failed refetch
-// keeps it), else why there is none, else that it is on its way.
-const state = computed<'preview' | 'not-found' | 'error' | 'waiting'>(() => {
+// What is shown, in order: that a run which never started has nothing to show,
+// the preview once loaded (a later failed refetch keeps it), else why there is
+// none, else that it is on its way.
+const state = computed<'not-started' | 'preview' | 'not-found' | 'error' | 'waiting'>(() => {
+    if (neverStarted.value) return 'not-started'
     if (preview.value) return 'preview'
     if (previewQuery.isError.value)
         return apiErrorStatus(previewQuery.error.value) === 404 ? 'not-found' : 'error'
@@ -110,6 +115,15 @@ const kindLabels = { video: 'Video', audio: 'Audio', subtitle: 'Subtitle' } as c
             <ProgressSpinner style="width: 2rem; height: 2rem" stroke-width="4" />
             <span>{{ waitingLabel }}</span>
         </div>
+
+        <Message
+            v-else-if="state === 'not-started'"
+            severity="info"
+            :closable="false"
+            data-test="preview-not-started"
+        >
+            This preview did not start, so it has no result.
+        </Message>
 
         <Message
             v-else-if="state === 'not-found'"
