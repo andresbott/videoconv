@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 )
 
@@ -187,13 +188,31 @@ func (rn *runner[T]) baseContext(i int) NodeContext {
 	return nc
 }
 
-// callContext returns node i's context with its own copies of the maps, so a
-// node cannot affect other calls by mutating them.
+// callContext returns node i's context with its own copies of the maps and of
+// the list settings, so a node cannot affect other calls, the graph's stored
+// settings or the type's defaults by mutating them.
 func (rn *runner[T]) callContext(i int) NodeContext {
 	nc := rn.ncs[i]
-	nc.Settings = maps.Clone(nc.Settings)
+	settings := make(map[string]any, len(nc.Settings))
+	for k, v := range nc.Settings {
+		settings[k] = cloneList(v)
+	}
+	nc.Settings = settings
 	nc.Values = maps.Clone(nc.Values)
 	return nc
+}
+
+// cloneList returns a copy of a []string or []any setting value, so a node
+// changing its list in place does not change the stored value or the type's
+// default; other values are returned as they are.
+func cloneList(v any) any {
+	switch l := v.(type) {
+	case []string:
+		return slices.Clone(l)
+	case []any:
+		return slices.Clone(l)
+	}
+	return v
 }
 
 func (rn *runner[T]) notify(kind EventKind, nodeID string, err error) {

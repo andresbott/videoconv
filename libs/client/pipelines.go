@@ -211,9 +211,10 @@ type NodePort struct {
 type NodeSetting struct {
 	Name  string `json:"name"`
 	Label string `json:"label"`
-	// Kind is text, number, bool, path, select or textList.
+	// Kind is text, number, bool, path, select, textList, multiSelect (a list
+	// of strings, each one of Options) or value.
 	Kind string `json:"kind"`
-	// Options are the allowed values of a select.
+	// Options are the allowed values of a select or multiSelect.
 	Options []string `json:"options,omitempty"`
 	// Default depends on Kind; nil when there is none.
 	Default  any  `json:"default,omitempty"`
@@ -329,7 +330,8 @@ func (c *Client) SetPipelineDefaults(ctx context.Context, id string, values map[
 	return c.do(ctx, http.MethodPatch, pipelinePath(id)+"/defaults", body, http.StatusNoContent, nil)
 }
 
-// PipelineRuns returns the runs of the pipeline, newest first; a missing
+// PipelineRuns returns the runs of the pipeline, newest first: its real runs
+// (Job "pipeline") and its previews (Job "pipeline-preview"); a missing
 // pipeline is ErrNotFound.
 func (c *Client) PipelineRuns(ctx context.Context, id string) ([]JobRun, error) {
 	var out struct {

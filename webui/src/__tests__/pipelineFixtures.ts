@@ -37,11 +37,12 @@ export const nodeTypes: NodeType[] = [
         outputs: [{ name: 'files', label: 'Files', type: 'file', stream: true }],
         settings: [
             {
-                name: 'files',
-                label: 'Files',
-                kind: 'textList',
-                default: ['movie.mkv'],
-                required: false
+                name: 'extensions',
+                label: 'Extensions',
+                kind: 'multiSelect',
+                options: ['mkv', 'mp4', 'm4v', 'avi', 'mov', 'webm', 'ts', 'wmv', 'flv', 'mpg'],
+                default: ['mkv', 'mp4'],
+                required: true
             }
         ]
     },
@@ -126,14 +127,7 @@ export function userExample(): Graph {
         version: 1,
         nodes: [
             node('prop', 'property', 0, 0, { name: 'in', type: 'path' }),
-            node(
-                'load',
-                'mock.load_folder',
-                200,
-                0,
-                { files: ['a.mkv', 'b.mkv'] },
-                { folder: '/old' }
-            ),
+            node('load', 'mock.load_folder', 200, 0, { extensions: ['mkv'] }, { folder: '/old' }),
             node('high', 'mock.reencode', 400, -100, { quality: 'high', tag: '' }),
             node('low', 'mock.reencode', 400, 100, { quality: 'low', tag: '' }),
             node('h-mp4', 'mock.container', 600, -150, { container: 'mp4' }),

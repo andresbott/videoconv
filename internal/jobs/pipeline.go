@@ -41,8 +41,9 @@ func (s *Service) RunPipeline(_ context.Context, pipelineID string, props map[st
 	return s.toRun(info), reused, nil
 }
 
-// PipelineRuns returns the runs of one pipeline, newest first. Previews
-// (PreviewJob) are not runs of the pipeline and are left out on purpose.
+// PipelineRuns returns the runs of one pipeline, newest first: its real runs
+// (PipelineJob) and its previews (PreviewJob), told apart by Run.Job. A
+// preview is still never the pipeline's lastRun (LatestPipelineRuns).
 func (s *Service) PipelineRuns(ctx context.Context, pipelineID string) ([]Run, error) {
 	all, err := s.Runs(ctx)
 	if err != nil {
@@ -50,7 +51,7 @@ func (s *Service) PipelineRuns(ctx context.Context, pipelineID string) ([]Run, e
 	}
 	out := []Run{}
 	for _, r := range all {
-		if r.Job == PipelineJob && r.Pipeline == pipelineID { // not PreviewJob, see above
+		if (r.Job == PipelineJob || r.Job == PreviewJob) && r.Pipeline == pipelineID {
 			out = append(out, r)
 		}
 	}

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { defineComponent, h } from 'vue'
-import Toast from 'primevue/toast'
-import PipelinePreviewDialog from '@/components/pipelines/PipelinePreviewDialog.vue'
+import { defineComponent, h, ref } from 'vue'
+import JobRunLogDialog from '@/components/jobs/JobRunLogDialog.vue'
+import PipelinePreviewResult from '@/components/pipelines/PipelinePreviewResult.vue'
 import type { JobRun } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
 import {
@@ -75,20 +75,17 @@ const running: JobRun = {
 }
 const complete: JobRun = { ...running, status: 'complete', endedAt: '2026-12-01T10:00:02Z' }
 
+// The run as its parent (a runs list that polls) hands it down.
+const shownRun = ref<JobRun>(complete)
+
 const Host = defineComponent({
-    render: () => [
-        h(PipelinePreviewDialog, {
-            pipelineId: 'p1',
-            runId: 'v1',
-            title: 'Example',
-            visible: true
-        }),
-        h(Toast)
-    ]
+    render: () => h(PipelinePreviewResult, { run: shownRun.value })
 })
 
-function mountDialog() {
-    return mountWithApp(Host)
+// Attached, so the document queries below find it as they find a dialog.
+function mountResult(run: JobRun = complete) {
+    shownRun.value = run
+    return mountWithApp(Host, {}, { attachTo: document.body })
 }
 
 const $ = (sel: string) => document.body.querySelector<HTMLElement>(sel)
@@ -104,7 +101,7 @@ async function click(sel: string) {
     await flushPromises()
 }
 
-describe('Pipeline preview dialog', () => {
+describe('Pipeline preview result', () => {
     beforeEach(() => {
         vi.resetAllMocks()
         document.body.innerHTML = ''
@@ -113,39 +110,50 @@ describe('Pipeline preview dialog', () => {
     })
     afterEach(() => vi.useRealTimers())
 
-    it('polls the run each second until it ends, then shows what it found', async () => {
-        vi.mocked(api.getJobRun)
-            .mockResolvedValueOnce({ ...running, status: 'waiting' })
-            .mockResolvedValueOnce(running)
-            .mockResolvedValue(complete)
+    it('waits for the run to end, then reads what it found once', async () => {
         vi.mocked(api.getPipelinePreview).mockResolvedValue(previewFixture())
-        await mountDialog()
-        expect(document.body.textContent).toContain('Preview: Example')
+        await mountResult({ ...running, status: 'waiting' })
         expect(text('[data-test="preview-waiting"]')).toBe('Preparing preview…')
-        expect(text('[data-test="preview-run"]')).toContain('queued')
         expect(api.getPipelinePreview).not.toHaveBeenCalled()
 
-        await vi.advanceTimersByTimeAsync(1000)
+        shownRun.value = running
         await flushPromises()
-        expect(text('[data-test="preview-run"]')).toContain('running')
         expect(api.getPipelinePreview).not.toHaveBeenCalled()
 
-        await vi.advanceTimersByTimeAsync(1000)
+        shownRun.value = complete
         await flushPromises()
         expect(api.getPipelinePreview).toHaveBeenCalledWith('p1', 'v1', expect.anything())
         expect($('[data-test="preview-waiting"]')).toBeNull()
-        expect($('[data-test="preview-cancel"]')).toBeNull()
+        expect($('[data-test="preview-inputs"]')).not.toBeNull()
 
-        const calls = vi.mocked(api.getJobRun).mock.calls.length
-        await vi.advanceTimersByTimeAsync(3000)
-        expect(api.getJobRun).toHaveBeenCalledTimes(calls)
+        await vi.advanceTimersByTimeAsync(5000)
         expect(api.getPipelinePreview).toHaveBeenCalledTimes(1)
     })
 
-    it('shows the inputs on the left and the outputs on the right', async () => {
-        vi.mocked(api.getJobRun).mockResolvedValue(complete)
+    it('says a stopping run is being stopped and reads the preview only once it ended', async () => {
+        vi.mocked(api.getPipelinePreview).mockResolvedValue({
+            ...previewFixture(),
+            status: 'canceled'
+        })
+        await mountResult({ ...running, status: 'cancel_error' })
+        expect(text('[data-test="preview-waiting"]')).toBe('Stopping the preview…')
+        expect(api.getPipelinePreview).not.toHaveBeenCalled()
+
+        shownRun.value = { ...complete, status: 'canceled' }
+        await flushPromises()
+        expect(api.getPipelinePreview).toHaveBeenCalledTimes(1)
+        expect(text('[data-test="preview-canceled"]')).toContain('The preview was canceled')
+    })
+
+    it('says a preview writes no files', async () => {
         vi.mocked(api.getPipelinePreview).mockResolvedValue(previewFixture())
-        await mountDialog()
+        await mountResult()
+        expect(text('[data-test="preview"]')).toContain('A preview writes no files.')
+    })
+
+    it('shows the inputs on the left and the outputs on the right', async () => {
+        vi.mocked(api.getPipelinePreview).mockResolvedValue(previewFixture())
+        await mountResult()
         expect(text('[data-test="preview-inputs"] h3')).toBe('Inputs 2')
         expect($$('[data-test="preview-inputs"] button')).toHaveLength(2)
         expect(parts('[data-test="preview-input-0"]', 'span')).toEqual(['a.mkv', 'mkv · 5.8 GB'])
@@ -156,9 +164,8 @@ describe('Pipeline preview dialog', () => {
     })
 
     it('shows a file’s tracks on click and points at the input an output comes from', async () => {
-        vi.mocked(api.getJobRun).mockResolvedValue(complete)
         vi.mocked(api.getPipelinePreview).mockResolvedValue(previewFixture())
-        await mountDialog()
+        await mountResult()
         await click('[data-test="preview-output-1"]')
         expect($('[data-test="preview-output-1"]')!.getAttribute('aria-pressed')).toBe('true')
         expect(text('[data-test="preview-details"] h3')).toBe('/out/a.mp4')
@@ -186,17 +193,15 @@ describe('Pipeline preview dialog', () => {
     })
 
     it('says how many files a cut list shows', async () => {
-        vi.mocked(api.getJobRun).mockResolvedValue(complete)
         vi.mocked(api.getPipelinePreview).mockResolvedValue(
             previewFixture({ inputsTotal: 1500, truncated: true })
         )
-        await mountDialog()
+        await mountResult()
         expect(text('[data-test="preview-inputs"] h3')).toBe('Inputs showing 2 of 1500')
         expect(text('[data-test="preview-outputs"] h3')).toBe('Outputs 2')
     })
 
     it('shows a failed preview’s error, its item errors and what it found', async () => {
-        vi.mocked(api.getJobRun).mockResolvedValue({ ...complete, status: 'failed' })
         vi.mocked(api.getPipelinePreview).mockResolvedValue(
             previewFixture({
                 status: 'failed',
@@ -206,7 +211,7 @@ describe('Pipeline preview dialog', () => {
                 errors: [{ source: 'load', item: 1, node: 'high', message: 'unreadable file' }]
             })
         )
-        await mountDialog()
+        await mountResult({ ...complete, status: 'failed' })
         expect(text('[data-test="preview-failed"]')).toContain(
             'The preview failed: folder /videos: no such folder'
         )
@@ -215,80 +220,132 @@ describe('Pipeline preview dialog', () => {
         expect(text('[data-test="preview-outputs"]')).toContain('No files would be written.')
     })
 
-    it('says the preview did not complete when its run ended without one', async () => {
-        vi.mocked(api.getJobRun).mockResolvedValue({ ...complete, status: 'canceled' })
+    it('says a preview that ended before it started has no result, and does not ask for it', async () => {
+        vi.mocked(api.getPipelinePreview).mockResolvedValue(previewFixture())
+        await mountResult({ ...complete, status: 'canceled', startedAt: undefined })
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(text('[data-test="preview-not-started"]')).toBe(
+            'This preview did not start, so it has no result.'
+        )
+        expect($('[data-test="preview-waiting"]')).toBeNull()
+        expect(api.getPipelinePreview).not.toHaveBeenCalled()
+    })
+
+    it('says the result is no longer kept when the server has none', async () => {
         vi.mocked(api.getPipelinePreview).mockRejectedValue(problem(404))
-        await mountDialog()
+        // a run that started, so it had a result
+        await mountResult({ ...complete, status: 'canceled' })
         await vi.advanceTimersByTimeAsync(5000)
         // a 404 is an answer: not retried
         expect(api.getPipelinePreview).toHaveBeenCalledTimes(1)
-        const note = text('[data-test="preview-not-found"]')
-        expect(note).toContain('The preview did not complete (run canceled)')
-        expect(note).toContain('Settings → Jobs → Runs')
-        expect($('[data-test="preview-not-found"] a')!.getAttribute('href')).toBe(
-            '/settings/jobs?tab=runs'
+        expect(text('[data-test="preview-not-found"]')).toBe(
+            "This preview's result is no longer kept; see the log."
         )
     })
 
     it('shows why the preview could not be read, after one retry', async () => {
-        vi.mocked(api.getJobRun).mockResolvedValue(complete)
         vi.mocked(api.getPipelinePreview).mockRejectedValue(
             problem(500, { detail: 'database is locked' })
         )
-        await mountDialog()
+        await mountResult()
         expect($('[data-test="preview-error"]')).toBeNull()
         await vi.advanceTimersByTimeAsync(5000)
         await flushPromises()
         expect(api.getPipelinePreview).toHaveBeenCalledTimes(2)
         expect(text('[data-test="preview-error"]')).toBe('database is locked')
     })
+})
 
-    it('cancels the run while it is waiting or running', async () => {
-        vi.mocked(api.getJobRun)
-            .mockResolvedValueOnce(running)
-            .mockResolvedValue({ ...complete, status: 'canceled' })
-        vi.mocked(api.cancelJobRun).mockResolvedValue(undefined)
-        vi.mocked(api.getPipelinePreview).mockRejectedValue(problem(404))
-        await mountDialog()
-        await click('[data-test="preview-cancel"]')
-        expect(api.cancelJobRun).toHaveBeenCalledWith('v1')
-        // the cancel refetches the run, which has ended
-        expect($('[data-test="preview-cancel"]')).toBeNull()
-        expect($('[data-test="preview-not-found"]')).not.toBeNull()
+describe('Run dialog of a preview run', () => {
+    const dialogRun = ref<JobRun>(complete)
+    // The dialog's v-model, as a runs list holds it.
+    const dialogVisible = ref(true)
+    const dialogNotice = ref<string | undefined>(undefined)
+    const DialogHost = defineComponent({
+        render: () =>
+            h(JobRunLogDialog, {
+                run: dialogRun.value,
+                title: 'Example',
+                notice: dialogNotice.value,
+                visible: dialogVisible.value,
+                'onUpdate:visible': (v: boolean) => (dialogVisible.value = v)
+            })
+    })
+    /** The tab PrimeVue marks as selected in the dialog. */
+    const activeTab = () =>
+        $('[role="dialog"] [role="tab"][aria-selected="true"]')?.getAttribute('data-test')
+
+    beforeEach(() => {
+        vi.resetAllMocks()
+        document.body.innerHTML = ''
+        dialogVisible.value = true
+        dialogNotice.value = undefined
+        vi.mocked(api.getPipelinePreview).mockResolvedValue(previewFixture())
+        vi.mocked(api.getJobRunLog).mockResolvedValue('found /videos/a.mkv\n')
     })
 
-    it('keeps polling a stopping run and reads the preview only once it ended', async () => {
-        vi.mocked(api.getJobRun)
-            .mockResolvedValueOnce({ ...running, status: 'cancel_error' })
-            .mockResolvedValueOnce({ ...running, status: 'cancel_error' })
-            .mockResolvedValue({ ...complete, status: 'canceled' })
-        vi.mocked(api.getPipelinePreview).mockResolvedValue({
-            ...previewFixture(),
-            status: 'canceled'
-        })
-        await mountDialog()
-        expect(text('[data-test="preview-run"]')).toContain('stopping')
-        expect(text('[data-test="preview-waiting"]')).toBe('Stopping the preview…')
-        expect(api.getPipelinePreview).not.toHaveBeenCalled()
-
-        await vi.advanceTimersByTimeAsync(1000)
-        await flushPromises()
-        expect(api.getPipelinePreview).not.toHaveBeenCalled()
-
-        await vi.advanceTimersByTimeAsync(1000)
-        await flushPromises()
-        expect(api.getPipelinePreview).toHaveBeenCalledTimes(1)
-        expect($('[data-test="preview-canceled"]')).not.toBeNull()
+    it('opens on the Result tab, with what the preview found', async () => {
+        dialogRun.value = complete
+        await mountWithApp(DialogHost)
+        expect(activeTab()).toBe('run-tab-result')
+        expect($('[data-test="preview-inputs"]')).not.toBeNull()
+        expect($('[data-test="run-log"]')).toBeNull()
+        // the log is read only once its tab is open
+        expect(api.getJobRunLog).not.toHaveBeenCalled()
     })
 
-    it('says so when the cancel fails', async () => {
-        vi.mocked(api.getJobRun).mockResolvedValue(running)
-        vi.mocked(api.cancelJobRun).mockRejectedValue(problem(500, { detail: 'boom' }))
-        await mountDialog()
-        await click('[data-test="preview-cancel"]')
-        expect(api.cancelJobRun).toHaveBeenCalledWith('v1')
-        expect(document.body.textContent).toContain('The preview could not be canceled')
-        expect(document.body.textContent).toContain('boom')
-        expect($('[data-test="preview-cancel"]')).not.toBeNull()
+    it('shows the run’s log on the Log tab', async () => {
+        dialogRun.value = complete
+        await mountWithApp(DialogHost)
+        await click('[data-test="run-tab-log"]')
+        expect(activeTab()).toBe('run-tab-log')
+        expect(text('[data-test="run-log"]')).toBe('found /videos/a.mkv')
+        expect($('[data-test="preview-inputs"]')).toBeNull()
+    })
+
+    it('has no tabs for a run that is not a preview', async () => {
+        dialogRun.value = { ...complete, id: 'r1', job: 'pipeline' }
+        await mountWithApp(DialogHost)
+        expect($('[role="dialog"] [role="tab"]')).toBeNull()
+        expect(text('[data-test="run-log"]')).toBe('found /videos/a.mkv')
+        expect(api.getPipelinePreview).not.toHaveBeenCalled()
+    })
+
+    it('goes back to the Result tab for the next preview run', async () => {
+        dialogRun.value = complete
+        await mountWithApp(DialogHost)
+        await click('[data-test="run-tab-log"]')
+        dialogRun.value = { ...complete, id: 'v2' }
+        await flushPromises()
+        expect(activeTab()).toBe('run-tab-result')
+        expect(api.getPipelinePreview).toHaveBeenCalledWith('p1', 'v2', expect.anything())
+    })
+
+    it('shows a notice above the run only when one is given', async () => {
+        dialogRun.value = running
+        await mountWithApp(DialogHost)
+        expect($('[data-test="run-notice"]')).toBeNull()
+        dialogNotice.value = 'This pipeline no longer exists.'
+        await flushPromises()
+        expect(text('[role="dialog"] [data-test="run-notice"]')).toBe(
+            'This pipeline no longer exists.'
+        )
+        expect(text('[data-test="run-log-meta"] .p-tag')).toBe('running')
+        expect(text('[data-test="preview-waiting"]')).toContain('Preparing preview…')
+    })
+
+    it('goes back to the Result tab when the same run is opened again', async () => {
+        dialogRun.value = complete
+        await mountWithApp(DialogHost)
+        await click('[data-test="run-tab-log"]')
+        expect(activeTab()).toBe('run-tab-log')
+
+        await click('[role="dialog"] button[aria-label="Close"]')
+        expect(dialogVisible.value).toBe(false)
+        expect($('[role="dialog"]')).toBeNull()
+
+        dialogVisible.value = true
+        await flushPromises()
+        expect(activeTab()).toBe('run-tab-result')
     })
 })

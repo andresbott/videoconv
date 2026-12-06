@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, reactive, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
+import MultiSelect from 'primevue/multiselect'
 import Select from 'primevue/select'
 import Textarea from 'primevue/textarea'
 import ToggleSwitch from 'primevue/toggleswitch'
+import FolderPickerDialog from '@/components/files/FolderPickerDialog.vue'
+import PathInput from '@/components/files/PathInput.vue'
 import type { NodePort, NodeSetting, NodeType } from '@/lib/api/types'
 import {
     acceptsValue,
@@ -29,6 +32,8 @@ const props = defineProps<{
 const emit = defineEmits<{
     update: [name: string, value: unknown]
     input: [port: string, value: unknown]
+    // Whether the folder picker is open, so a host dialog can leave Escape to it.
+    picking: [open: boolean]
 }>()
 
 const valueType = computed(() =>
@@ -90,6 +95,17 @@ function setList(s: NodeSetting, text: string) {
     emit('update', s.name, parseList(text))
 }
 
+// A multiSelect is stored in the order of its options, whatever the click order.
+// Like an emptied text field, an emptied optional one with no default is dropped.
+function setPicked(s: NodeSetting, picked: string[] | null | undefined) {
+    const value = (s.options ?? []).filter((o) => (picked ?? []).includes(o))
+    emit(
+        'update',
+        s.name,
+        !value.length && !s.required && s.default === undefined ? undefined : value
+    )
+}
+
 function text(s: NodeSetting) {
     const v = props.settings[s.name]
     return typeof v === 'string' ? v : ''
@@ -134,6 +150,39 @@ function inputText(p: NodePort) {
 function inputNum(p: NodePort) {
     const v = props.inputs?.[p.name]
     return typeof v === 'number' ? v : null
+}
+
+// --- The folder picker of a path setting or path input ---
+
+// It opens at the typed folder; the folder chosen there fills the field. The
+// dialog is mounted on the first browse, as most nodes have no folder field.
+const pickerFor = ref<{ kind: 'setting' | 'input'; name: string }>()
+const pickerVisible = ref(false)
+const pickerMounted = ref(false)
+
+watch(pickerVisible, (open) => emit('picking', open))
+
+function browse(kind: 'setting' | 'input', name: string) {
+    pickerFor.value = { kind, name }
+    pickerMounted.value = true
+    pickerVisible.value = true
+}
+
+const pickerStart = computed(() => {
+    const f = pickerFor.value
+    const v = f && (f.kind === 'setting' ? props.settings : props.inputs)?.[f.name]
+    return typeof v === 'string' ? v : ''
+})
+
+function pickFolder(path: string) {
+    const f = pickerFor.value
+    if (!f) return
+    if (f.kind === 'input') {
+        emit('input', f.name, path)
+        return
+    }
+    const s = props.nodeType.settings.find((x) => x.name === f.name)
+    if (s) setText(s, path)
 }
 </script>
 
@@ -189,6 +238,17 @@ function inputNum(p: NodePort) {
                 fluid
                 @update:model-value="emit('update', s.name, $event)"
             />
+            <MultiSelect
+                v-else-if="kindOf(s) === 'multiSelect'"
+                :input-id="`setting-${s.name}`"
+                :model-value="asList(settings[s.name])"
+                :options="s.options ?? []"
+                :placeholder="`Choose ${s.label.toLowerCase()}`"
+                display="chip"
+                :data-test="`setting-${s.name}`"
+                fluid
+                @update:model-value="setPicked(s, $event)"
+            />
             <Textarea
                 v-else-if="kindOf(s) === 'textList'"
                 :id="`setting-${s.name}`"
@@ -199,11 +259,19 @@ function inputNum(p: NodePort) {
                 :data-test="`setting-${s.name}`"
                 @update:model-value="setList(s, $event ?? '')"
             />
+            <PathInput
+                v-else-if="kindOf(s) === 'path'"
+                :id="`setting-${s.name}`"
+                :model-value="text(s)"
+                :label="s.label"
+                :data-test="`setting-${s.name}`"
+                @update:model-value="setText(s, $event)"
+                @browse="browse('setting', s.name)"
+            />
             <InputText
                 v-else
                 :id="`setting-${s.name}`"
                 :model-value="text(s)"
-                :placeholder="kindOf(s) === 'path' ? '/path' : ''"
                 fluid
                 :data-test="`setting-${s.name}`"
                 @update:model-value="setText(s, $event)"
@@ -228,17 +296,32 @@ function inputNum(p: NodePort) {
                 :data-test="`input-${p.name}`"
                 @update:model-value="emit('input', p.name, $event)"
             />
+            <PathInput
+                v-else-if="p.type === 'path'"
+                :id="`input-${p.name}`"
+                :model-value="inputText(p)"
+                :label="p.label"
+                :data-test="`input-${p.name}`"
+                @update:model-value="emit('input', p.name, $event || undefined)"
+                @browse="browse('input', p.name)"
+            />
             <InputText
                 v-else
                 :id="`input-${p.name}`"
                 :model-value="inputText(p)"
-                :placeholder="p.type === 'path' ? '/path' : ''"
                 fluid
                 :data-test="`input-${p.name}`"
                 @update:model-value="emit('input', p.name, $event || undefined)"
             />
             <small class="muted">Or wire a property into it on the canvas.</small>
         </div>
+
+        <FolderPickerDialog
+            v-if="pickerMounted"
+            v-model:visible="pickerVisible"
+            :start="pickerStart"
+            @select="pickFolder"
+        />
     </form>
 </template>
 

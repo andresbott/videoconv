@@ -56,6 +56,9 @@ const (
 	KindPath     SettingKind = "path"
 	KindSelect   SettingKind = "select"
 	KindTextList SettingKind = "textList"
+	// KindMultiSelect is a list of values, each one of the setting's Options.
+	// Repeated values are allowed; consumers treat the list as a set.
+	KindMultiSelect SettingKind = "multiSelect"
 	// KindValue is a value of the node's own value type: on a property node,
 	// the type its "type" setting chooses.
 	KindValue SettingKind = "value"
@@ -65,7 +68,7 @@ const (
 type Setting struct {
 	Name, Label string
 	Kind        SettingKind
-	Options     []string // KindSelect only
+	Options     []string // KindSelect and KindMultiSelect only
 	Default     any
 	Required    bool
 }
@@ -81,8 +84,9 @@ const (
 	RoleProperty  Role = "property"
 )
 
-// NodeContext is what a node's function receives when it runs. The maps are
-// copies made for each call; changing them does not affect other calls.
+// NodeContext is what a node's function receives when it runs. The maps, and
+// the []string and []any setting values in them, are copies made for each call;
+// changing them does not affect other calls.
 type NodeContext struct {
 	NodeID string
 	// Settings has the defaults applied.

@@ -249,15 +249,16 @@ export interface NodePort {
     stream: boolean
 }
 
-// 'value' is a value of the node's own type: a property's default, typed by
-// its 'type' setting.
-export type NodeSettingKind = 'text' | 'number' | 'bool' | 'path' | 'select' | 'textList' | 'value'
+// 'multiSelect' is a list of strings, each one of options. 'value' is a value
+// of the node's own type: a property's default, typed by its 'type' setting.
+export type NodeSettingKind =
+    'text' | 'number' | 'bool' | 'path' | 'select' | 'textList' | 'multiSelect' | 'value'
 
 export interface NodeSetting {
     name: string
     label: string
     kind: NodeSettingKind
-    // The allowed values of a select.
+    // The allowed values of a select or multiSelect.
     options?: string[]
     // Depends on kind; absent when there is none.
     default?: unknown

@@ -8,28 +8,78 @@ import PipelineEditorView from '@/views/PipelineEditorView.vue'
 import type { Pipeline } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
 import { fromFlow, toFlow } from '@/lib/pipelines'
+import { APP_HEADER_CONTEXT_ID } from '@/lib/appHeader'
 import { mountWithApp, problem } from './helpers'
 import { nodeTypes, userExample } from './pipelineFixtures'
 
 vi.mock('@/lib/api/api')
 
+// The stub's viewport, which a test sets, and its setCenter, which a test checks.
+const flowView = vi.hoisted(() => ({
+    viewport: { x: 0, y: 0, zoom: 1 },
+    setCenter: vi.fn()
+}))
+
+// Every node of the stub measures this much, as Vue Flow would once rendered.
+const NODE_SIZE = { width: 100, height: 40 }
+
 // Vue Flow needs layout and pointer APIs jsdom lacks. The stub renders the
-// custom node slot for each node, and the default slot.
+// custom node slot for each node, a bare element per edge (with the class
+// selected while selected), and the default slot. On mount it hands the view
+// a store with the parts the view uses; selecting answers with update:nodes
+// and update:edges, as Vue Flow does outside multi-select: selecting a node
+// deselects every wire, selecting a wire deselects every node. A found node
+// has its position as computedPosition and NODE_SIZE as dimensions.
 vi.mock('@vue-flow/core', async () => {
-    const { defineComponent, h } = await import('vue')
+    const { defineComponent, h, onMounted } = await import('vue')
+    type StubEdge = { id: string; selected?: boolean }
+    type StubNode = { id: string; position: { x: number; y: number }; selected?: boolean }
     const VueFlow = defineComponent({
         name: 'VueFlow',
-        props: { nodes: { type: Array, default: () => [] }, edges: Array },
+        props: {
+            nodes: { type: Array, default: () => [] },
+            edges: { type: Array, default: () => [] }
+        },
         emits: [
             'update:nodes',
             'update:edges',
             'connect',
             'node-click',
             'node-double-click',
+            'edge-click',
             'pane-click',
             'init'
         ],
-        setup(props, { slots }) {
+        setup(props, { slots, emit }) {
+            const edges = () => props.edges as StubEdge[]
+            const nodes = () => props.nodes as StubNode[]
+            const select = (nodeIds: Set<string>, edgeIds: Set<string>) => {
+                emit(
+                    'update:nodes',
+                    nodes().map((n) => ({ ...n, selected: nodeIds.has(n.id) }))
+                )
+                emit(
+                    'update:edges',
+                    edges().map((e) => ({ ...e, selected: edgeIds.has(e.id) }))
+                )
+            }
+            onMounted(() =>
+                emit('init', {
+                    fitView: () => Promise.resolve(true),
+                    screenToFlowCoordinate: (p: { x: number; y: number }) => p,
+                    findNode: (id: string) => {
+                        const n = nodes().find((n) => n.id === id)
+                        return n && { ...n, computedPosition: n.position, dimensions: NODE_SIZE }
+                    },
+                    findEdge: (id: string) => edges().find((e) => e.id === id),
+                    addSelectedNodes: (picked: StubNode[]) =>
+                        select(new Set(picked.map((n) => n.id)), new Set()),
+                    addSelectedEdges: (picked: StubEdge[]) =>
+                        select(new Set(), new Set(picked.map((e) => e.id))),
+                    getViewport: () => ({ ...flowView.viewport }),
+                    setCenter: flowView.setCenter
+                })
+            )
             return () =>
                 h('div', { 'data-test': 'vue-flow' }, [
                     ...(props.nodes as { id: string; type: string; data: unknown }[]).map((n) =>
@@ -43,6 +93,9 @@ vi.mock('@vue-flow/core', async () => {
                                 selected: false
                             })
                         )
+                    ),
+                    ...edges().map((e) =>
+                        h('div', { key: e.id, 'data-edge': e.id, class: { selected: e.selected } })
                     ),
                     slots.default?.()
                 ])
@@ -74,15 +127,58 @@ function pipeline(over: Partial<Pipeline> = {}): Pipeline {
     }
 }
 
+// Like App.vue, the host renders the top bar's context region the editor
+// teleports its header controls into; Teleport finds it in the document.
 const Host = defineComponent({
-    render: () => [h(RouterView), h(Toast), h(ConfirmDialog)]
+    render: () => [
+        h('div', { id: APP_HEADER_CONTEXT_ID }),
+        h(RouterView),
+        h(Toast),
+        h(ConfirmDialog)
+    ]
 })
 
 function mountEditor() {
     return mountWithApp(
         Host,
         {},
-        { views: { 'pipeline-editor': PipelineEditorView }, path: '/pipelines/p1/edit' }
+        {
+            views: { 'pipeline-editor': PipelineEditorView },
+            path: '/pipelines/p1/edit',
+            attachTo: document.body
+        }
+    )
+}
+
+function invalidPipeline() {
+    return pipeline({
+        valid: false,
+        problems: [
+            { pointer: '/graph', detail: 'the graph has no sink' },
+            { pointer: '/graph/nodes/8/inputs/folder', detail: 'folder is not set' },
+            { pointer: '/graph/edges/0', detail: 'socket types differ' }
+        ]
+    })
+}
+
+// The problems dialog is teleported to the body.
+function problemsDialog() {
+    return document.body.querySelector<HTMLElement>('[data-test="problems-dialog"]')
+}
+
+// The link of the problem whose place names the given text, in the problems dialog.
+function problemLink(text: string) {
+    const link = Array.from(
+        problemsDialog()?.querySelectorAll<HTMLButtonElement>('button.where') ?? []
+    ).find((b) => b.textContent?.includes(text))
+    if (!link) throw new Error(`no problem link ${text}`)
+    return link
+}
+
+// jsdom lays nothing out: give the editor's canvas a size.
+function canvasMeasures(w: VueWrapper, width: number, height: number) {
+    vi.spyOn(w.find('.canvas').element, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, width, height)
     )
 }
 
@@ -100,9 +196,49 @@ function clickIn(selector: string) {
     el.click()
 }
 
-async function type(w: VueWrapper, selector: string, value: string) {
-    await w.find(selector).setValue(value)
+// The name button in the top bar, which opens the name and description dialog.
+function infoButton() {
+    const el = document.body.querySelector<HTMLButtonElement>(
+        `#${APP_HEADER_CONTEXT_ID} [data-test="pipeline-info"]`
+    )
+    if (!el) throw new Error('no name button in the top bar')
+    return el
+}
+
+// The name and description dialog is teleported to the body.
+function infoDialog() {
+    return document.body.querySelector<HTMLElement>('[data-test="pipeline-info-dialog"]')
+}
+
+function infoInput(field: 'name' | 'description') {
+    return document.body.querySelector<HTMLInputElement>(
+        `[data-test="pipeline-info-dialog"] [data-test="pipeline-${field}"]`
+    )
+}
+
+async function openInfo() {
+    infoButton().click()
     await flushPromises()
+}
+
+// Changes the name (and the description, if given) through the top bar's
+// name button and its dialog, then applies.
+async function rename(name: string, description?: string) {
+    await openInfo()
+    typeIn('[data-test="pipeline-info-dialog"] [data-test="pipeline-name"]', name)
+    if (description !== undefined) {
+        typeIn('[data-test="pipeline-info-dialog"] [data-test="pipeline-description"]', description)
+    }
+    await flushPromises()
+    clickIn('[data-test="pipeline-info-apply"]')
+    await flushPromises()
+}
+
+function nameRefused() {
+    return problem(422, {
+        detail: 'invalid pipeline',
+        errors: [{ pointer: '/name', detail: 'a pipeline with this name already exists' }]
+    })
 }
 
 describe('Pipeline editor', () => {
@@ -111,6 +247,7 @@ describe('Pipeline editor', () => {
         document.body.innerHTML = ''
         vi.mocked(api.listNodeTypes).mockResolvedValue(nodeTypes)
         vi.mocked(api.getPipeline).mockResolvedValue(pipeline())
+        flowView.viewport = { x: 0, y: 0, zoom: 1 }
     })
 
     it('shows the palette grouped by category', async () => {
@@ -133,12 +270,52 @@ describe('Pipeline editor', () => {
     it('loads the pipeline into the header and the canvas', async () => {
         const w = await mountEditor()
         expect(api.getPipeline).toHaveBeenCalledWith('p1')
-        expect((w.find('[data-test="pipeline-name"]').element as HTMLInputElement).value).toBe(
-            'Example'
-        )
+        // the name labels the top bar's button, the description is its tooltip
+        expect(infoButton().textContent?.trim()).toBe('Example')
+        expect(infoButton().getAttribute('title')).toBe('Four outputs')
         expect(w.findAll('[data-node]')).toHaveLength(9)
         expect(w.find('[data-node="high"]').text()).toContain('Re-encode · high')
         expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+
+        // the dialog it opens starts from the loaded name and description
+        expect(infoDialog()).toBeNull()
+        await openInfo()
+        expect(infoInput('name')?.value).toBe('Example')
+        expect(infoInput('description')?.value).toBe('Four outputs')
+    })
+
+    it('changes the name and description in the dialog of the name button, on Apply', async () => {
+        const w = await mountEditor()
+        await openInfo()
+        typeIn('[data-test="pipeline-info-dialog"] [data-test="pipeline-name"]', 'Renamed')
+        typeIn('[data-test="pipeline-info-dialog"] [data-test="pipeline-description"]', 'Two')
+        await flushPromises()
+        // nothing changes until Apply
+        expect(infoButton().textContent?.trim()).toBe('Example')
+        expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+
+        clickIn('[data-test="pipeline-info-apply"]')
+        await flushPromises()
+        expect(infoDialog()).toBeNull()
+        expect(infoButton().textContent?.trim()).toBe('Renamed')
+        expect(infoButton().getAttribute('title')).toBe('Two')
+        expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+        expect(api.updatePipeline).not.toHaveBeenCalled()
+    })
+
+    it('drops the name dialog’s changes on Cancel and starts from the draft on the next opening', async () => {
+        const w = await mountEditor()
+        await openInfo()
+        typeIn('[data-test="pipeline-info-dialog"] [data-test="pipeline-name"]', 'Renamed')
+        await flushPromises()
+        clickIn('[data-test="pipeline-info-cancel"]')
+        await flushPromises()
+        expect(infoDialog()).toBeNull()
+        expect(infoButton().textContent?.trim()).toBe('Example')
+        expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+
+        await openInfo()
+        expect(infoInput('name')?.value).toBe('Example')
     })
 
     it('shows the inline value only of an unwired value input, read only', async () => {
@@ -156,7 +333,7 @@ describe('Pipeline editor', () => {
     it('saves the graph from fromFlow', async () => {
         vi.mocked(api.updatePipeline).mockResolvedValue(pipeline({ name: 'Renamed' }))
         const w = await mountEditor()
-        await type(w, '[data-test="pipeline-name"]', 'Renamed')
+        await rename('Renamed')
         expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
 
         await w.find('[data-test="pipeline-save"]').trigger('click')
@@ -177,7 +354,7 @@ describe('Pipeline editor', () => {
         await flushPromises()
         const panel = w.find('[data-test="node-details"]')
         expect(panel.text()).toContain('Load videos from folder')
-        expect(panel.find('[data-test="field-Files"]').text()).toBe('a.mkv, b.mkv')
+        expect(panel.find('[data-test="field-Extensions"]').text()).toBe('mkv')
         // the folder comes from the property's wire
         expect(panel.find('[data-test="field-Folder"]').text()).toBe('← Property · in')
         expect(panel.find('input').exists()).toBe(false)
@@ -248,41 +425,298 @@ describe('Pipeline editor', () => {
         expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
     })
 
-    it('lists the problems and outlines their nodes', async () => {
-        vi.mocked(api.getPipeline).mockResolvedValue(
-            pipeline({
-                valid: false,
-                problems: [
-                    { pointer: '/graph', detail: 'the graph has no sink' },
-                    { pointer: '/graph/nodes/8/inputs/folder', detail: 'folder is not set' },
-                    { pointer: '/graph/edges/0', detail: 'socket types differ' }
-                ]
-            })
-        )
-        const w = await mountEditor()
-        const panel = w.find('[data-test="problems"]')
-        expect(panel.text()).toContain('the graph has no sink')
-        expect(panel.text()).toContain('Save to folder')
-        expect(panel.text()).toContain('folder is not set')
-        expect(panel.text()).toContain('socket types differ')
-        expect(w.find('[data-node="save"] .pipeline-node').classes()).toContain('has-problem')
-        expect(w.find('[data-node="load"] .pipeline-node').classes()).not.toContain('has-problem')
+    it('puts the back link, the name button, the status and Save in the top bar, in that order', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        await mountEditor()
+        await rename('Renamed')
+        const header = document.getElementById(APP_HEADER_CONTEXT_ID)!
+        const back = header.querySelector<HTMLAnchorElement>('[data-test="editor-back"]')
+        expect(back?.getAttribute('href')).toBe('/pipelines/p1')
+        const order = Array.from(header.querySelectorAll('[data-test]'))
+            .map((el) => el.getAttribute('data-test'))
+            .filter((t) =>
+                [
+                    'editor-back',
+                    'pipeline-info',
+                    'unsaved',
+                    'pipeline-invalid',
+                    'pipeline-save'
+                ].includes(t ?? '')
+            )
+        expect(order).toEqual([
+            'editor-back',
+            'pipeline-info',
+            'unsaved',
+            'pipeline-invalid',
+            'pipeline-save'
+        ])
+        expect(infoButton().getAttribute('aria-haspopup')).toBe('dialog')
+        // the name and description are edited in the dialog, not in the bar
+        expect(header.querySelector('input')).toBeNull()
+        // no toolbar row and no bottom rail left in the view
+        expect(document.body.querySelector('.editor-head')).toBeNull()
+        expect(document.body.querySelector('.editor .bottom')).toBeNull()
     })
 
-    it('shows a refused name under the field', async () => {
+    it('shows no Invalid button and no problems for a valid pipeline', async () => {
+        await mountEditor()
+        expect(document.body.querySelector('[data-test="pipeline-invalid"]')).toBeNull()
+        expect(document.body.querySelector('[data-test="problems"]')).toBeNull()
+    })
+
+    it('lists the problems in the dialog of the Invalid button and outlines their nodes', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        // the problems are not on the page until Invalid is clicked
+        expect(problemsDialog()).toBeNull()
+        expect(document.body.querySelector('[data-test="problems"]')).toBeNull()
+        expect(w.find('[data-node="save"] .pipeline-node').classes()).toContain('has-problem')
+        expect(w.find('[data-node="load"] .pipeline-node').classes()).not.toContain('has-problem')
+
+        clickIn(`#${APP_HEADER_CONTEXT_ID} [data-test="pipeline-invalid"]`)
+        await flushPromises()
+        const panel = problemsDialog()!.querySelector('[data-test="problems"]')!
+        expect(panel.textContent).toContain('the graph has no sink')
+        expect(panel.textContent).toContain('Save to folder')
+        expect(panel.textContent).toContain('folder is not set')
+        expect(panel.textContent).toContain('socket types differ')
+        expect(problemsDialog()!.querySelector('[data-test="problems-stale"]')).toBeNull()
+    })
+
+    it('titles the problems dialog with the count, its only heading', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        await mountEditor()
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        const dialog = problemsDialog()!
+        const title = document.getElementById(dialog.getAttribute('aria-labelledby')!)
+        expect(title?.textContent?.trim()).toBe('3 problems in the saved pipeline')
+        expect(dialog.querySelector('h3')).toBeNull()
+        expect(dialog.querySelector('[aria-label="Problems"]')).toBeNull()
+    })
+
+    it('selects a problem’s node and closes the dialog', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        const link = Array.from(
+            problemsDialog()!.querySelectorAll<HTMLButtonElement>('button.where')
+        ).find((b) => b.textContent?.includes('Save to folder'))
+        link!.click()
+        await flushPromises()
+        expect(problemsDialog()).toBeNull()
+        expect(w.find('[data-test="node-details"]').text()).toContain('Save to folder')
+    })
+
+    it('selects a problem’s wire on the canvas and closes the dialog', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        expect(w.find('[data-edge="e1"]').classes()).not.toContain('selected')
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        const link = Array.from(
+            problemsDialog()!.querySelectorAll<HTMLButtonElement>('button.where')
+        ).find((b) => b.textContent?.includes('Wire'))
+        link!.click()
+        await flushPromises()
+        expect(problemsDialog()).toBeNull()
+        expect(w.find('[data-edge="e1"]').classes()).toContain('selected')
+        expect(w.find('[data-edge="e2"]').classes()).not.toContain('selected')
+    })
+
+    it('drops the side panel’s node when a wire is clicked', async () => {
+        const w = await mountEditor()
+        const flow = w.findComponent({ name: 'VueFlow' })
+        flow.vm.$emit('node-click', { node: { id: 'load' } })
+        await flushPromises()
+        expect(w.find('[data-test="node-details"]').exists()).toBe(true)
+        flow.vm.$emit('edge-click', { edge: { id: 'e2' } })
+        await flushPromises()
+        expect(w.find('[data-test="node-details"]').exists()).toBe(false)
+        expect(w.find('.hint').exists()).toBe(true)
+    })
+
+    it('clears the side panel when a wire’s problem is selected', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        w.findComponent({ name: 'VueFlow' }).vm.$emit('node-click', { node: { id: 'load' } })
+        await flushPromises()
+        expect(w.find('[data-test="node-details"]').exists()).toBe(true)
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        problemLink('Wire').click()
+        await flushPromises()
+        expect(w.find('[data-test="node-details"]').exists()).toBe(false)
+        expect(w.find('[data-edge="e1"]').classes()).toContain('selected')
+    })
+
+    it('deselects a selected wire when a node’s problem is selected', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        problemLink('Wire').click()
+        await flushPromises()
+        expect(w.find('[data-edge="e1"]').classes()).toContain('selected')
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        problemLink('Save to folder').click()
+        await flushPromises()
+        expect(w.find('[data-edge="e1"]').classes()).not.toContain('selected')
+        expect(w.find('[data-test="node-details"]').text()).toContain('Save to folder')
+    })
+
+    it('pans to the centre of an off-screen problem node, keeping the zoom', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        canvasMeasures(w, 800, 600)
+        // Save to folder sits at 800,0: its centre 850,20 is at 1600 on screen
+        flowView.viewport = { x: -100, y: 0, zoom: 2 }
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        problemLink('Save to folder').click()
+        await flushPromises()
+        expect(flowView.setCenter).toHaveBeenCalledOnce()
+        expect(flowView.setCenter).toHaveBeenCalledWith(850, 20, { zoom: 2, duration: 300 })
+    })
+
+    it('pans to the middle of an off-screen problem wire, keeping the zoom', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        canvasMeasures(w, 800, 600)
+        // e1 joins prop (0,0) and load (200,0): between their centres is
+        // 150,20, on screen at 150 * 0.5 - 200 = -125
+        flowView.viewport = { x: -200, y: 0, zoom: 0.5 }
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        problemLink('Wire').click()
+        await flushPromises()
+        expect(flowView.setCenter).toHaveBeenCalledOnce()
+        expect(flowView.setCenter).toHaveBeenCalledWith(150, 20, { zoom: 0.5, duration: 300 })
+    })
+
+    it('does not pan to a problem already in view', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        canvasMeasures(w, 800, 600)
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        problemLink('Wire').click()
+        await flushPromises()
+        // Save to folder's centre 850,20 is on screen at 550,20
+        flowView.viewport = { x: -300, y: 0, zoom: 1 }
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        problemLink('Save to folder').click()
+        await flushPromises()
+        expect(w.find('[data-test="node-details"]').text()).toContain('Save to folder')
+        expect(flowView.setCenter).not.toHaveBeenCalled()
+    })
+
+    it('lists the problem of a wire removed since the save as a deleted wire, not a link', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        const flow = w.findComponent({ name: 'VueFlow' })
+        const edges = flow.props('edges') as { id: string }[]
+        flow.vm.$emit(
+            'update:edges',
+            edges.filter((e) => e.id !== 'e1')
+        )
+        await flushPromises()
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        const panel = problemsDialog()!.querySelector('[data-test="problems"]')!
+        const row = Array.from(panel.querySelectorAll('li')).find((li) =>
+            li.textContent?.includes('socket types differ')
+        )!
+        expect(row.textContent).toContain('A deleted wire')
+        expect(row.querySelector('button')).toBeNull()
+    })
+
+    it('keeps Invalid while there are unsaved changes, saying the problems are the saved version’s', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        await rename('Renamed')
+        expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        expect(
+            problemsDialog()!.querySelector('[data-test="problems-stale"]')?.textContent
+        ).toContain('saved version')
+        expect(problemsDialog()!.textContent).toContain('folder is not set')
+    })
+
+    it('points a save with problems to the Invalid button', async () => {
+        vi.mocked(api.updatePipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        await w.find('[data-test="pipeline-save"]').trigger('click')
+        await flushPromises()
+        const detail = document.body.querySelector('.p-toast-detail')?.textContent ?? ''
+        expect(detail).toContain('Invalid')
+        expect(detail).not.toContain('below the canvas')
+        expect(w.find('[data-test="pipeline-invalid"]').exists()).toBe(true)
+    })
+
+    it('marks the name button on a refused name and shows the message in its dialog', async () => {
+        vi.mocked(api.updatePipeline).mockRejectedValue(nameRefused())
+        const w = await mountEditor()
+        await rename('Taken')
+        expect(document.body.querySelector('[data-test="pipeline-info-error"]')).toBeNull()
+
+        await w.find('[data-test="pipeline-save"]').trigger('click')
+        await flushPromises()
+        // the toast, the mark on the button, and no dialog opening by itself
+        expect(document.body.querySelector('.p-toast-detail')?.textContent).toContain(
+            'invalid pipeline'
+        )
+        expect(infoButton().querySelector('[data-test="pipeline-info-error"]')).not.toBeNull()
+        expect(infoButton().getAttribute('aria-label')).toContain('refused')
+        expect(infoDialog()).toBeNull()
+
+        await openInfo()
+        expect(infoInput('name')?.value).toBe('Taken')
+        expect(infoInput('name')?.getAttribute('aria-invalid')).toBe('true')
+        expect(
+            infoDialog()!.querySelector('[data-test="pipeline-name-error"]')?.textContent
+        ).toContain('a pipeline with this name already exists')
+        expect(infoDialog()!.querySelector('[data-test="pipeline-description-error"]')).toBeNull()
+    })
+
+    it('shows a refused description in the dialog of the name button', async () => {
         vi.mocked(api.updatePipeline).mockRejectedValue(
             problem(422, {
                 detail: 'invalid pipeline',
-                errors: [{ pointer: '/name', detail: 'a pipeline with this name already exists' }]
+                errors: [{ pointer: '/description', detail: 'the description is too long' }]
             })
         )
         const w = await mountEditor()
         await w.find('[data-test="pipeline-save"]').trigger('click')
         await flushPromises()
-        expect(w.find('[data-test="pipeline-name-error"]').text()).toContain(
-            'a pipeline with this name already exists'
-        )
-        expect(document.body.textContent).toContain('invalid pipeline')
+        expect(infoButton().querySelector('[data-test="pipeline-info-error"]')).not.toBeNull()
+        await openInfo()
+        expect(
+            infoDialog()!.querySelector('[data-test="pipeline-description-error"]')?.textContent
+        ).toContain('the description is too long')
+        expect(infoDialog()!.querySelector('[data-test="pipeline-name-error"]')).toBeNull()
+    })
+
+    it('clears the name button’s mark and the dialog’s message on the next Save', async () => {
+        vi.mocked(api.updatePipeline).mockRejectedValueOnce(nameRefused())
+        vi.mocked(api.updatePipeline).mockResolvedValue(pipeline({ name: 'Free' }))
+        const w = await mountEditor()
+        await w.find('[data-test="pipeline-save"]').trigger('click')
+        await flushPromises()
+        expect(infoButton().querySelector('[data-test="pipeline-info-error"]')).not.toBeNull()
+
+        await rename('Free')
+        await w.find('[data-test="pipeline-save"]').trigger('click')
+        await flushPromises()
+        expect(infoButton().querySelector('[data-test="pipeline-info-error"]')).toBeNull()
+        expect(infoButton().getAttribute('aria-label')).not.toContain('refused')
+        await openInfo()
+        expect(infoDialog()!.querySelector('[data-test="pipeline-name-error"]')).toBeNull()
     })
 
     it('drops the old graph when the route id changes', async () => {
@@ -305,9 +739,7 @@ describe('Pipeline editor', () => {
 
         resolveB(pipeline({ id: 'p2', name: 'Other', graph: { version: 1, nodes: [], edges: [] } }))
         await flushPromises()
-        expect((w.find('[data-test="pipeline-name"]').element as HTMLInputElement).value).toBe(
-            'Other'
-        )
+        expect(infoButton().textContent?.trim()).toBe('Other')
         expect(w.findAll('[data-node]')).toHaveLength(0)
     })
 
@@ -320,9 +752,7 @@ describe('Pipeline editor', () => {
         // A save refetches the pipeline; the server now answers with a newer version.
         await w.find('[data-test="pipeline-save"]').trigger('click')
         await flushPromises()
-        expect((w.find('[data-test="pipeline-name"]').element as HTMLInputElement).value).toBe(
-            'Server side'
-        )
+        expect(infoButton().textContent?.trim()).toBe('Server side')
     })
 
     it('keeps the canvas when a refetch after a save differs only in key order', async () => {
@@ -380,7 +810,7 @@ describe('Pipeline editor', () => {
         })
         try {
             const w = await mountEditor()
-            await type(w, '[data-test="pipeline-name"]', 'Renamed')
+            await rename('Renamed')
             await w.find('[data-test="palette-item-property"]').trigger('click')
             await flushPromises()
             const canvas = w.find('[data-test="vue-flow"]').element
@@ -400,9 +830,7 @@ describe('Pipeline editor', () => {
             expect(w.findAll('[data-node]')).toHaveLength(10)
             expect(w.find('[data-test="node-details"]').exists()).toBe(true)
             expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
-            expect((w.find('[data-test="pipeline-name"]').element as HTMLInputElement).value).toBe(
-                'Renamed'
-            )
+            expect(infoButton().textContent?.trim()).toBe('Renamed')
         } finally {
             vi.useRealTimers()
         }
@@ -470,7 +898,7 @@ describe('Pipeline editor', () => {
             await flushPromises()
             expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
 
-            await type(w, '[data-test="pipeline-name"]', 'Renamed')
+            await rename('Renamed')
             await w.find('[data-test="pipeline-save"]').trigger('click')
             await flushPromises()
             const sent = vi.mocked(api.updatePipeline).mock.calls[0][1]

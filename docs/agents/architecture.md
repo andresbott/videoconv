@@ -95,9 +95,12 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   resolved by the validator and the runner from the node, not the type). The catalogue has a **preview mode**
   (2026-12-01, `execEnv` in `nodes.go`): the same node types, built for one run or one preview, where in a preview
   no node writes anything, the sources log the files they find and the sinks the files they would write. Every node
-  predicts the media of its item (the mock source makes it up from the file name), so a preview shows inputs and
-  outputs with their tracks; `pipelines.Service.Preview` stores the result (`pipeline_previews`,
-  [database.md](database.md)). Validation builds a run catalogue, so it is the same in both modes.
+  predicts the media of its item (the mock source lists the real folder, 2026-12-06, and makes the tracks up from
+  each file name), so a preview shows inputs and outputs with their tracks; `pipelines.Service.Preview` stores the
+  result (`pipeline_previews`, [database.md](database.md)). Validation builds a run catalogue, so it is the same in
+  both modes. The mock source lists any folder the server process can read, ignoring `Files.Roots`. With no
+  authentication, anyone who reaches the port can list file names through a preview. Root limits come with the
+  transcode job.
 - **A pipeline runs as a job** (2026-11-30, scheduled 2026-12-01): `internal/jobs` has a hidden job `pipeline` (not
   listed, triggered or scheduled by name) whose run params carry the pipeline id and property values; it calls the
   `jobs.PipelineExecutor` interface, which `pipelines.Service.Execute` satisfies and `app/cmd` passes in. So a
@@ -112,8 +115,10 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
 - **A pipeline preview runs as a job of its own** (2026-12-01): the hidden job `pipeline-preview`
   (`internal/jobs/preview.go`) calls `jobs.PipelineExecutor.Preview` (`pipelines.Service.Preview`), which dry-runs
   the pipeline in the catalogue's preview mode and stores the result under the id of the job run. One pipeline has at
-  most one waiting or running preview, independent of its real runs (the two run side by side); previews are listed
-  in the job runs but are never a pipeline's runs or its `lastRun`. tempo does not hand a handler its task id, so the
+  most one waiting or running preview, independent of its real runs (the two run side by side, as a preview writes
+  nothing and a shared limit could skip schedule fires). Previews are listed in the job runs and in the pipeline's
+  runs (`PipelineRuns`, told apart by the job; changed 2026-12-06, so a preview shows in the pipeline page's Runs tab
+  like any run), but are never its `lastRun` (`LatestPipelineRuns`), so a good preview cannot hide a failed real run. tempo does not hand a handler its task id, so the
   run looks itself up: `RunPreview` puts a random nonce in the params and `runPreview` finds the task carrying it in
   the runner's list (the nonce is not part of the one-per-pipeline check). When tempo passes the id, only
   `runPreview` changes. Previews take slots of tempo's run history like any run.

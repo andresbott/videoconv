@@ -25,6 +25,7 @@ func testTypes() []NodeType[items] {
 				{Name: "req", Kind: KindText, Required: true},
 				{Name: "flag", Kind: KindBool},
 				{Name: "p", Kind: KindPath},
+				{Name: "multi", Kind: KindMultiSelect, Options: []string{"a", "b"}},
 			}},
 		{ID: "step", Role: RoleTransform, Inputs: []Port{stream("x", "x")}, Outputs: []Port{stream("x", "x")}, Process: process},
 		{ID: "sink", Role: RoleSink, Inputs: []Port{stream("x", "x"), {Name: "dir", Type: "path"}}, Consume: consume},

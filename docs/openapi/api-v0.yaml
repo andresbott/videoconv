@@ -579,7 +579,11 @@ paths:
       operationId: listPipelineRuns
       tags: [pipelines]
       summary: List a pipeline's runs
-      description: The runs of the pipeline the job history still holds, newest first.
+      description: >
+        The runs of the pipeline the job history still holds, newest first:
+        its real runs (job `pipeline`) and its previews (job
+        `pipeline-preview`), told apart by `job`. A preview is still never the
+        pipeline's `lastRun`.
       responses:
         '200':
           description: The runs.
@@ -610,8 +614,8 @@ paths:
         `POST /pipelines/{pipelineId}/runs`. While a preview of the pipeline is
         waiting or running, no second one is queued: the answer is `200` with
         that run. A real run of the pipeline does not count: the two run side
-        by side, and a preview is never one of the pipeline's runs nor its
-        `lastRun`.
+        by side. A preview is listed in `GET /pipelines/{pipelineId}/runs`
+        (with `job` `pipeline-preview`) but is never the pipeline's `lastRun`.
       requestBody:
         required: true
         content:
@@ -1506,8 +1510,9 @@ components:
           type: string
         kind:
           type: string
-          enum: [text, number, bool, path, select, textList, value]
+          enum: [text, number, bool, path, select, textList, multiSelect, value]
           description: >
+            `multiSelect` is a list of strings, each one of `options`.
             `value` is a value of the node's own type: on a property node, the
             type its `type` setting chooses (`text`, `number`, `bool` or `path`),
             which is also the type of its `value` output.
@@ -1515,7 +1520,7 @@ components:
           type: array
           items:
             type: string
-          description: The allowed values of a `select`.
+          description: The allowed values of a `select` or `multiSelect`.
         default:
           description: Default value; its type depends on `kind`.
         required:

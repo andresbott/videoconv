@@ -6,7 +6,6 @@ import Toast from 'primevue/toast'
 import { useQueryClient, type QueryClient } from '@tanstack/vue-query'
 import { queryKeys } from '@/composables/useApi'
 import PipelineDetailView from '@/views/PipelineDetailView.vue'
-import PipelinePreviewDialog from '@/components/pipelines/PipelinePreviewDialog.vue'
 import type { Graph, JobRun, Pipeline } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
 import { mountWithApp, problem } from './helpers'
@@ -299,7 +298,6 @@ describe('Pipeline page', () => {
         const previewRun: JobRun = { ...done, id: 'v1', job: 'pipeline-preview' }
 
         beforeEach(() => {
-            vi.mocked(api.getJobRun).mockResolvedValue(previewRun)
             vi.mocked(api.getPipelinePreview).mockResolvedValue(previewFixture())
         })
 
@@ -311,7 +309,7 @@ describe('Pipeline page', () => {
             expect(preview.find('.pi-eye').exists()).toBe(true)
         })
 
-        it('previews with the form’s values and shows what the preview found', async () => {
+        it('previews with the form’s values and switches to the Runs tab', async () => {
             vi.mocked(api.previewPipeline).mockResolvedValue({
                 run: { ...previewRun, status: 'waiting' },
                 reused: false
@@ -324,15 +322,16 @@ describe('Pipeline page', () => {
             expect(api.runPipeline).not.toHaveBeenCalled()
             // what was typed is saved without waiting for the debounce
             expect(api.setPipelineDefaults).toHaveBeenCalledWith('p1', { in: '/videos' })
-            expect(api.getJobRun).toHaveBeenCalledWith('v1')
-            expect(document.body.textContent).toContain('Preview: Example')
-            expect(document.body.querySelector('[data-test="preview-inputs"]')).not.toBeNull()
-            expect(activeTab(w)).toBe('tab-run')
-            expect(document.body.textContent).not.toContain('Preview already running')
+            expect(document.body.textContent).toContain('Preview queued')
+            expect(w.vm.$router.currentRoute.value.query.tab).toBe('runs')
+            expect(activeTab(w)).toBe('tab-runs')
+            // no dialog pops up
+            expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+            // the runs are refetched, so the preview shows up
+            expect(vi.mocked(api.listPipelineRuns).mock.calls.length).toBeGreaterThan(1)
         })
 
-        it('opens the preview already in flight on a 200', async () => {
-            vi.mocked(api.getJobRun).mockResolvedValue({ ...previewRun, status: 'running' })
+        it('says so when a preview is already waiting or running', async () => {
             vi.mocked(api.previewPipeline).mockResolvedValue({
                 run: { ...previewRun, status: 'running' },
                 reused: true
@@ -341,37 +340,50 @@ describe('Pipeline page', () => {
             await w.find('[data-test="prop-in"]').setValue('/videos')
             await w.find('[data-test="preview-pipeline"]').trigger('click')
             await flushPromises()
-            expect(document.body.textContent).toContain('Preparing preview…')
-            // the values sent were not used: say so
             expect(document.body.textContent).toContain('Preview already running')
             expect(document.body.textContent).toContain(
-                'Showing the preview still running; preview again when it ends to use the current values.'
+                'A preview of this pipeline is already waiting or running.'
             )
+            expect(activeTab(w)).toBe('tab-runs')
         })
 
-        it('keeps a reopened dialog when the closed one reports it has hidden', async () => {
-            vi.mocked(api.previewPipeline).mockResolvedValue({ run: previewRun, reused: false })
+        it('leaves the page the user went to alone when the preview is queued after they left', async () => {
+            let queued: (v: Awaited<ReturnType<typeof api.previewPipeline>>) => void = () => {}
+            vi.mocked(api.previewPipeline).mockReturnValue(
+                new Promise((resolve) => (queued = resolve))
+            )
             const w = await mountDetail()
             await w.find('[data-test="prop-in"]').setValue('/videos')
             await w.find('[data-test="preview-pipeline"]').trigger('click')
             await flushPromises()
-            const dialog = w.findComponent(PipelinePreviewDialog)
-            // closed, then Preview again before the leave animation ended
-            dialog.vm.$emit('update:visible', false)
-            await w.find('[data-test="prop-in"]').setValue('/videos')
-            await w.find('[data-test="preview-pipeline"]').trigger('click')
+            await w.vm.$router.push({ name: 'home' })
             await flushPromises()
-            expect(api.previewPipeline).toHaveBeenCalledTimes(2)
-            dialog.vm.$emit('hidden')
+            queued({ run: previewRun, reused: false })
             await flushPromises()
-            expect(w.findComponent(PipelinePreviewDialog).exists()).toBe(true)
-            expect(document.body.querySelector('[data-test="preview"]')).not.toBeNull()
+            expect(w.vm.$router.currentRoute.value.query).toEqual({})
+        })
 
-            // a close that ends unmounts it
-            w.findComponent(PipelinePreviewDialog).vm.$emit('update:visible', false)
-            w.findComponent(PipelinePreviewDialog).vm.$emit('hidden')
+        it('marks a preview run in the Runs tab and shows its result when opened', async () => {
+            vi.mocked(api.listPipelineRuns).mockResolvedValue([previewRun, done])
+            vi.mocked(api.getJobRunLog).mockResolvedValue('found /videos/a.mkv\n')
+            const w = await mountDetail('/pipelines/p1?tab=runs')
+            const tags = (id: string) =>
+                w
+                    .find(`[data-test="run-${id}"]`)
+                    .element.closest('tr')!
+                    .querySelectorAll('[data-test="run-preview-tag"]')
+            expect(tags('v1')).toHaveLength(1)
+            expect(tags('v1')[0].textContent).toBe('Preview')
+            expect(tags('r1')).toHaveLength(0)
+
+            await w.find('[data-test="log-v1"]').trigger('click')
             await flushPromises()
-            expect(w.findComponent(PipelinePreviewDialog).exists()).toBe(false)
+            expect(api.getPipelinePreview).toHaveBeenCalledWith('p1', 'v1', expect.anything())
+            expect(document.body.querySelector('[data-test="preview-inputs"]')).not.toBeNull()
+            expect(document.body.querySelector('[data-test="preview-tracks"]')).toBeNull()
+            document.body.querySelector<HTMLElement>('[data-test="preview-input-0"]')!.click()
+            await flushPromises()
+            expect(document.body.querySelector('[data-test="preview-tracks"]')).not.toBeNull()
         })
 
         it('asks for a property that has no value and no default', async () => {
@@ -396,7 +408,7 @@ describe('Pipeline page', () => {
             await flushPromises()
             expect(w.find('[data-test="prop-in-error"]').text()).toBe('must be a path value')
             expect(document.body.textContent).toContain('Some properties need a valid value')
-            expect(document.body.querySelector('[data-test="preview"]')).toBeNull()
+            expect(activeTab(w)).toBe('tab-run')
         })
 
         it('says so when the preview cannot start', async () => {
@@ -409,7 +421,7 @@ describe('Pipeline page', () => {
             await flushPromises()
             expect(document.body.textContent).toContain('The preview could not be started')
             expect(document.body.textContent).toContain('database is locked')
-            expect(document.body.querySelector('[data-test="preview"]')).toBeNull()
+            expect(activeTab(w)).toBe('tab-run')
         })
     })
 
@@ -675,6 +687,36 @@ describe('Pipeline page', () => {
             await wait(600)
             expect(api.setPipelineDefaults).not.toHaveBeenCalled()
             expect(w.find('[data-test="prop-count"]').exists()).toBe(true)
+        })
+
+        it('keeps the open run dialog on its last snapshot, with a notice, once the pipeline is deleted', async () => {
+            const preview: JobRun = {
+                ...done,
+                id: 'v1',
+                job: 'pipeline-preview',
+                status: 'running',
+                endedAt: undefined
+            }
+            vi.mocked(api.listPipelineRuns).mockResolvedValue([preview])
+            const w = await mountDetail('/pipelines/p1?tab=runs')
+            await w.find('[data-test="log-v1"]').trigger('click')
+            await flushPromises()
+            const $ = (sel: string) => document.body.querySelector<HTMLElement>(sel)
+            expect($('[data-test="preview-waiting"]')?.textContent).toContain('Preparing preview…')
+            expect($('[data-test="run-notice"]')).toBeNull()
+
+            vi.mocked(api.getPipeline).mockRejectedValue(problem(404))
+            vi.mocked(api.listPipelineRuns).mockRejectedValue(problem(404))
+            await wait(15000)
+            expect(w.find('[data-test="refresh-error"]').text()).toBe(
+                'This pipeline no longer exists.'
+            )
+            expect($('[role="dialog"] [data-test="run-notice"]')?.textContent?.trim()).toBe(
+                'This pipeline no longer exists.'
+            )
+            // The snapshot stays below the notice.
+            expect($('[data-test="run-log-meta"] .p-tag')?.textContent?.trim()).toBe('running')
+            expect($('[data-test="preview-waiting"]')?.textContent).toContain('Preparing preview…')
         })
 
         describe('drops a change pending when the pipeline turns out deleted', () => {

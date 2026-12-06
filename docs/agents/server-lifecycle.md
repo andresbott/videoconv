@@ -62,7 +62,9 @@ See [architecture.md](architecture.md) for the tiers, [database.md](database.md)
   `[]` into unset) means the home folder of the user running the server, none without one. Not settable through an
   env var. There is no authentication, so anyone who can reach the port can list every folder under the roots,
   including dot-folders by direct path; narrow `Roots` on shared networks (keep them to the media folders); the
-  config samples say so above `Files.Roots`. `newMainHandler` builds `libs/fsbrowse` on them and logs them. The image's sample uses `/data`, a
+  config samples say so above `Files.Roots`. **The roots do not limit pipelines**: the mock load-folder source
+  (`internal/pipelines`) lists any folder the server process can read, so a run or a preview can name files outside
+  them (root limits come with the transcode job). `newMainHandler` builds `libs/fsbrowse` on them and logs them. The image's sample uses `/data`, a
   volume of the image (`VOLUME /data`, next to `/var/lib/videoconv`).
 - `Files.Disabled` (default `false`, also `VIDEOCONV_FILES_DISABLED`) turns browsing off: `normalizeFilesCfg` leaves no
   roots (whatever `Roots` says), so the list of roots is empty and every path is outside them (`422`); startup logs

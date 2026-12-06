@@ -79,7 +79,7 @@ func TestRunPreviewCoalescesPerPipeline(t *testing.T) {
 	})
 }
 
-func TestPreviewsAreNotPipelineRuns(t *testing.T) {
+func TestPreviewsArePipelineRuns(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB) {
 		ctx := context.Background()
 		svc := newService(t, db, Cfg{Pipelines: &fakePipelines{}})
@@ -93,18 +93,28 @@ func TestPreviewsAreNotPipelineRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		waitRun(t, svc, preview.ID, hasStatus("complete"))
-
-		runs, err := svc.PipelineRuns(ctx, "p1")
-		if err != nil || len(runs) != 1 || runs[0].ID != run.ID {
-			t.Errorf("pipeline runs = %+v, %v", runs, err)
+		other, _, err := svc.RunPreview(ctx, "p2", nil)
+		if err != nil {
+			t.Fatal(err)
 		}
+		waitRun(t, svc, other.ID, hasStatus("complete"))
+
+		// a pipeline's runs list its previews too, newest first; the job
+		// tells them apart
+		runs, err := svc.PipelineRuns(ctx, "p1")
+		if err != nil || len(runs) != 2 || runs[0].ID != preview.ID || runs[1].ID != run.ID {
+			t.Fatalf("pipeline runs = %+v, %v", runs, err)
+		}
+		if runs[0].Job != PreviewJob || runs[1].Job != PipelineJob {
+			t.Errorf("jobs = %s, %s", runs[0].Job, runs[1].Job)
+		}
+		// but a preview is never the pipeline's lastRun
 		latest, err := svc.LatestPipelineRuns(ctx)
 		if err != nil || latest["p1"].ID != run.ID {
 			t.Errorf("latest = %+v, %v", latest, err)
 		}
-		// the operations view still lists it
 		all, err := svc.Runs(ctx)
-		if err != nil || len(all) != 2 || all[0].ID != preview.ID || all[0].Pipeline != "p1" {
+		if err != nil || len(all) != 3 || all[1].ID != preview.ID || all[1].Pipeline != "p1" {
 			t.Errorf("runs = %+v, %v", all, err)
 		}
 	})
@@ -122,7 +132,7 @@ func TestPreviewOnlyPipelineHasNoLastRun(t *testing.T) {
 		if latest, err := svc.LatestPipelineRuns(ctx); err != nil || len(latest) != 0 {
 			t.Errorf("latest = %+v, %v", latest, err)
 		}
-		if runs, err := svc.PipelineRuns(ctx, "p1"); err != nil || len(runs) != 0 {
+		if runs, err := svc.PipelineRuns(ctx, "p1"); err != nil || len(runs) != 1 || runs[0].ID != preview.ID {
 			t.Errorf("pipeline runs = %+v, %v", runs, err)
 		}
 	})

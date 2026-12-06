@@ -26,6 +26,29 @@ export function hasActiveRuns(runs: JobRun[] | undefined): boolean {
     return (runs ?? []).some((r) => isActiveStatus(r.status))
 }
 
+// The hidden job of a pipeline preview: a dry run that writes nothing and
+// whose result the pipeline's API keeps under the run's id.
+export const PREVIEW_JOB = 'pipeline-preview'
+
+/** Whether the run is a pipeline preview. */
+export function isPreviewRun(run: Pick<JobRun, 'job'> | null | undefined): boolean {
+    return run?.job === PREVIEW_JOB
+}
+
+// The titles of the hidden jobs, which the job list leaves out.
+const HIDDEN_JOB_TITLES: Record<string, string> = {
+    pipeline: 'Pipeline',
+    [PREVIEW_JOB]: 'Pipeline preview'
+}
+
+/**
+ * The title of a run's job: the job's own, the hidden pipeline jobs' given
+ * here, else its name (a job the server no longer defines).
+ */
+export function jobTitle(jobs: Job[], name: string): string {
+    return jobs.find((j) => j.name === name)?.title ?? HIDDEN_JOB_TITLES[name] ?? name
+}
+
 export function statusSeverity(status: JobRunStatus | string): StatusSeverity {
     switch (status) {
         case 'complete':

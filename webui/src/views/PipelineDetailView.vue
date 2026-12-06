@@ -13,9 +13,9 @@ import Tabs from 'primevue/tabs'
 import ToggleSwitch from 'primevue/toggleswitch'
 import { useToast } from 'primevue/usetoast'
 import FolderPickerDialog from '@/components/files/FolderPickerDialog.vue'
+import PathInput from '@/components/files/PathInput.vue'
 import JobRunLogDialog from '@/components/jobs/JobRunLogDialog.vue'
 import JobRunsTable from '@/components/jobs/JobRunsTable.vue'
-import PipelinePreviewDialog from '@/components/pipelines/PipelinePreviewDialog.vue'
 import PipelineScheduleDialog from '@/components/pipelines/PipelineScheduleDialog.vue'
 import PipelineStatusTags from '@/components/pipelines/PipelineStatusTags.vue'
 import {
@@ -43,7 +43,7 @@ import {
 // A pipeline's page: what it is, then two tabs: Run, a form with a field per
 // property (filled with the property's default; an edit is saved as the new
 // default), Run, Preview and Schedule, and Runs, the
-// pipeline's runs with their logs. The graph is changed in the editor, one
+// pipeline's runs and previews with their logs (and a preview's result). The graph is changed in the editor, one
 // click away. The form's state and the runs query live here, not in the tab
 // panels, so they outlive a tab switch and the runs keep polling.
 const route = useRoute()
@@ -274,36 +274,26 @@ async function run() {
 
 // --- Preview ---
 
-// A dry run with the form's values, shown in its dialog: the one just queued,
-// or on a 200 the preview already in flight (with a toast, as it ran with the
-// values it was started with). The dialog is mounted from its opening until it
-// has closed, so the run stops polling then.
+// A dry run with the form's values: a run of its own that writes nothing and
+// shows in the Runs tab like a real run, where it opens on what it found. On a
+// 200 the preview already waiting or running is kept (it runs with the values
+// it was started with), with a toast.
 const previewPipeline = usePreviewPipeline()
-const previewOf = ref<{ pipelineId: string; runId: string } | null>(null)
-const previewVisible = ref(false)
 
 async function preview() {
     const started = await start(
         (pipelineId, properties) => previewPipeline.mutateAsync({ id: pipelineId, properties }),
         'The preview could not be started'
     )
-    if (!started || !showsPipeline(started.pipelineId)) return
-    previewOf.value = { pipelineId: started.pipelineId, runId: started.run.id }
-    previewVisible.value = true
-    // The preview in flight ran with the values it was started with, not these.
-    if (started.reused)
-        toast.add({
-            severity: 'info',
-            summary: 'Preview already running',
-            detail: 'Showing the preview still running; preview again when it ends to use the current values.',
-            life: 5000
-        })
-}
-
-// Unmounts the dialog once it has closed, unless Preview reopened it during
-// its leave animation: the same dialog then shows the new preview.
-function previewHidden() {
-    if (!previewVisible.value) previewOf.value = null
+    if (!started) return
+    const { reused } = started
+    toast.add({
+        severity: reused ? 'info' : 'success',
+        summary: reused ? 'Preview already running' : 'Preview queued',
+        detail: reused ? 'A preview of this pipeline is already waiting or running.' : undefined,
+        life: 3000
+    })
+    if (showsPipeline(started.pipelineId)) activeTab.value = 'runs'
 }
 
 // --- Schedules ---
@@ -340,6 +330,10 @@ const runsRefreshError = computed(() =>
 
 // The open run as the latest poll sees it, so the dialog's status follows it.
 const openRun = computed(() => runs.value.find((r) => r.id === logRun.value?.id) ?? logRun.value)
+
+// Once the pipeline is deleted its runs stop polling, so the open run dialog
+// keeps its last snapshot; it says why, with the page's own notice.
+const runNotice = computed(() => (deleted.value ? refreshError.value : ''))
 
 function openLog(r: JobRun) {
     logRun.value = r
@@ -450,26 +444,17 @@ async function cancel(runId: string) {
                                     :data-test="`prop-${p.name}`"
                                     @update:model-value="setValue(p.name, $event, true)"
                                 />
-                                <div v-else-if="p.type === 'path'" class="path-input">
-                                    <InputText
-                                        :id="`prop-${p.name}`"
-                                        :model-value="text(p.name)"
-                                        placeholder="/path"
-                                        :invalid="!!errors[p.name]"
-                                        fluid
-                                        :data-test="`prop-${p.name}`"
-                                        @update:model-value="setValue(p.name, $event)"
-                                        @blur="saveAfterBlur"
-                                    />
-                                    <Button
-                                        icon="pi pi-folder-open"
-                                        severity="secondary"
-                                        outlined
-                                        :aria-label="`Browse folders for ${p.name}`"
-                                        :data-test="`prop-${p.name}-browse`"
-                                        @click="browse(p.name)"
-                                    />
-                                </div>
+                                <PathInput
+                                    v-else-if="p.type === 'path'"
+                                    :id="`prop-${p.name}`"
+                                    :model-value="text(p.name)"
+                                    :label="p.name"
+                                    :invalid="!!errors[p.name]"
+                                    :data-test="`prop-${p.name}`"
+                                    @update:model-value="setValue(p.name, $event)"
+                                    @blur="saveAfterBlur"
+                                    @browse="browse(p.name)"
+                                />
                                 <InputText
                                     v-else
                                     :id="`prop-${p.name}`"
@@ -542,20 +527,17 @@ async function cancel(runId: string) {
                 </TabPanels>
             </Tabs>
 
-            <JobRunLogDialog v-model:visible="logVisible" :run="openRun" :title="pipeline.name" />
+            <JobRunLogDialog
+                v-model:visible="logVisible"
+                :run="openRun"
+                :title="pipeline.name"
+                :notice="runNotice"
+            />
             <PipelineScheduleDialog
                 v-if="scheduleMounted"
                 v-model:visible="scheduleVisible"
                 :pipeline-id="pipeline.id"
                 @hidden="scheduleMounted = false"
-            />
-            <PipelinePreviewDialog
-                v-if="previewOf"
-                v-model:visible="previewVisible"
-                :pipeline-id="previewOf.pipelineId"
-                :run-id="previewOf.runId"
-                :title="pipeline.name"
-                @hidden="previewHidden"
             />
             <FolderPickerDialog
                 v-model:visible="pickerVisible"
@@ -624,10 +606,6 @@ async function cancel(runId: string) {
 }
 .field label {
     font-weight: 500;
-}
-.path-input {
-    display: flex;
-    gap: 0.5rem;
 }
 .type {
     margin-left: 0.4rem;

@@ -5,12 +5,21 @@ import Column from 'primevue/column'
 import Tag from 'primevue/tag'
 import Button from 'primevue/button'
 import type { Job, JobRun } from '@/lib/api/types'
-import { isActiveStatus, runDuration, statusLabel, statusSeverity } from '@/lib/jobs'
+import {
+    isActiveStatus,
+    isPreviewRun,
+    jobTitle,
+    runDuration,
+    statusLabel,
+    statusSeverity
+} from '@/lib/jobs'
 import { formatDate } from '@/lib/format'
 
 // The runs, after aether's ExecutionHistory: a count per status
 // over a table, newest first. A row (or its info button, the keyboard's way)
-// opens the run's log; a waiting or running run can be canceled.
+// opens the run's dialog; a waiting or running run can be canceled. Without
+// the Job column (one pipeline's runs), a pipeline preview is marked with a
+// Preview tag beside its status.
 const props = withDefaults(
     defineProps<{
         runs: JobRun[]
@@ -18,7 +27,8 @@ const props = withDefaults(
         loading: boolean
         // the id of the run whose cancel is in flight
         cancelingId?: string | null
-        // false drops the Job column, for a list of one job's runs
+        // false drops the Job column, for a list of one job's (or one
+        // pipeline's) runs
         showJob?: boolean
     }>(),
     { cancelingId: null, showJob: true }
@@ -41,11 +51,6 @@ const counts = computed(() => {
         canceled: by('canceled')
     }
 })
-
-// The job's title for a run, its name if the server no longer defines it. The
-// pipeline job is hidden from the job list, so it gets its title here.
-const jobTitle = (name: string) =>
-    props.jobs.find((j) => j.name === name)?.title ?? (name === 'pipeline' ? 'Pipeline' : name)
 </script>
 
 <template>
@@ -72,7 +77,7 @@ const jobTitle = (name: string) =>
                 <template #empty><div class="empty-table">No runs yet</div></template>
                 <Column v-if="showJob" header="Job">
                     <template #body="{ data }">
-                        <span :data-test="`run-${data.id}`">{{ jobTitle(data.job) }}</span>
+                        <span :data-test="`run-${data.id}`">{{ jobTitle(jobs, data.job) }}</span>
                     </template>
                 </Column>
                 <Column header="Queued" headerClass="col-wide" bodyClass="col-wide">
@@ -87,10 +92,18 @@ const jobTitle = (name: string) =>
                 </Column>
                 <Column header="Status">
                     <template #body="{ data }">
-                        <Tag
-                            :value="statusLabel(data.status)"
-                            :severity="statusSeverity(data.status)"
-                        />
+                        <div class="run-tags">
+                            <Tag
+                                :value="statusLabel(data.status)"
+                                :severity="statusSeverity(data.status)"
+                            />
+                            <Tag
+                                v-if="!showJob && isPreviewRun(data)"
+                                value="Preview"
+                                severity="secondary"
+                                data-test="run-preview-tag"
+                            />
+                        </div>
                     </template>
                 </Column>
                 <Column header="Actions" style="width: 9rem">
@@ -133,6 +146,11 @@ const jobTitle = (name: string) =>
 }
 .runs-table :deep(.c-datatable-tbody > tr) {
     cursor: pointer;
+}
+.run-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
 }
 .run-actions {
     display: flex;

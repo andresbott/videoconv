@@ -378,3 +378,47 @@ func TestPropertyTypeSettingDecidesTheValueType(t *testing.T) {
 		t.Fatalf("dir = %v", got)
 	}
 }
+
+func TestListSettingsArePerCall(t *testing.T) {
+	def := []string{"mkv", "mp4"}
+	var seen []string
+	reg, err := NewRegistry(
+		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")},
+			Emit: func(context.Context, NodeContext) ([]thing, error) { return []thing{{Name: "a"}, {Name: "b"}}, nil }},
+		NodeType[thing]{ID: "sink", Role: RoleSink, Inputs: []Port{stream("x", "x")},
+			Settings: []Setting{{Name: "exts", Kind: KindMultiSelect, Options: []string{"mkv", "mp4", "avi"}, Default: def}},
+			Consume: func(_ context.Context, nc NodeContext, _ thing) error {
+				switch v := nc.Settings["exts"].(type) {
+				case []string:
+					seen = append(seen, nc.NodeID+":"+strings.Join(v, ","))
+					v[0] = "changed"
+				case []any:
+					seen = append(seen, nc.NodeID+":"+v[0].(string))
+					v[0] = "changed"
+				default:
+					t.Errorf("exts = %#v", v)
+				}
+				return nil
+			}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := []any{"avi"}
+	g := Graph{
+		Nodes: []Node{n("src", "src"), n("def", "sink"), nodeWith("set", "sink", map[string]any{"exts": stored}, nil)},
+		Edges: []Edge{sw("e1", "src", "def"), sw("e2", "src", "set")},
+	}
+	for range 2 {
+		if _, err := reg.Run(context.Background(), g, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"def:mkv,mp4", "set:avi", "def:mkv,mp4", "set:avi", "def:mkv,mp4", "set:avi", "def:mkv,mp4", "set:avi"}
+	if !slices.Equal(seen, want) {
+		t.Fatalf("seen = %v\nwant   %v", seen, want)
+	}
+	if !slices.Equal(def, []string{"mkv", "mp4"}) || stored[0] != "avi" {
+		t.Fatalf("default = %v, stored = %v", def, stored)
+	}
+}

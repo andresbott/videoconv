@@ -1,5 +1,5 @@
-// Pure helpers of the preview dialog: how a file's size, length, bit rate and
-// tracks read.
+// Pure helpers of the preview result (`PipelinePreviewResult`): how a file's
+// size, length, bit rate and tracks read.
 import type { MediaTrack } from '@/lib/api/types'
 
 /** The last segment of a path: the file's name. */
