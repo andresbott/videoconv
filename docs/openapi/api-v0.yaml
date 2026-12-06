@@ -839,8 +839,10 @@ paths:
         The `property` type's `type` setting chooses `text`, `number`, `bool`,
         `path` or `list`; its `options` setting holds the choices of a `list`
         property. A node type's `inputs` and `settings` are in display order:
-        the web editor draws the input sockets and lists the edit dialog's
-        fields in that order (load folder: `extensions`, then `folder`).
+        the web editor draws the input sockets in the order of `inputs`, and
+        the edit dialog lists the settings that have no input socket first, in
+        the order of `settings`, then the input fields in the order of
+        `inputs` (load folder: `extensions`, then `folder`).
       responses:
         '200':
           description: The node types.
