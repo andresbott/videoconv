@@ -5,14 +5,14 @@ import { RouterView } from 'vue-router'
 import Toast from 'primevue/toast'
 import ConfirmDialog from 'primevue/confirmdialog'
 import PipelineEditorView from '@/views/PipelineEditorView.vue'
-import type { Graph, Pipeline, PipelineValidation } from '@/lib/api/types'
+import type { Graph, JobRun, Pipeline, PipelineValidation } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
 import { fromFlow, toFlow, withoutPositions } from '@/lib/pipelines'
 import { APP_HEADER_CONTEXT_ID } from '@/lib/appHeader'
 import type { QueryClient } from '@tanstack/vue-query'
 import { queryKeys } from '@/composables/useApi'
 import { mountWithApp, problem, testQueryClient } from './helpers'
-import { nodeTypes, userExample } from './pipelineFixtures'
+import { nodeTypes, previewFixture, userExample } from './pipelineFixtures'
 
 vi.mock('@/lib/api/api')
 
@@ -456,7 +456,7 @@ describe('Pipeline editor', () => {
         expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
     })
 
-    it('puts the back link, the name button, the status and Save in the top bar, in that order', async () => {
+    it('puts the back link, the name button, the status, Preview and Save in the top bar, in that order', async () => {
         vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
         await mountEditor()
         await rename('Renamed')
@@ -471,6 +471,7 @@ describe('Pipeline editor', () => {
                     'pipeline-info',
                     'unsaved',
                     'pipeline-invalid',
+                    'pipeline-preview',
                     'pipeline-save'
                 ].includes(t ?? '')
             )
@@ -479,6 +480,7 @@ describe('Pipeline editor', () => {
             'pipeline-info',
             'unsaved',
             'pipeline-invalid',
+            'pipeline-preview',
             'pipeline-save'
         ])
         expect(infoButton().getAttribute('aria-haspopup')).toBe('dialog')
@@ -939,6 +941,188 @@ describe('Pipeline editor', () => {
         } finally {
             vi.useRealTimers()
         }
+    })
+
+    describe('Preview', () => {
+        const previewRun: JobRun = {
+            id: 'v1',
+            job: 'pipeline-preview',
+            pipelineId: 'p1',
+            status: 'waiting',
+            queuedAt: '2026-11-30T10:00:00Z'
+        }
+        const ended: JobRun = {
+            ...previewRun,
+            status: 'complete',
+            startedAt: '2026-11-30T10:00:01Z',
+            endedAt: '2026-11-30T10:00:02Z'
+        }
+
+        beforeEach(() => {
+            vi.mocked(api.listPipelineRuns).mockResolvedValue([])
+            vi.mocked(api.getPipelinePreview).mockResolvedValue(previewFixture())
+            vi.mocked(api.getJobRunLog).mockResolvedValue('')
+        })
+
+        function previewButton() {
+            const el = document.body.querySelector<HTMLButtonElement>(
+                `#${APP_HEADER_CONTEXT_ID} [data-test="pipeline-preview"]`
+            )
+            if (!el) throw new Error('no Preview button in the top bar')
+            return el
+        }
+
+        // The hint of the Preview button: its wrapper's tooltip, which a
+        // disabled button cannot show, and the text it is described by.
+        function previewHint() {
+            const b = previewButton()
+            const described = document.getElementById(b.getAttribute('aria-describedby') ?? '')
+            return {
+                title: b.closest('[data-test="pipeline-preview-hint"]')?.getAttribute('title'),
+                described: described?.textContent?.trim()
+            }
+        }
+
+        function dialog() {
+            return document.body.querySelector<HTMLElement>('[role="dialog"]')
+        }
+
+        it('is a small secondary eye button, enabled for a saved valid pipeline', async () => {
+            await mountEditor()
+            const b = previewButton()
+            expect(b.textContent?.trim()).toBe('Preview')
+            expect(b.querySelector('.pi-eye')).not.toBeNull()
+            expect(b.disabled).toBe(false)
+            expect(previewHint().title).toBe(previewHint().described)
+            expect(previewHint().title).toContain('saved pipeline')
+            // the runs are not read while no preview dialog is open
+            expect(api.listPipelineRuns).not.toHaveBeenCalled()
+        })
+
+        it('is disabled while there are unsaved changes, with a hint to save first', async () => {
+            await mountEditor()
+            await rename('Renamed')
+            expect(previewButton().disabled).toBe(true)
+            expect(previewHint().title).toBe(previewHint().described)
+            expect(previewHint().title).toContain('Save')
+            previewButton().click()
+            await flushPromises()
+            expect(api.previewPipeline).not.toHaveBeenCalled()
+        })
+
+        it('is disabled for an invalid pipeline', async () => {
+            vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+            await mountEditor()
+            expect(previewButton().disabled).toBe(true)
+            expect(previewHint().title).toContain('problems')
+        })
+
+        it('is disabled once the pipeline was deleted', async () => {
+            vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+            try {
+                await mountEditor()
+                vi.mocked(api.getPipeline).mockRejectedValue(problem(404))
+                await vi.advanceTimersByTimeAsync(15000)
+                await flushPromises()
+                expect(previewButton().disabled).toBe(true)
+                expect(previewHint().title).toBe('This pipeline no longer exists.')
+            } finally {
+                vi.useRealTimers()
+            }
+        })
+
+        it('previews the saved pipeline and opens the run dialog on Result, staying in the editor', async () => {
+            vi.mocked(api.previewPipeline).mockResolvedValue({ run: previewRun, reused: false })
+            const w = await mountEditor()
+            previewButton().click()
+            await flushPromises()
+            // empty properties: the server uses the stored defaults
+            expect(api.previewPipeline).toHaveBeenCalledWith('p1', {})
+            expect(dialog()?.textContent).toContain('Preview run: Example')
+            expect(
+                document.body
+                    .querySelector('[data-test="run-tab-result"]')
+                    ?.getAttribute('aria-selected')
+            ).toBe('true')
+            expect(document.body.querySelector('[data-test="preview-waiting"]')).not.toBeNull()
+            // the opening dialog is the feedback: no toast
+            expect(document.body.textContent).not.toContain('Preview queued')
+            expect(w.vm.$router.currentRoute.value.fullPath).toBe('/pipelines/p1/edit')
+            // the runs are read while it is open, so it follows the run
+            expect(api.listPipelineRuns).toHaveBeenCalledWith('p1', expect.anything())
+        })
+
+        it('follows the run in the open dialog and shows what the preview found', async () => {
+            vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+            try {
+                vi.mocked(api.previewPipeline).mockResolvedValue({
+                    run: previewRun,
+                    reused: false
+                })
+                vi.mocked(api.listPipelineRuns).mockResolvedValue([previewRun])
+                await mountEditor()
+                previewButton().click()
+                await flushPromises()
+                expect(document.body.querySelector('[data-test="preview-waiting"]')).not.toBeNull()
+
+                vi.mocked(api.listPipelineRuns).mockResolvedValue([ended])
+                await vi.advanceTimersByTimeAsync(1000)
+                await flushPromises()
+                expect(api.getPipelinePreview).toHaveBeenCalledWith('p1', 'v1', expect.anything())
+                expect(document.body.querySelector('[data-test="preview-inputs"]')).not.toBeNull()
+            } finally {
+                vi.useRealTimers()
+            }
+        })
+
+        it('opens the preview already running, saying so', async () => {
+            vi.mocked(api.previewPipeline).mockResolvedValue({
+                run: { ...previewRun, status: 'running' },
+                reused: true
+            })
+            await mountEditor()
+            previewButton().click()
+            await flushPromises()
+            expect(dialog()).not.toBeNull()
+            expect(document.body.textContent).toContain('Preview already running')
+            expect(document.body.textContent).toContain(
+                'A preview of this pipeline is already waiting or running.'
+            )
+        })
+
+        it('links to the Run tab when a property has no value', async () => {
+            vi.mocked(api.previewPipeline).mockRejectedValue(
+                problem(422, {
+                    detail: 'invalid pipeline: properties/in: a value is required',
+                    errors: [{ pointer: '/properties/in', detail: 'a value is required' }]
+                })
+            )
+            const w = await mountEditor()
+            previewButton().click()
+            await flushPromises()
+            expect(dialog()).toBeNull()
+            const toast = document.body.querySelector('[data-test="run-missing-values"]')
+            expect(toast?.textContent).toContain('Example needs values to preview')
+            expect(toast?.textContent).toContain('in.')
+            const link = document.body.querySelector<HTMLAnchorElement>(
+                '[data-test="run-missing-values-link"]'
+            )
+            expect(link?.getAttribute('href')).toBe('/pipelines/p1?tab=run')
+            expect(w.vm.$router.currentRoute.value.fullPath).toBe('/pipelines/p1/edit')
+        })
+
+        it('says so when the preview cannot start', async () => {
+            vi.mocked(api.previewPipeline).mockRejectedValue(
+                problem(500, { detail: 'database is locked' })
+            )
+            await mountEditor()
+            previewButton().click()
+            await flushPromises()
+            expect(dialog()).toBeNull()
+            expect(document.body.textContent).toContain('The preview could not be started')
+            expect(document.body.textContent).toContain('database is locked')
+            expect(document.body.querySelector('[data-test="run-missing-values-link"]')).toBeNull()
+        })
     })
 
     describe('validating the unsaved changes', () => {

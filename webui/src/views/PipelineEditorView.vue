@@ -18,19 +18,23 @@ import { useConfirm } from 'primevue/useconfirm'
 import { useToast } from 'primevue/usetoast'
 import NodePalette from '@/components/pipelines/NodePalette.vue'
 import NodeDetailsPanel from '@/components/pipelines/NodeDetailsPanel.vue'
+import JobRunLogDialog from '@/components/jobs/JobRunLogDialog.vue'
 import NodeEditDialog from '@/components/pipelines/NodeEditDialog.vue'
 import PipelineInfoDialog from '@/components/pipelines/PipelineInfoDialog.vue'
 import PipelineNode from '@/components/pipelines/PipelineNode.vue'
 import ProblemsDialog from '@/components/pipelines/ProblemsDialog.vue'
+import RunMissingValuesToast from '@/components/pipelines/RunMissingValuesToast.vue'
 import {
     useNodeTypes,
     usePipeline,
+    usePipelineRuns,
     usePipelineValidation,
+    usePreviewPipeline,
     useUpdatePipeline
 } from '@/composables/useApi'
 import { apiErrorMessage, apiErrorStatus, fieldErrors } from '@/lib/apiError'
 import { APP_HEADER_CONTEXT_ID } from '@/lib/appHeader'
-import type { Graph, GraphProblem, NodeType, Pipeline } from '@/lib/api/types'
+import type { Graph, GraphProblem, JobRun, NodeType, Pipeline } from '@/lib/api/types'
 import {
     canConnect,
     fittingEdges,
@@ -41,6 +45,7 @@ import {
     outputsOf,
     pipelineRefreshError,
     problemsByElement,
+    propertiesOfRunErrors,
     toFlow,
     type Candidate,
     type FlowEdge,
@@ -49,10 +54,11 @@ import {
     type XY,
     withoutPositions
 } from '@/lib/pipelines'
+import { missingValuesToast, previewStartedToast } from '@/lib/runToasts'
 import { centreOf, isInView, midpoint, type Point } from '@/lib/viewport'
 
-// The pipeline editor: the back link, the name button, status and Save in the
-// app's top bar (teleported into its context region), the catalogue on the
+// The pipeline editor: the back link, the name button, status, Preview and
+// Save in the app's top bar (teleported into its context region), the catalogue on the
 // left, the canvas in the middle and the selected node's settings (read only)
 // on the right. The name button opens the name and description in a dialog;
 // the saved version's problems open in a dialog from the Invalid button. A
@@ -60,7 +66,8 @@ import { centreOf, isInView, midpoint, type Point } from '@/lib/viewport'
 // Edit button. The canvas state lives here (nodes, edges); the server
 // alone decides validity: the saved version's problems come with it, and
 // while the graph has unsaved changes the server checks them 600 ms after the
-// last graph edit.
+// last graph edit. Preview previews the saved pipeline and shows the run in
+// the run dialog, on this page.
 
 // An edge on the canvas, with the classes that colour it.
 type CanvasEdge = FlowEdge & { class?: string }
@@ -527,6 +534,74 @@ async function save() {
     }
 }
 
+// --- Preview ---
+
+// A dry run of the saved pipeline, as on the pipeline page, with empty
+// properties so the server uses the stored defaults. It runs what is saved, so
+// any unsaved change (a name or description too) holds it back until Save.
+// The run then shows in the run dialog on this page, which follows it through
+// the pipeline's runs, read only while the dialog is open.
+const previewPipeline = usePreviewPipeline()
+const previewVisible = ref(false)
+// The run as the preview request answered it, until the runs list has it.
+const previewRun = ref<JobRun | null>(null)
+const previewRuns = usePipelineRuns(id, previewVisible)
+
+const previewDisabled = computed(
+    () => !saved.value || deleted.value || saving.value || dirty.value || !saved.value.valid
+)
+
+// Why Preview is disabled, or what it does: the wrapper's tooltip (a disabled
+// button shows none) and the button's description.
+const previewHint = computed(() => {
+    if (deleted.value) return refreshError.value
+    if (saving.value) return 'Wait for the save to finish: a preview runs the saved pipeline'
+    if (dirty.value) return 'Save your changes first: a preview runs the saved pipeline'
+    if (saved.value && !saved.value.valid) return 'Fix the problems first to preview the pipeline'
+    return 'Preview the saved pipeline: what it would read and write, writing no files'
+})
+
+// The open run as the latest poll sees it, so the dialog's status follows it.
+const openPreview = computed(
+    () => previewRuns.data.value?.find((r) => r.id === previewRun.value?.id) ?? previewRun.value
+)
+
+// Once the pipeline is deleted its runs stop polling, so the open dialog keeps
+// its last snapshot; it says why, with the editor's own notice.
+const previewNotice = computed(() => (deleted.value ? refreshError.value : ''))
+
+async function preview() {
+    const p = saved.value
+    if (!p || previewDisabled.value) return
+    try {
+        const { run, reused } = await previewPipeline.mutateAsync({ id: p.id, properties: {} })
+        // The editor moved to another pipeline meanwhile: this run is not its.
+        if (id.value !== p.id) return
+        previewRun.value = run
+        previewVisible.value = true
+        // A new preview needs no toast: the dialog opening says it started.
+        if (reused) toast.add(previewStartedToast(true))
+    } catch (err) {
+        const names = apiErrorStatus(err) === 422 ? propertiesOfRunErrors(fieldErrors(err)) : []
+        if (names.length) {
+            toast.add(missingValuesToast(p.id, `${p.name} needs values to preview`, names))
+            return
+        }
+        toast.add({
+            severity: 'error',
+            summary: 'The preview could not be started',
+            detail: apiErrorMessage(err),
+            life: 5000
+        })
+    }
+}
+
+// Another pipeline: its preview dialog is not this one's.
+watch(id, () => {
+    previewVisible.value = false
+    previewRun.value = null
+})
+
 // --- Leaving with unsaved changes ---
 
 function confirmLeave(): Promise<boolean> {
@@ -581,80 +656,103 @@ watch(
     <div class="editor">
         <Teleport defer :to="`#${APP_HEADER_CONTEXT_ID}`">
             <div class="editor-header">
-                <RouterLink
-                    :to="{ name: 'pipeline', params: { id } }"
-                    class="back"
-                    aria-label="Back to the pipeline"
-                    title="Back to the pipeline"
-                    data-test="editor-back"
-                >
-                    <i class="pi pi-arrow-left" aria-hidden="true" />
-                </RouterLink>
-                <template v-if="saved">
-                    <button
-                        type="button"
-                        class="info"
-                        :aria-label="infoLabel"
-                        aria-haspopup="dialog"
-                        :title="description || 'Edit the name and description'"
-                        data-test="pipeline-info"
-                        @click="infoVisible = true"
+                <div class="editor-header-row">
+                    <RouterLink
+                        :to="{ name: 'pipeline', params: { id } }"
+                        class="back"
+                        aria-label="Back to the pipeline"
+                        title="Back to the pipeline"
+                        data-test="editor-back"
                     >
-                        <span class="info-name">{{ name || 'Unnamed' }}</span>
-                        <i class="pi pi-pencil" aria-hidden="true" />
-                        <Badge
-                            v-if="infoRefused"
-                            value="!"
-                            severity="danger"
-                            size="small"
-                            aria-hidden="true"
-                            data-test="pipeline-info-error"
-                        />
-                    </button>
-                    <div class="head-status">
-                        <Tag
-                            v-if="dirty"
-                            value="Unsaved changes"
-                            icon="pi pi-pencil"
-                            severity="warn"
-                            title="Unsaved changes"
-                            data-test="unsaved"
-                        />
-                        <Tag
-                            v-if="checkError"
-                            value="Not checked"
-                            icon="pi pi-exclamation-triangle"
-                            severity="warn"
-                            :title="`Your changes could not be checked: ${checkError}`"
-                            data-test="not-checked"
-                        />
-                        <Button
-                            v-if="status && !status.valid"
-                            label="Invalid"
-                            icon="pi pi-exclamation-circle"
-                            severity="danger"
-                            size="small"
+                        <i class="pi pi-arrow-left" aria-hidden="true" />
+                    </RouterLink>
+                    <template v-if="saved">
+                        <button
+                            type="button"
+                            class="info"
+                            :aria-label="infoLabel"
                             aria-haspopup="dialog"
-                            :title="
-                                status.draft
-                                    ? 'Show the problems of the unsaved changes'
-                                    : 'Show the problems of the saved version'
-                            "
-                            data-test="pipeline-invalid"
-                            @click="problemsVisible = true"
-                        />
-                        <Button
-                            label="Save"
-                            icon="pi pi-save"
-                            severity="secondary"
-                            size="small"
-                            :loading="saving"
-                            :disabled="deleted"
-                            data-test="pipeline-save"
-                            @click="save"
-                        />
-                    </div>
-                </template>
+                            :title="description || 'Edit the name and description'"
+                            data-test="pipeline-info"
+                            @click="infoVisible = true"
+                        >
+                            <span class="info-name">{{ name || 'Unnamed' }}</span>
+                            <i class="pi pi-pencil" aria-hidden="true" />
+                            <Badge
+                                v-if="infoRefused"
+                                value="!"
+                                severity="danger"
+                                size="small"
+                                aria-hidden="true"
+                                data-test="pipeline-info-error"
+                            />
+                        </button>
+                        <div class="head-status">
+                            <Tag
+                                v-if="dirty"
+                                value="Unsaved changes"
+                                icon="pi pi-pencil"
+                                severity="warn"
+                                title="Unsaved changes"
+                                data-test="unsaved"
+                            />
+                            <Tag
+                                v-if="checkError"
+                                value="Not checked"
+                                icon="pi pi-exclamation-triangle"
+                                severity="warn"
+                                :title="`Your changes could not be checked: ${checkError}`"
+                                data-test="not-checked"
+                            />
+                            <Button
+                                v-if="status && !status.valid"
+                                label="Invalid"
+                                icon="pi pi-exclamation-circle"
+                                severity="danger"
+                                size="small"
+                                aria-haspopup="dialog"
+                                :title="
+                                    status.draft
+                                        ? 'Show the problems of the unsaved changes'
+                                        : 'Show the problems of the saved version'
+                                "
+                                data-test="pipeline-invalid"
+                                @click="problemsVisible = true"
+                            />
+                            <span
+                                class="preview-hint"
+                                :title="previewHint"
+                                data-test="pipeline-preview-hint"
+                            >
+                                <Button
+                                    label="Preview"
+                                    icon="pi pi-eye"
+                                    severity="secondary"
+                                    size="small"
+                                    aria-haspopup="dialog"
+                                    aria-describedby="pipeline-preview-description"
+                                    :loading="previewPipeline.isPending.value"
+                                    :disabled="previewDisabled"
+                                    data-test="pipeline-preview"
+                                    @click="preview"
+                                />
+                                <span id="pipeline-preview-description" class="visually-hidden">
+                                    {{ previewHint }}
+                                </span>
+                            </span>
+                            <Button
+                                label="Save"
+                                icon="pi pi-save"
+                                severity="secondary"
+                                size="small"
+                                :loading="saving"
+                                :disabled="deleted"
+                                data-test="pipeline-save"
+                                @click="save"
+                            />
+                        </div>
+                    </template>
+                </div>
             </div>
         </Teleport>
 
@@ -756,7 +854,16 @@ watch(
                 :check-error="checkError"
                 @select="selectProblem"
             />
+
+            <JobRunLogDialog
+                v-model:visible="previewVisible"
+                :run="openPreview"
+                :title="saved.name"
+                :notice="previewNotice"
+            />
         </div>
+
+        <RunMissingValuesToast />
     </div>
 </template>
 
@@ -771,8 +878,18 @@ watch(
 }
 
 /* The header controls, teleported into the top bar's context region: they
-   fill it in one row (the bar has a fixed height), on the bar's colours. */
+   fill it in one row (the bar has a fixed height), on the bar's colours. The
+   header is a size container, so the icon-only rule at the end follows the
+   room the bar leaves it, not the window's width; a container cannot style
+   itself, so the row inside it carries the layout. */
 .editor-header {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    min-width: 0;
+    container: editor-header / inline-size;
+}
+.editor-header-row {
     display: flex;
     flex: 1;
     align-items: center;
@@ -836,6 +953,22 @@ watch(
     align-items: center;
     gap: 0.5rem;
     margin-left: auto;
+}
+/* Holds Preview's hint as a tooltip: a disabled button gets no pointer
+   events in some browsers, so the hover lands on this wrapper instead. */
+.preview-hint {
+    display: inline-flex;
+}
+.preview-hint :deep(.p-button:disabled) {
+    pointer-events: none;
+}
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
 }
 .load-error {
     margin: 1rem;
@@ -926,11 +1059,15 @@ watch(
     }
 }
 
-/* Narrow screens: the header's buttons and tag show their icon only; the
-   label stays for screen readers (a Button's aria-label is its label, the
-   name button has its own). */
-@media (max-width: 768px) {
-    .editor-header {
+/* A narrow header: its buttons and tags show their icon only; the label
+   stays for screen readers (a Button's aria-label is its label, the name
+   button has its own). With every tag and button labelled (Unsaved changes,
+   Not checked, Invalid, Preview, Save) the row needs about 686px beside the
+   back link and a name button squeezed to its pencil and error mark; 720px
+   leaves the name a few letters before the labels go. */
+@container editor-header (max-width: 720px) {
+    .editor-header-row,
+    .head-status {
         gap: 0.25rem;
     }
     .info-name,

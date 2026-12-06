@@ -456,12 +456,16 @@ export function useDuplicatePipeline() {
 // A pipeline's runs, polled every second while one of them is waiting or
 // running, every 15 seconds otherwise. A 404 (the pipeline was deleted) is
 // final, as in usePipeline: never retried, and the polling stops. Any other
-// failure is retried once.
-export function usePipelineRuns(id: MaybeRefOrGetter<string>) {
+// failure is retried once. Read and polled only while `enabled` (the editor's
+// preview dialog is open); the pipeline page always reads them.
+export function usePipelineRuns(
+    id: MaybeRefOrGetter<string>,
+    enabled: MaybeRefOrGetter<boolean> = true
+) {
     return useQuery({
         queryKey: computed(() => queryKeys.pipelineRuns(toValue(id))),
         queryFn: ({ signal }) => listPipelineRuns(toValue(id), signal),
-        enabled: computed(() => toValue(id) !== ''),
+        enabled: computed(() => toValue(enabled) && toValue(id) !== ''),
         retry: (failures, err) => apiErrorStatus(err) !== 404 && failures < 1,
         refetchInterval: (query) => {
             if (apiErrorStatus(query.state.error) === 404) return false
