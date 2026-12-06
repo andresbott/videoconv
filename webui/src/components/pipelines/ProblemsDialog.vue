@@ -15,9 +15,11 @@ const props = defineProps<{
     edgeLabels: Record<string, string>
     // The problems are those of the unsaved changes, not of the saved version.
     draft: boolean
-    // The problems are the saved version's, and the canvas has graph changes
-    // they do not cover, not checked yet.
+    // The canvas has graph changes the problems do not cover: they are the
+    // saved version's, or an older draft's.
     stale: boolean
+    // Why the check of those changes failed; '' while they are not checked yet.
+    checkError: string
 }>()
 const emit = defineEmits<{ select: [target: ProblemTarget] }>()
 const visible = defineModel<boolean>('visible', { required: true })
@@ -30,6 +32,14 @@ const header = computed(() => {
     )
     const where = props.draft ? 'the unsaved changes' : 'the saved pipeline'
     return `${count} ${count === 1 ? 'problem' : 'problems'} in ${where}`
+})
+
+const staleNote = computed(() => {
+    const whose = props.draft ? 'your earlier changes' : 'the saved version'
+    const why = props.checkError
+        ? `your changes could not be checked: ${props.checkError}`
+        : 'your changes are not checked yet.'
+    return `These are the problems of ${whose}; ${why}`
 })
 
 function select(target: ProblemTarget) {
@@ -48,7 +58,7 @@ function select(target: ProblemTarget) {
         data-test="problems-dialog"
     >
         <p v-if="stale" class="muted stale" data-test="problems-stale">
-            These are the problems of the saved version; your changes are not checked yet.
+            {{ staleNote }}
         </p>
         <ProblemsPanel
             :index="index"

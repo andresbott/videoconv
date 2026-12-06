@@ -261,8 +261,18 @@ const status = computed(() => {
     return p ? { draft: false, valid: p.valid, problems: p.problems, graph: p.graph } : undefined
 })
 
-// The saved version's problems are shown for a graph they do not cover.
-const problemsStale = computed(() => graphChanged.value && status.value?.draft === false)
+// Why the check of the current draftGraph failed, '' when it did not: the
+// query is keyed by draftGraph, so its error is that graph's. Not retried; the
+// next graph edit checks again.
+const checkError = computed(() =>
+    graphChanged.value && validation.isError.value ? apiErrorMessage(validation.error.value) : ''
+)
+
+// The problems shown do not cover the graph: the saved version's for graph
+// changes, or an older draft's after the check of a later one failed.
+const problemsStale = computed(
+    () => graphChanged.value && (status.value?.draft === false || !!checkError.value)
+)
 
 // --- Problems ---
 
@@ -598,6 +608,14 @@ watch(
                             title="Unsaved changes"
                             data-test="unsaved"
                         />
+                        <Tag
+                            v-if="checkError"
+                            value="Not checked"
+                            icon="pi pi-exclamation-triangle"
+                            severity="warn"
+                            :title="`Your changes could not be checked: ${checkError}`"
+                            data-test="not-checked"
+                        />
                         <Button
                             v-if="status && !status.valid"
                             label="Invalid"
@@ -723,6 +741,7 @@ watch(
                 :edge-labels="edgeLabels"
                 :draft="status?.draft ?? false"
                 :stale="problemsStale"
+                :check-error="checkError"
                 @select="selectProblem"
             />
         </div>

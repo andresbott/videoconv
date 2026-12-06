@@ -1145,6 +1145,130 @@ describe('Pipeline editor', () => {
             expect(invalidButton()).not.toBeNull()
         })
 
+        function notChecked() {
+            return document.body.querySelector<HTMLElement>(
+                `#${APP_HEADER_CONTEXT_ID} [data-test="not-checked"]`
+            )
+        }
+
+        function staleNote() {
+            return problemsDialog()?.querySelector('[data-test="problems-stale"]')?.textContent
+        }
+
+        it('says when the unsaved changes could not be checked, with the reason', async () => {
+            // the saved version is valid: no Invalid button to carry the failure
+            vi.mocked(api.validatePipelineGraph).mockRejectedValue(
+                problem(422, { detail: 'the graph is malformed' })
+            )
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            await addProperty(w)
+            await vi.advanceTimersByTimeAsync(600)
+            expect(api.validatePipelineGraph).toHaveBeenCalledOnce()
+            expect(invalidButton()).toBeNull()
+            const tag = notChecked()
+            expect(tag?.textContent?.trim()).toBe('Not checked')
+            expect(tag?.getAttribute('title')).toBe(
+                'Your changes could not be checked: the graph is malformed'
+            )
+            expect(tag?.querySelector('.pi-exclamation-triangle')).not.toBeNull()
+        })
+
+        it('gives the reason in the problems dialog of the saved version', async () => {
+            vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+            vi.mocked(api.validatePipelineGraph).mockRejectedValue(
+                Object.assign(new Error('Network Error'), { request: {} })
+            )
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            await addProperty(w)
+            await vi.advanceTimersByTimeAsync(600)
+            expect(notChecked()).not.toBeNull()
+
+            invalidButton()!.click()
+            await vi.advanceTimersByTimeAsync(0)
+            expect(staleNote()).toContain('saved version')
+            expect(staleNote()).toContain(
+                'your changes could not be checked: The server could not be reached.'
+            )
+            expect(staleNote()).not.toContain('not checked yet')
+            expect(problemsDialog()!.textContent).toContain('folder is not set')
+        })
+
+        it('keeps an earlier answer with the reason a later check failed', async () => {
+            vi.mocked(api.validatePipelineGraph)
+                .mockResolvedValueOnce(nodeProblem(9))
+                .mockRejectedValueOnce(problem(500, { detail: 'boom' }))
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            await addProperty(w)
+            await vi.advanceTimersByTimeAsync(600)
+            expect(notChecked()).toBeNull()
+            expect(invalidButton()).not.toBeNull()
+
+            await editTag(w, 'high', 'hq')
+            await vi.advanceTimersByTimeAsync(600)
+            expect(api.validatePipelineGraph).toHaveBeenCalledTimes(2)
+            expect(notChecked()?.getAttribute('title')).toBe(
+                'Your changes could not be checked: boom'
+            )
+            expect(invalidButton()).not.toBeNull()
+
+            invalidButton()!.click()
+            await vi.advanceTimersByTimeAsync(0)
+            const dialog = problemsDialog()!
+            const title = document.getElementById(dialog.getAttribute('aria-labelledby')!)
+            expect(title?.textContent?.trim()).toBe('1 problem in the unsaved changes')
+            expect(staleNote()).toContain('your changes could not be checked: boom')
+            expect(dialog.textContent).toContain('a draft problem')
+        })
+
+        it('drops Not checked when a later check succeeds', async () => {
+            vi.mocked(api.validatePipelineGraph).mockRejectedValueOnce(
+                problem(500, { detail: 'boom' })
+            )
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            await addProperty(w)
+            await vi.advanceTimersByTimeAsync(600)
+            expect(notChecked()).not.toBeNull()
+
+            await editTag(w, 'high', 'hq')
+            await vi.advanceTimersByTimeAsync(600)
+            expect(api.validatePipelineGraph).toHaveBeenCalledTimes(2)
+            expect(notChecked()).toBeNull()
+            expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+        })
+
+        it('drops Not checked after a save', async () => {
+            vi.mocked(api.validatePipelineGraph).mockRejectedValue(problem(500, { detail: 'boom' }))
+            vi.mocked(api.updatePipeline).mockImplementation(async (_id, input) =>
+                pipeline({ ...input, graph: input.graph!, valid: true, problems: [] })
+            )
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            await addProperty(w)
+            await vi.advanceTimersByTimeAsync(600)
+            expect(notChecked()).not.toBeNull()
+
+            await w.find('[data-test="pipeline-save"]').trigger('click')
+            await vi.advanceTimersByTimeAsync(0)
+            expect(notChecked()).toBeNull()
+        })
+
+        it('drops Not checked when the edits are undone', async () => {
+            vi.mocked(api.validatePipelineGraph).mockRejectedValue(problem(500, { detail: 'boom' }))
+            const w = await mountEditor()
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            await addProperty(w)
+            await vi.advanceTimersByTimeAsync(600)
+            expect(notChecked()).not.toBeNull()
+
+            await w.find('[data-test="node-delete"]').trigger('click')
+            await vi.advanceTimersByTimeAsync(0)
+            expect(notChecked()).toBeNull()
+        })
+
         it('goes back to the saved status after a save', async () => {
             vi.mocked(api.validatePipelineGraph).mockResolvedValue(nodeProblem(9))
             vi.mocked(api.updatePipeline).mockImplementation(async (_id, input) =>
