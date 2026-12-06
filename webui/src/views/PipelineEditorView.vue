@@ -905,6 +905,9 @@ watch(
 .canvas :deep(.edge-bool .vue-flow__edge-path) {
     stroke: var(--c-pink-500);
 }
+.canvas :deep(.edge-list .vue-flow__edge-path) {
+    stroke: var(--c-orange-500);
+}
 .canvas :deep(.edge-problem .vue-flow__edge-path) {
     stroke: var(--app-danger);
     stroke-dasharray: 6 4;

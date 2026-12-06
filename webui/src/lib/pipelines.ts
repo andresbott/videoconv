@@ -410,7 +410,8 @@ export function sameValue(a: unknown, b: unknown): boolean {
  * What makes a scheduled run of the pipeline fail, as the schedule dialog
  * warns about it: a fire runs with the saved values only, so an invalid
  * pipeline fails, and so does one with a property whose default is missing or
- * does not fit its type (each with its own message). Schedules can still be
+ * does not fit its type (each with its own message; a list's saved pick that is
+ * empty or not among its options is worded like the server's check). Schedules can still be
  * added; fixing these later makes the next fire succeed.
  */
 export function scheduleWarnings(
@@ -427,13 +428,22 @@ export function scheduleWarnings(
                 n.settings.name === prop.name &&
                 types.find((t) => t.id === n.type)?.role === 'property'
         )
-        if (node?.settings.default !== undefined)
-            out.push(
-                `${prop.name} has a saved value of the wrong type; scheduled runs will fail until it is fixed.`
-            )
-        else out.push(`${prop.name} has no saved value; scheduled runs will fail until it has one.`)
+        const saved = node?.settings.default
+        if (saved === undefined)
+            out.push(`${prop.name} has no saved value; scheduled runs will fail until it has one.`)
+        else out.push(savedValueWarning(prop, saved))
     }
     return out
+}
+
+/** The schedule warning for a saved value that does not fit the property, worded like the server's check. */
+function savedValueWarning(prop: PipelineProperty, saved: unknown): string {
+    if (prop.type === 'list' && acceptsValue('list', saved)) {
+        if ((saved as string[]).length === 0)
+            return `${prop.name} has a saved value with nothing picked; scheduled runs will fail until at least one is picked.`
+        return `${prop.name} has a saved value that is not one of the options: ${(prop.options ?? []).join(', ')}; scheduled runs will fail until it is fixed.`
+    }
+    return `${prop.name} has a saved value of the wrong type; scheduled runs will fail until it is fixed.`
 }
 
 const RUN_ERROR_PREFIX = 'properties/'

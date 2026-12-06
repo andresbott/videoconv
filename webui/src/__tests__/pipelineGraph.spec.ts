@@ -530,6 +530,39 @@ describe('scheduleWarnings', () => {
         ])
     })
 
+    function withExts(def: unknown) {
+        const g = withCount(2)
+        g.nodes.push({
+            id: 'x',
+            type: 'property',
+            position: { x: 0, y: 0 },
+            settings: { name: 'exts', type: 'list', options: ['mkv', 'mp4'], default: def },
+            inputs: {}
+        })
+        return g
+    }
+
+    it('names a list property whose saved pick is not among its options like the server', () => {
+        expect(scheduleWarnings({ valid: true, graph: withExts(['avi']) }, nodeTypes)).toEqual([
+            'in has no saved value; scheduled runs will fail until it has one.',
+            'exts has a saved value that is not one of the options: mkv, mp4; scheduled runs will fail until it is fixed.'
+        ])
+    })
+
+    it('names a list property whose saved pick is empty like the server', () => {
+        expect(scheduleWarnings({ valid: true, graph: withExts([]) }, nodeTypes)).toEqual([
+            'in has no saved value; scheduled runs will fail until it has one.',
+            'exts has a saved value with nothing picked; scheduled runs will fail until at least one is picked.'
+        ])
+    })
+
+    it('keeps the wrong-type warning for a list property saved as another type', () => {
+        expect(scheduleWarnings({ valid: true, graph: withExts('mkv') }, nodeTypes)).toEqual([
+            'in has no saved value; scheduled runs will fail until it has one.',
+            'exts has a saved value of the wrong type; scheduled runs will fail until it is fixed.'
+        ])
+    })
+
     it('says first that an invalid pipeline fails', () => {
         expect(scheduleWarnings({ valid: false, graph: withCount(2) }, nodeTypes)).toEqual([
             'This pipeline has problems; scheduled runs will fail until you fix them.',
