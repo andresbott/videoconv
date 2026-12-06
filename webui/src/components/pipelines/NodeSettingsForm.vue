@@ -128,9 +128,14 @@ watch(
 
 function setList(s: NodeSetting, text: string) {
     lists[s.name] = text
-    const value = parseSetting(s, text)
-    emit('update', s.name, value)
-    if (isOptionsSetting(s)) pruneDefault(value)
+    emit('update', s.name, parseSetting(s, text))
+}
+
+// When a textList field blurs (its change event). Only the options use it, so
+// retyping an option does not lose its pick; a click on Apply blurs the field
+// first, so the default is trimmed before it is applied.
+function blurList(s: NodeSetting) {
+    if (isOptionsSetting(s)) pruneDefault(parseSetting(s, lists[s.name] ?? ''))
 }
 
 // A list property's default keeps only the picks still among its options.
@@ -319,6 +324,7 @@ function pickFolder(path: string) {
                 fluid
                 :data-test="`setting-${s.name}`"
                 @update:model-value="setList(s, $event ?? '')"
+                @change="blurList(s)"
             />
             <PathInput
                 v-else-if="kindOf(s) === 'path'"

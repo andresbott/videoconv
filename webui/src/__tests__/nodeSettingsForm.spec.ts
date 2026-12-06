@@ -101,9 +101,11 @@ describe('NodeSettingsForm list property', () => {
         ])
     })
 
-    it('drops repeated options and the picks of removed ones', async () => {
+    it('drops repeated options and, on blur, the picks of removed ones', async () => {
         const w = form(list({ default: ['mkv', 'avi'] }))
         await w.findComponent(Textarea).vm.$emit('update:modelValue', 'avi\nmp4\nmp4\n')
+        expect(w.emitted('update')).toEqual([['options', ['avi', 'mp4']]])
+        await w.find('[data-test="setting-options"]').trigger('change')
         expect(w.emitted('update')).toEqual([
             ['options', ['avi', 'mp4']],
             ['default', ['avi']]
@@ -115,9 +117,23 @@ describe('NodeSettingsForm list property', () => {
         )
     })
 
-    it('drops the default once no option is left of it', async () => {
-        const w = form(list({ default: ['avi'] }))
+    it('keeps the default while an option is retyped', async () => {
+        const w = form(list({ default: ['mp4'] }))
+        const textarea = w.findComponent(Textarea)
+        await textarea.vm.$emit('update:modelValue', 'mkv\nmp')
+        await textarea.vm.$emit('update:modelValue', 'mkv\nmp4')
+        await w.find('[data-test="setting-options"]').trigger('change')
+        expect(w.emitted('update')).toEqual([
+            ['options', ['mkv', 'mp']],
+            ['options', ['mkv', 'mp4']]
+        ])
+    })
+
+    it('drops the default on blur once no option is left of it', async () => {
+        const w = form(list({ default: ['mp4'] }))
         await w.findComponent(Textarea).vm.$emit('update:modelValue', 'mkv')
+        expect(w.emitted('update')).toEqual([['options', ['mkv']]])
+        await w.find('[data-test="setting-options"]').trigger('change')
         expect(w.emitted('update')).toEqual([
             ['options', ['mkv']],
             ['default', undefined]

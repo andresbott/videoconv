@@ -58,4 +58,44 @@ describe('NodeEditDialog', () => {
         await flushPromises()
         expect(w.emitted('update:visible')).toBeUndefined()
     })
+
+    it('applies a list default trimmed when the options field blurs before Apply', async () => {
+        const property = nodeTypes.find((t) => t.id === 'property') as NodeType
+        const node = toFlow({
+            version: 1,
+            nodes: [
+                {
+                    id: 'p',
+                    type: 'property',
+                    position: { x: 0, y: 0 },
+                    settings: {
+                        name: 'exts',
+                        type: 'list',
+                        options: ['mkv', 'mp4'],
+                        default: ['mp4']
+                    },
+                    inputs: {}
+                }
+            ],
+            edges: []
+        }).nodes[0]!
+        const w = mount(NodeEditDialog, {
+            props: { visible: true, node, nodeType: property, title: 'Property', wired: [] },
+            global: { plugins: [PrimeVue], stubs: { transition: false } }
+        })
+        await flushPromises()
+        const options = document.body.querySelector<HTMLTextAreaElement>(
+            '[data-test="setting-options"]'
+        )!
+        options.focus()
+        options.value = 'mkv'
+        options.dispatchEvent(new Event('input'))
+        await flushPromises()
+        // A click on Apply moves the focus first; jsdom does not, so the blur's
+        // change event is sent here as the browser sends it.
+        options.dispatchEvent(new Event('change'))
+        options.blur()
+        document.body.querySelector<HTMLElement>('[data-test="node-edit-apply"]')!.click()
+        expect(w.emitted('apply')).toEqual([[{ name: 'exts', type: 'list', options: ['mkv'] }, {}]])
+    })
 })
