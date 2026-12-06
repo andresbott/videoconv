@@ -414,6 +414,18 @@ describe('Pipeline editor', () => {
         expect(problemsDialog()!.querySelector('[data-test="problems-stale"]')).toBeNull()
     })
 
+    it('titles the problems dialog with the count, its only heading', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        await mountEditor()
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        const dialog = problemsDialog()!
+        const title = document.getElementById(dialog.getAttribute('aria-labelledby')!)
+        expect(title?.textContent?.trim()).toBe('3 problems in the saved pipeline')
+        expect(dialog.querySelector('h3')).toBeNull()
+        expect(dialog.querySelector('[aria-label="Problems"]')).toBeNull()
+    })
+
     it('selects a problem’s node and closes the dialog', async () => {
         vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
         const w = await mountEditor()

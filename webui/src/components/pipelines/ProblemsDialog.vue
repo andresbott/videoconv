@@ -1,12 +1,13 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import Dialog from 'primevue/dialog'
 import ProblemsPanel from '@/components/pipelines/ProblemsPanel.vue'
 import type { ProblemIndex } from '@/lib/pipelines'
 
-// The saved version's problems, opened by the editor's Invalid button.
-// Clicking a node's problem emits select and closes the dialog, so the
-// selected node is not hidden behind it.
-defineProps<{
+// The saved version's problems, opened by the editor's Invalid button, with
+// their count in the title. Clicking a node's problem emits select and closes
+// the dialog, so the selected node is not hidden behind it.
+const props = defineProps<{
     index: ProblemIndex
     nodeLabels: Record<string, string>
     edgeLabels: Record<string, string>
@@ -15,6 +16,15 @@ defineProps<{
 }>()
 const emit = defineEmits<{ select: [nodeId: string] }>()
 const visible = defineModel<boolean>('visible', { required: true })
+
+const header = computed(() => {
+    const { graph, nodes, edges } = props.index
+    const count = [graph, ...Object.values(nodes), ...Object.values(edges)].reduce(
+        (sum, details) => sum + details.length,
+        0
+    )
+    return `${count} ${count === 1 ? 'problem' : 'problems'} in the saved pipeline`
+})
 
 function select(nodeId: string) {
     visible.value = false
@@ -25,7 +35,7 @@ function select(nodeId: string) {
 <template>
     <Dialog
         v-model:visible="visible"
-        header="Problems"
+        :header="header"
         modal
         :style="{ width: '36rem' }"
         :breakpoints="{ '640px': '100vw' }"

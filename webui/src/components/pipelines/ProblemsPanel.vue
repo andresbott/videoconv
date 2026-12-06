@@ -40,32 +40,25 @@ const rows = computed<Row[]>(() => [
 </script>
 
 <template>
-    <section class="problems" data-test="problems" aria-label="Problems">
+    <section class="problems" data-test="problems">
         <p v-if="!rows.length" class="ok">
             <i class="pi pi-check-circle" aria-hidden="true" /> No problems: the saved pipeline is
             valid.
         </p>
-        <template v-else>
-            <h3>
-                <i class="pi pi-exclamation-circle" aria-hidden="true" />
-                {{ rows.length }} {{ rows.length === 1 ? 'problem' : 'problems' }} in the saved
-                pipeline
-            </h3>
-            <ul>
-                <li v-for="r in rows" :key="r.key">
-                    <button
-                        v-if="r.node"
-                        type="button"
-                        class="where link"
-                        @click="emit('select', r.node)"
-                    >
-                        {{ r.where }}
-                    </button>
-                    <span v-else class="where">{{ r.where }}</span>
-                    <span class="detail">{{ r.detail }}</span>
-                </li>
-            </ul>
-        </template>
+        <ul v-else>
+            <li v-for="r in rows" :key="r.key">
+                <button
+                    v-if="r.node"
+                    type="button"
+                    class="where link"
+                    @click="emit('select', r.node)"
+                >
+                    {{ r.where }}
+                </button>
+                <span v-else class="where">{{ r.where }}</span>
+                <span class="detail">{{ r.detail }}</span>
+            </li>
+        </ul>
     </section>
 </template>
 
@@ -80,12 +73,6 @@ const rows = computed<Row[]>(() => [
 }
 .ok .pi {
     color: var(--c-green-500);
-}
-h3 {
-    margin: 0 0 0.35rem;
-    font-size: 0.85rem;
-    font-weight: 600;
-    color: var(--app-danger);
 }
 ul {
     margin: 0;
