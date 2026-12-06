@@ -1082,4 +1082,24 @@ watch(
         white-space: nowrap;
     }
 }
+
+/* A tighter step for a very narrow header (from a 360px window the bar
+   leaves it about 235px): icon only, with all five controls (Unsaved
+   changes, Not checked, Invalid, Preview, Save) the row needs 244px, so the
+   gaps shrink and the back link and the buttons lose some side room. The
+   row then needs 216px with the name button's pencil (measured in
+   Chrome). */
+@container editor-header (max-width: 280px) {
+    .editor-header-row,
+    .head-status {
+        gap: 0.125rem;
+    }
+    .back {
+        width: 1.75rem;
+    }
+    .head-status :deep(.p-button) {
+        padding-left: 0.375rem;
+        padding-right: 0.375rem;
+    }
+}
 </style>
