@@ -14,9 +14,10 @@ import NodePalette from '@/components/pipelines/NodePalette.vue'
 import NodeDetailsPanel from '@/components/pipelines/NodeDetailsPanel.vue'
 import NodeEditDialog from '@/components/pipelines/NodeEditDialog.vue'
 import PipelineNode from '@/components/pipelines/PipelineNode.vue'
-import ProblemsPanel from '@/components/pipelines/ProblemsPanel.vue'
+import ProblemsDialog from '@/components/pipelines/ProblemsDialog.vue'
 import { useNodeTypes, usePipeline, useUpdatePipeline } from '@/composables/useApi'
 import { apiErrorMessage, apiErrorStatus, fieldErrors } from '@/lib/apiError'
+import { APP_HEADER_CONTEXT_ID } from '@/lib/appHeader'
 import type { Graph, NodeType, Pipeline } from '@/lib/api/types'
 import {
     canConnect,
@@ -35,12 +36,13 @@ import {
     type XY
 } from '@/lib/pipelines'
 
-// The pipeline editor: name and Save on top, the catalogue on the left, the
-// canvas in the middle, the selected node's settings (read only) on the right
-// and the saved version's problems below. A node is edited in a dialog, opened
-// by a double click on it or the panel's Edit button. The canvas state lives
-// here (nodes, edges); the server alone decides validity, so problems change
-// only on load and save.
+// The pipeline editor: the back link, name, status and Save in the app's top
+// bar (teleported into its context region), the catalogue on the left, the
+// canvas in the middle and the selected node's settings (read only) on the
+// right. The saved version's problems open in a dialog from the Invalid
+// button. A node is edited in a dialog, opened by a double click on it or the
+// panel's Edit button. The canvas state lives here (nodes, edges); the server
+// alone decides validity, so problems change only on load and save.
 
 // An edge on the canvas, with the classes that colour it.
 type CanvasEdge = FlowEdge & { class?: string }
@@ -166,6 +168,8 @@ watch(
 )
 
 // --- Problems ---
+
+const problemsVisible = ref(false)
 
 const problemIndex = computed(() =>
     saved.value
@@ -344,7 +348,7 @@ async function save() {
             summary: 'Pipeline saved',
             detail: p.valid
                 ? undefined
-                : 'It has problems, listed below the canvas; it cannot run until they are fixed.',
+                : 'It has problems, listed under Invalid in the top bar; it cannot run until they are fixed.',
             life: 3000
         })
     } catch (err) {
@@ -397,59 +401,80 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
 
 <template>
     <div class="editor">
-        <header class="editor-head">
-            <RouterLink
-                :to="{ name: 'pipeline', params: { id } }"
-                class="back"
-                aria-label="Back to the pipeline"
-                title="Back to the pipeline"
-            >
-                <i class="pi pi-arrow-left" aria-hidden="true" />
-            </RouterLink>
-            <template v-if="saved">
-                <div class="head-field name">
-                    <InputText
-                        v-model="name"
-                        size="small"
-                        aria-label="Name"
-                        placeholder="Name"
-                        :invalid="!!errors.name"
-                        fluid
-                        data-test="pipeline-name"
-                    />
-                    <small v-if="errors.name" class="error" data-test="pipeline-name-error">
-                        {{ errors.name }}
-                    </small>
-                </div>
-                <div class="head-field description">
-                    <InputText
-                        v-model="description"
-                        size="small"
-                        aria-label="Description"
-                        placeholder="Description"
-                        :invalid="!!errors.description"
-                        fluid
-                        data-test="pipeline-description"
-                    />
-                    <small v-if="errors.description" class="error">
-                        {{ errors.description }}
-                    </small>
-                </div>
-                <div class="head-status">
-                    <Tag v-if="dirty" value="Unsaved changes" severity="warn" data-test="unsaved" />
-                    <Tag v-else-if="!saved.valid" value="Invalid" severity="danger" />
-                    <Button
-                        label="Save"
-                        icon="pi pi-save"
-                        size="small"
-                        :loading="saving"
-                        :disabled="deleted"
-                        data-test="pipeline-save"
-                        @click="save"
-                    />
-                </div>
-            </template>
-        </header>
+        <Teleport defer :to="`#${APP_HEADER_CONTEXT_ID}`">
+            <div class="editor-header">
+                <RouterLink
+                    :to="{ name: 'pipeline', params: { id } }"
+                    class="back"
+                    aria-label="Back to the pipeline"
+                    title="Back to the pipeline"
+                    data-test="editor-back"
+                >
+                    <i class="pi pi-arrow-left" aria-hidden="true" />
+                </RouterLink>
+                <template v-if="saved">
+                    <div class="head-field name">
+                        <InputText
+                            v-model="name"
+                            size="small"
+                            aria-label="Name"
+                            placeholder="Name"
+                            :invalid="!!errors.name"
+                            fluid
+                            data-test="pipeline-name"
+                        />
+                        <small v-if="errors.name" class="error" data-test="pipeline-name-error">
+                            {{ errors.name }}
+                        </small>
+                    </div>
+                    <div class="head-field description">
+                        <InputText
+                            v-model="description"
+                            size="small"
+                            aria-label="Description"
+                            placeholder="Description"
+                            :invalid="!!errors.description"
+                            fluid
+                            data-test="pipeline-description"
+                        />
+                        <small v-if="errors.description" class="error">
+                            {{ errors.description }}
+                        </small>
+                    </div>
+                    <div class="head-status">
+                        <Tag
+                            v-if="dirty"
+                            value="Unsaved changes"
+                            icon="pi pi-pencil"
+                            severity="warn"
+                            title="Unsaved changes"
+                            data-test="unsaved"
+                        />
+                        <Button
+                            v-if="!saved.valid"
+                            label="Invalid"
+                            icon="pi pi-exclamation-circle"
+                            severity="danger"
+                            size="small"
+                            aria-haspopup="dialog"
+                            title="Show the problems of the saved version"
+                            data-test="pipeline-invalid"
+                            @click="problemsVisible = true"
+                        />
+                        <Button
+                            label="Save"
+                            icon="pi pi-save"
+                            severity="secondary"
+                            size="small"
+                            :loading="saving"
+                            :disabled="deleted"
+                            data-test="pipeline-save"
+                            @click="save"
+                        />
+                    </div>
+                </template>
+            </div>
+        </Teleport>
 
         <Message
             v-if="loadError"
@@ -530,21 +555,21 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
                 @apply="applyEdit"
             />
 
-            <footer class="bottom">
-                <ProblemsPanel
-                    :index="problemIndex"
-                    :node-labels="nodeLabels"
-                    :edge-labels="edgeLabels"
-                    @select="selectedId = $event"
-                />
-            </footer>
+            <ProblemsDialog
+                v-model:visible="problemsVisible"
+                :index="problemIndex"
+                :node-labels="nodeLabels"
+                :edge-labels="edgeLabels"
+                :stale="dirty"
+                @select="selectedId = $event"
+            />
         </div>
     </div>
 </template>
 
 <style scoped>
-/* Fills the area under the top bar (the route is fullWidth): a header row,
-   then palette | canvas | settings over the problems. */
+/* Fills the area under the top bar (the route is fullWidth): palette |
+   canvas | settings. */
 .editor {
     display: flex;
     flex-direction: column;
@@ -552,47 +577,67 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
     min-height: 0;
 }
 
-.editor-head {
+/* The header controls, teleported into the top bar's context region: they
+   fill it in one row (the bar has a fixed height), on the bar's colours. */
+.editor-header {
     display: flex;
-    align-items: flex-start;
-    gap: 0.75rem;
-    padding: 0.6rem 1rem;
-    border-bottom: 1px solid var(--app-border);
-    background: var(--app-panel);
+    flex: 1;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
 }
 .back {
     display: inline-flex;
+    flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    width: 2rem;
-    height: 2rem;
+    width: 2.25rem;
+    height: 2.25rem;
     border-radius: var(--app-radius);
-    color: var(--app-text-primary);
+    color: inherit;
     text-decoration: none;
+    transition: background 0.15s;
 }
 .back:hover {
-    background: var(--app-hover);
+    background: color-mix(in srgb, currentColor 18%, transparent);
 }
+.back:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+/* A refused value's message hangs under its field, over the page, so the
+   bar keeps its height. */
 .head-field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
+    position: relative;
+    min-width: 4rem;
 }
 .head-field.name {
-    width: 16rem;
+    flex: 0 1 14rem;
 }
 .head-field.description {
-    flex: 1;
-    min-width: 8rem;
+    flex: 1 1 18rem;
+    max-width: 28rem;
+}
+.error {
+    position: absolute;
+    top: calc(100% + 0.25rem);
+    left: 0;
+    z-index: 1;
+    width: max-content;
+    max-width: 24rem;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius);
+    background: var(--app-panel);
+    color: var(--app-danger);
+    box-shadow: 0 2px 6px rgb(0 0 0 / 15%);
 }
 .head-status {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     gap: 0.5rem;
     margin-left: auto;
-}
-.error {
-    color: var(--app-danger);
 }
 .load-error {
     margin: 1rem;
@@ -607,10 +652,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
     min-height: 0;
     display: grid;
     grid-template-columns: 15rem minmax(0, 1fr) 18rem;
-    grid-template-rows: minmax(0, 1fr) auto;
-    grid-template-areas:
-        'left canvas right'
-        'bottom bottom bottom';
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: 'left canvas right';
 }
 .side {
     min-height: 0;
@@ -637,13 +680,6 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
     background-color: var(--app-background);
     background-image: radial-gradient(var(--app-border) 1px, transparent 1px);
     background-size: 20px 20px;
-}
-.bottom {
-    grid-area: bottom;
-    max-height: 10rem;
-    overflow-y: auto;
-    border-top: 1px solid var(--app-border);
-    background: var(--app-panel);
 }
 
 /* The custom node draws its own box. */
@@ -684,9 +720,25 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
         grid-template-columns: 12rem minmax(0, 1fr);
         grid-template-areas:
             'left canvas'
-            'right right'
-            'bottom bottom';
-        grid-template-rows: minmax(0, 1fr) auto auto;
+            'right right';
+        grid-template-rows: minmax(0, 1fr) auto;
+    }
+}
+
+/* Narrow screens: the header's buttons and tag show their icon only; the
+   label stays for screen readers (a Button's aria-label is its label). */
+@media (max-width: 640px) {
+    .editor-header {
+        gap: 0.25rem;
+    }
+    .head-status :deep(.p-button-label),
+    .head-status :deep(.p-tag-label) {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
     }
 }
 </style>

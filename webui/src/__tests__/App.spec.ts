@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import App from '@/App.vue'
 import * as api from '@/lib/api/api'
+import { APP_HEADER_CONTEXT_ID } from '@/lib/appHeader'
 import { mountWithApp } from './helpers'
 
 vi.mock('@/lib/api/api')
@@ -43,11 +44,29 @@ describe('App', () => {
         expect(w.find('.main-content').exists()).toBe(true)
     })
 
-    it('gives a fullWidth route the whole area under the bar', async () => {
+    it('gives a fullWidth route the whole area under the bar and the whole bar', async () => {
         const w = await mountWithApp(App)
         expect(w.find('.main-content').classes()).not.toContain('full-width')
+        expect(w.find('.topbar-inner').classes()).not.toContain('full-width')
         await w.vm.$router.push('/pipelines/a1/edit')
         await flushPromises()
         expect(w.find('.main-content').classes()).toContain('full-width')
+        expect(w.find('.topbar-inner').classes()).toContain('full-width')
+    })
+
+    it('has an empty context region in the bar, between the brand and the actions', async () => {
+        const w = await mountWithApp(App)
+        const inner = w.find('.topbar-inner').element
+        const region = inner.querySelector(`#${APP_HEADER_CONTEXT_ID}`)
+        expect(region).not.toBeNull()
+        const [brand, context, actions] = Array.from(inner.children)
+        expect(brand!.classList).toContain('topbar-brand-link')
+        expect(context).toBe(region)
+        expect(actions!.classList).toContain('topbar-actions')
+        expect(region!.childElementCount).toBe(0)
+
+        await w.vm.$router.push('/settings/jobs')
+        await flushPromises()
+        expect(w.find(`#${APP_HEADER_CONTEXT_ID}`).element.childElementCount).toBe(0)
     })
 })

@@ -13,10 +13,15 @@ export function problem(status: number, body: Record<string, unknown> = {}) {
     })
 }
 
-/** Options of mountWithApp: a route component by route name, and the path to start at. */
+/**
+ * Options of mountWithApp: a route component by route name, the path to start at,
+ * and the element to attach the mount to (needed when a view teleports into an
+ * element the host renders, as Teleport looks its target up in the document).
+ */
 export interface MountOptions {
     views?: Record<string, Component>
     path?: string
+    attachTo?: Element | string
 }
 
 /**
@@ -68,6 +73,7 @@ export async function mountWithApp(
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const wrapper = mount(component, {
         props,
+        attachTo: opts.attachTo,
         global: {
             plugins: [
                 PrimeVue,

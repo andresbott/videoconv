@@ -3,24 +3,28 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import ConfirmDialog from 'primevue/confirmdialog'
 import Toast from 'primevue/toast'
+import { APP_HEADER_CONTEXT_ID } from '@/lib/appHeader'
 
 const route = useRoute()
 
 const isSettings = computed(() => route.path === '/settings' || route.path.startsWith('/settings/'))
-// A fullWidth route (the pipeline editor) fills the area under the top bar.
+// A fullWidth route (the pipeline editor) fills the area under the top bar,
+// and the bar's content spans the whole bar too.
 const fullWidth = computed(() => route.meta.fullWidth === true)
 </script>
 
 <template>
     <div class="app-container">
         <header class="topbar">
-            <div class="topbar-inner">
+            <div class="topbar-inner" :class="{ 'full-width': fullWidth }">
                 <RouterLink to="/" class="topbar-brand-link" aria-label="Videoconv — home">
                     <span class="topbar-brand-icon" aria-hidden="true">
                         <i class="pi pi-video" />
                     </span>
                     <span class="topbar-title">Videoconv</span>
                 </RouterLink>
+                <!-- A view's own header controls (the pipeline editor's) are teleported here. -->
+                <div :id="APP_HEADER_CONTEXT_ID" class="topbar-context" />
                 <div class="topbar-actions">
                     <RouterLink
                         :to="{ name: 'settings' }"
@@ -50,7 +54,8 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
 <style scoped>
 /* App scaffolding: a full-viewport column, the accent top bar over the one
    scroll container for views. The bar's content and the views share one
-   centred column, so the brand lines up with the page titles. */
+   centred column, so the brand lines up with the page titles; a fullWidth
+   route drops the column in both. */
 .app-container {
     display: flex;
     flex-direction: column;
@@ -74,9 +79,22 @@ const fullWidth = computed(() => route.meta.fullWidth === true)
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 0.75rem;
     height: 100%;
     max-width: var(--app-content-max-width);
     margin: 0 auto;
+}
+.topbar-inner.full-width {
+    max-width: none;
+}
+
+/* Empty except on a view that teleports its header controls into it. */
+.topbar-context {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    min-width: 0;
+    height: 100%;
 }
 
 .topbar-brand-link {

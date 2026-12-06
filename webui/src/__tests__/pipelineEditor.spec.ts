@@ -8,6 +8,7 @@ import PipelineEditorView from '@/views/PipelineEditorView.vue'
 import type { Pipeline } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
 import { fromFlow, toFlow } from '@/lib/pipelines'
+import { APP_HEADER_CONTEXT_ID } from '@/lib/appHeader'
 import { mountWithApp, problem } from './helpers'
 import { nodeTypes, userExample } from './pipelineFixtures'
 
@@ -74,16 +75,43 @@ function pipeline(over: Partial<Pipeline> = {}): Pipeline {
     }
 }
 
+// Like App.vue, the host renders the top bar's context region the editor
+// teleports its header controls into; Teleport finds it in the document.
 const Host = defineComponent({
-    render: () => [h(RouterView), h(Toast), h(ConfirmDialog)]
+    render: () => [
+        h('div', { id: APP_HEADER_CONTEXT_ID }),
+        h(RouterView),
+        h(Toast),
+        h(ConfirmDialog)
+    ]
 })
 
 function mountEditor() {
     return mountWithApp(
         Host,
         {},
-        { views: { 'pipeline-editor': PipelineEditorView }, path: '/pipelines/p1/edit' }
+        {
+            views: { 'pipeline-editor': PipelineEditorView },
+            path: '/pipelines/p1/edit',
+            attachTo: document.body
+        }
     )
+}
+
+function invalidPipeline() {
+    return pipeline({
+        valid: false,
+        problems: [
+            { pointer: '/graph', detail: 'the graph has no sink' },
+            { pointer: '/graph/nodes/8/inputs/folder', detail: 'folder is not set' },
+            { pointer: '/graph/edges/0', detail: 'socket types differ' }
+        ]
+    })
+}
+
+// The problems dialog is teleported to the body.
+function problemsDialog() {
+    return document.body.querySelector<HTMLElement>('[data-test="problems-dialog"]')
 }
 
 // The edit dialog is teleported to the body.
@@ -248,25 +276,81 @@ describe('Pipeline editor', () => {
         expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
     })
 
-    it('lists the problems and outlines their nodes', async () => {
-        vi.mocked(api.getPipeline).mockResolvedValue(
-            pipeline({
-                valid: false,
-                problems: [
-                    { pointer: '/graph', detail: 'the graph has no sink' },
-                    { pointer: '/graph/nodes/8/inputs/folder', detail: 'folder is not set' },
-                    { pointer: '/graph/edges/0', detail: 'socket types differ' }
-                ]
-            })
-        )
+    it('puts the back link, the fields, the status and Save in the top bar', async () => {
+        await mountEditor()
+        const header = document.getElementById(APP_HEADER_CONTEXT_ID)!
+        const back = header.querySelector<HTMLAnchorElement>('[data-test="editor-back"]')
+        expect(back?.getAttribute('href')).toBe('/pipelines/p1')
+        expect(header.querySelector('[data-test="pipeline-name"]')).not.toBeNull()
+        expect(header.querySelector('[data-test="pipeline-description"]')).not.toBeNull()
+        expect(header.querySelector('[data-test="pipeline-save"]')).not.toBeNull()
+        // no toolbar row and no bottom rail left in the view
+        expect(document.body.querySelector('.editor-head')).toBeNull()
+        expect(document.body.querySelector('.editor .bottom')).toBeNull()
+    })
+
+    it('shows no Invalid button and no problems for a valid pipeline', async () => {
+        await mountEditor()
+        expect(document.body.querySelector('[data-test="pipeline-invalid"]')).toBeNull()
+        expect(document.body.querySelector('[data-test="problems"]')).toBeNull()
+    })
+
+    it('lists the problems in the dialog of the Invalid button and outlines their nodes', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
         const w = await mountEditor()
-        const panel = w.find('[data-test="problems"]')
-        expect(panel.text()).toContain('the graph has no sink')
-        expect(panel.text()).toContain('Save to folder')
-        expect(panel.text()).toContain('folder is not set')
-        expect(panel.text()).toContain('socket types differ')
+        // the problems are not on the page until Invalid is clicked
+        expect(problemsDialog()).toBeNull()
+        expect(document.body.querySelector('[data-test="problems"]')).toBeNull()
         expect(w.find('[data-node="save"] .pipeline-node').classes()).toContain('has-problem')
         expect(w.find('[data-node="load"] .pipeline-node').classes()).not.toContain('has-problem')
+
+        clickIn(`#${APP_HEADER_CONTEXT_ID} [data-test="pipeline-invalid"]`)
+        await flushPromises()
+        const panel = problemsDialog()!.querySelector('[data-test="problems"]')!
+        expect(panel.textContent).toContain('the graph has no sink')
+        expect(panel.textContent).toContain('Save to folder')
+        expect(panel.textContent).toContain('folder is not set')
+        expect(panel.textContent).toContain('socket types differ')
+        expect(problemsDialog()!.querySelector('[data-test="problems-stale"]')).toBeNull()
+    })
+
+    it('selects a problem’s node and closes the dialog', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        const link = Array.from(
+            problemsDialog()!.querySelectorAll<HTMLButtonElement>('button.where')
+        ).find((b) => b.textContent?.includes('Save to folder'))
+        link!.click()
+        await flushPromises()
+        expect(problemsDialog()).toBeNull()
+        expect(w.find('[data-test="node-details"]').text()).toContain('Save to folder')
+    })
+
+    it('keeps Invalid while there are unsaved changes, saying the problems are the saved version’s', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        await type(w, '[data-test="pipeline-name"]', 'Renamed')
+        expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        expect(
+            problemsDialog()!.querySelector('[data-test="problems-stale"]')?.textContent
+        ).toContain('saved version')
+        expect(problemsDialog()!.textContent).toContain('folder is not set')
+    })
+
+    it('points a save with problems to the Invalid button', async () => {
+        vi.mocked(api.updatePipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        await w.find('[data-test="pipeline-save"]').trigger('click')
+        await flushPromises()
+        const detail = document.body.querySelector('.p-toast-detail')?.textContent ?? ''
+        expect(detail).toContain('Invalid')
+        expect(detail).not.toContain('below the canvas')
+        expect(w.find('[data-test="pipeline-invalid"]').exists()).toBe(true)
     })
 
     it('shows a refused name under the field', async () => {
