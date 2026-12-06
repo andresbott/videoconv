@@ -397,6 +397,16 @@ export function propertiesOf(g: Graph, types: NodeType[]): PipelineProperty[] {
 }
 
 /**
+ * Whether two property values are the same: lists item by item (a refetch
+ * answers an equal default as a new array), anything else with ===.
+ */
+export function sameValue(a: unknown, b: unknown): boolean {
+    if (Array.isArray(a) && Array.isArray(b))
+        return a.length === b.length && a.every((x, i) => x === b[i])
+    return a === b
+}
+
+/**
  * What makes a scheduled run of the pipeline fail, as the schedule dialog
  * warns about it: a fire runs with the saved values only, so an invalid
  * pipeline fails, and so does one with a property whose default is missing or

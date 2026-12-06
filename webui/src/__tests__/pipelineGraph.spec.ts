@@ -18,6 +18,7 @@ import {
     scheduleWarnings,
     propertyType,
     runErrorsByProperty,
+    sameValue,
     toFlow
 } from '@/lib/pipelines'
 import type { NodeType } from '@/lib/api/types'
@@ -456,6 +457,21 @@ describe('list properties', () => {
             { label: 'Folder', value: '← Property · in' },
             { label: 'Extensions', value: '← Property · exts' }
         ])
+    })
+})
+
+describe('sameValue', () => {
+    it('compares lists item by item and anything else as is', () => {
+        expect(sameValue(['mkv', 'mp4'], ['mkv', 'mp4'])).toBe(true)
+        expect(sameValue([], [])).toBe(true)
+        expect(sameValue(['mkv', 'mp4'], ['mp4', 'mkv'])).toBe(false)
+        expect(sameValue(['mkv'], ['mkv', 'mp4'])).toBe(false)
+        expect(sameValue(['mkv'], 'mkv')).toBe(false)
+        expect(sameValue(undefined, [])).toBe(false)
+        expect(sameValue('a', 'a')).toBe(true)
+        expect(sameValue(2, 2)).toBe(true)
+        expect(sameValue(undefined, undefined)).toBe(true)
+        expect(sameValue(0, false)).toBe(false)
     })
 })
 

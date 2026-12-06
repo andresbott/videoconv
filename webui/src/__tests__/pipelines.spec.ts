@@ -310,6 +310,25 @@ describe('Home → Pipelines', () => {
         expect(w.vm.$router.currentRoute.value.query.tab).toBe('run')
     })
 
+    it('links to the Run tab when a list property has no pick', async () => {
+        vi.mocked(api.runPipeline).mockRejectedValue(
+            problem(422, {
+                detail: 'invalid pipeline: properties/exts: pick at least one',
+                errors: [{ pointer: '/properties/exts', detail: 'pick at least one' }]
+            })
+        )
+        const w = await mountWithApp(Host)
+        await w.find('[data-test="run-pipeline-a1"]').trigger('click')
+        await flushPromises()
+        const toast = document.body.querySelector('[data-test="run-missing-values"]')
+        expect(toast?.textContent).toContain('exts')
+        expect(
+            document.body
+                .querySelector('[data-test="run-missing-values-link"]')
+                ?.getAttribute('href')
+        ).toBe('/pipelines/a1?tab=run')
+    })
+
     it('shows the server’s message when a run fails otherwise', async () => {
         vi.mocked(api.runPipeline).mockRejectedValue(
             problem(429, { detail: 'the job queue is full' })
