@@ -56,6 +56,9 @@ const (
 	KindPath     SettingKind = "path"
 	KindSelect   SettingKind = "select"
 	KindTextList SettingKind = "textList"
+	// KindMultiSelect is a list of values, each one of the setting's Options.
+	// Repeated values are allowed; consumers treat the list as a set.
+	KindMultiSelect SettingKind = "multiSelect"
 	// KindValue is a value of the node's own value type: on a property node,
 	// the type its "type" setting chooses.
 	KindValue SettingKind = "value"
@@ -65,7 +68,7 @@ const (
 type Setting struct {
 	Name, Label string
 	Kind        SettingKind
-	Options     []string // KindSelect only
+	Options     []string // KindSelect and KindMultiSelect only
 	Default     any
 	Required    bool
 }

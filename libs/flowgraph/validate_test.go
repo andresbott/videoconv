@@ -3,6 +3,7 @@ package flowgraph
 import (
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -143,6 +144,14 @@ func TestValidateSettings(t *testing.T) {
 		{"bool ok", map[string]any{"req": "r", "flag": true}, nil},
 		{"bool wrong", map[string]any{"req": "r", "flag": "yes"}, []string{"/nodes/0/settings/flag"}},
 		{"path wrong", map[string]any{"req": "r", "p": 1}, []string{"/nodes/0/settings/p"}},
+		{"multi any ok", map[string]any{"req": "r", "multi": []any{"a", "b"}}, nil},
+		{"multi strings ok", map[string]any{"req": "r", "multi": []string{"a"}}, nil},
+		{"multi repeated ok", map[string]any{"req": "r", "multi": []any{"a", "a"}}, nil},
+		{"multi outside", map[string]any{"req": "r", "multi": []any{"c"}}, []string{"/nodes/0/settings/multi"}},
+		{"multi mixed", map[string]any{"req": "r", "multi": []any{"a", 1}}, []string{"/nodes/0/settings/multi"}},
+		{"multi scalar", map[string]any{"req": "r", "multi": "a"}, []string{"/nodes/0/settings/multi"}},
+		{"optional multi empty", map[string]any{"req": "r", "multi": []any{}}, nil},
+		{"optional list empty", map[string]any{"req": "r", "list": []any{}}, nil},
 	}
 	r := testRegistry(t)
 	for i, tc := range cases {
@@ -157,6 +166,50 @@ func TestValidateSettings(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("pointers = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidateRequiredList(t *testing.T) {
+	r, err := NewRegistry(
+		NodeType[items]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")}, Emit: emit,
+			Settings: []Setting{
+				{Name: "multi", Kind: KindMultiSelect, Options: []string{"a", "b"}, Required: true},
+				{Name: "list", Kind: KindTextList, Required: true},
+			}},
+		NodeType[items]{ID: "sink", Role: RoleSink, Inputs: []Port{stream("x", "x")}, Consume: consume},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	both := func(v any) map[string]any { return map[string]any{"multi": v, "list": v} }
+	missing := []string{"/nodes/0/settings/multi", "/nodes/0/settings/list"}
+	cases := []struct {
+		name     string
+		settings map[string]any
+		want     []string
+	}{
+		{"missing", map[string]any{}, missing},
+		{"nil", both(nil), missing},
+		{"empty any", both([]any{}), missing},
+		{"empty strings", both([]string{}), missing},
+		{"set", both([]any{"a"}), []string{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := Graph{
+				Nodes: []Node{nodeWith("s", "src", tc.settings, nil), n("k", "sink")},
+				Edges: []Edge{e("e0", "s", "x", "k", "x")},
+			}
+			got := pointers(r.Validate(g))
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("pointers = %q, want %q", got, tc.want)
+			}
+			for _, p := range r.Validate(g) {
+				if !strings.HasSuffix(p.Msg, "is required") {
+					t.Errorf("%s: message %q, want a required problem", p.Pointer, p.Msg)
+				}
 			}
 		})
 	}

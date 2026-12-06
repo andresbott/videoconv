@@ -121,9 +121,22 @@ func (v *validator[T]) checkSetting(i int, s Setting) {
 		v.add(ptr, "setting %q: %s", s.Name, err)
 		return
 	}
-	if str, ok := val.(string); ok && str == "" && s.Required && (s.Kind == KindText || s.Kind == KindPath) {
+	if s.Required && isEmpty(s, val) {
 		v.add(ptr, "setting %q is required", s.Name)
 	}
+}
+
+// isEmpty reports whether val, already of s's kind, counts as no value: an
+// empty string for text and path, an empty list for textList and multiSelect.
+func isEmpty(s Setting, val any) bool {
+	switch s.Kind {
+	case KindText, KindPath:
+		return val == ""
+	case KindTextList, KindMultiSelect:
+		l, _ := textItems(val)
+		return len(l) == 0
+	}
+	return false
 }
 
 func checkSettingValue(s Setting, val any) error {
@@ -146,9 +159,11 @@ func checkSettingValue(s Setting, val any) error {
 			return fmt.Errorf("expected one of %v, got %v", s.Options, val)
 		}
 	case KindTextList:
-		if !isTextList(val) {
+		if _, ok := textItems(val); !ok {
 			return fmt.Errorf("expected a list of text, got %v", val)
 		}
+	case KindMultiSelect:
+		return checkMultiSelect(s, val)
 	default:
 		return fmt.Errorf("unknown kind %q", s.Kind)
 	}
@@ -163,14 +178,32 @@ func isNumber(val any) bool {
 	return false
 }
 
-func isTextList(val any) bool {
+// textItems returns the strings of val when it is a []string or a []any
+// holding only strings.
+func textItems(val any) ([]string, bool) {
 	switch l := val.(type) {
 	case []string:
-		return true
+		return l, true
 	case []any:
-		return !slices.ContainsFunc(l, func(x any) bool { _, ok := x.(string); return !ok })
+		out := make([]string, 0, len(l))
+		for _, x := range l {
+			str, ok := x.(string)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, str)
+		}
+		return out, true
 	}
-	return false
+	return nil, false
+}
+
+func checkMultiSelect(s Setting, val any) error {
+	l, ok := textItems(val)
+	if !ok || slices.ContainsFunc(l, func(x string) bool { return !slices.Contains(s.Options, x) }) {
+		return fmt.Errorf("expected a list of values from %v, got %v", s.Options, val)
+	}
+	return nil
 }
 
 // resolveEdges reports miswired edges and collects the sound ones as wires.
