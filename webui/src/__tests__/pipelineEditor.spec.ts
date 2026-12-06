@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises } from '@vue/test-utils'
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import { RouterView } from 'vue-router'
 import Toast from 'primevue/toast'
@@ -14,16 +14,26 @@ import { nodeTypes, userExample } from './pipelineFixtures'
 
 vi.mock('@/lib/api/api')
 
+// The stub's viewport, which a test sets, and its setCenter, which a test checks.
+const flowView = vi.hoisted(() => ({
+    viewport: { x: 0, y: 0, zoom: 1 },
+    setCenter: vi.fn()
+}))
+
+// Every node of the stub measures this much, as Vue Flow would once rendered.
+const NODE_SIZE = { width: 100, height: 40 }
+
 // Vue Flow needs layout and pointer APIs jsdom lacks. The stub renders the
 // custom node slot for each node, a bare element per edge (with the class
 // selected while selected), and the default slot. On mount it hands the view
 // a store with the parts the view uses; selecting answers with update:nodes
 // and update:edges, as Vue Flow does outside multi-select: selecting a node
-// deselects every wire, selecting a wire deselects every node.
+// deselects every wire, selecting a wire deselects every node. A found node
+// has its position as computedPosition and NODE_SIZE as dimensions.
 vi.mock('@vue-flow/core', async () => {
     const { defineComponent, h, onMounted } = await import('vue')
     type StubEdge = { id: string; selected?: boolean }
-    type StubNode = { id: string; selected?: boolean }
+    type StubNode = { id: string; position: { x: number; y: number }; selected?: boolean }
     const VueFlow = defineComponent({
         name: 'VueFlow',
         props: {
@@ -57,12 +67,17 @@ vi.mock('@vue-flow/core', async () => {
                 emit('init', {
                     fitView: () => Promise.resolve(true),
                     screenToFlowCoordinate: (p: { x: number; y: number }) => p,
-                    findNode: (id: string) => nodes().find((n) => n.id === id),
+                    findNode: (id: string) => {
+                        const n = nodes().find((n) => n.id === id)
+                        return n && { ...n, computedPosition: n.position, dimensions: NODE_SIZE }
+                    },
                     findEdge: (id: string) => edges().find((e) => e.id === id),
                     addSelectedNodes: (picked: StubNode[]) =>
                         select(new Set(picked.map((n) => n.id)), new Set()),
                     addSelectedEdges: (picked: StubEdge[]) =>
-                        select(new Set(), new Set(picked.map((e) => e.id)))
+                        select(new Set(), new Set(picked.map((e) => e.id))),
+                    getViewport: () => ({ ...flowView.viewport }),
+                    setCenter: flowView.setCenter
                 })
             )
             return () =>
@@ -160,6 +175,13 @@ function problemLink(text: string) {
     return link
 }
 
+// jsdom lays nothing out: give the editor's canvas a size.
+function canvasMeasures(w: VueWrapper, width: number, height: number) {
+    vi.spyOn(w.find('.canvas').element, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, width, height)
+    )
+}
+
 // The edit dialog is teleported to the body.
 function typeIn(selector: string, value: string) {
     const input = document.body.querySelector<HTMLInputElement>(selector)
@@ -225,6 +247,7 @@ describe('Pipeline editor', () => {
         document.body.innerHTML = ''
         vi.mocked(api.listNodeTypes).mockResolvedValue(nodeTypes)
         vi.mocked(api.getPipeline).mockResolvedValue(pipeline())
+        flowView.viewport = { x: 0, y: 0, zoom: 1 }
     })
 
     it('shows the palette grouped by category', async () => {
@@ -542,6 +565,53 @@ describe('Pipeline editor', () => {
         await flushPromises()
         expect(w.find('[data-edge="e1"]').classes()).not.toContain('selected')
         expect(w.find('[data-test="node-details"]').text()).toContain('Save to folder')
+    })
+
+    it('pans to the centre of an off-screen problem node, keeping the zoom', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        canvasMeasures(w, 800, 600)
+        // Save to folder sits at 800,0: its centre 850,20 is at 1600 on screen
+        flowView.viewport = { x: -100, y: 0, zoom: 2 }
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        problemLink('Save to folder').click()
+        await flushPromises()
+        expect(flowView.setCenter).toHaveBeenCalledOnce()
+        expect(flowView.setCenter).toHaveBeenCalledWith(850, 20, { zoom: 2, duration: 300 })
+    })
+
+    it('pans to the middle of an off-screen problem wire, keeping the zoom', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        canvasMeasures(w, 800, 600)
+        // e1 joins prop (0,0) and load (200,0): between their centres is
+        // 150,20, on screen at 150 * 0.5 - 200 = -125
+        flowView.viewport = { x: -200, y: 0, zoom: 0.5 }
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        problemLink('Wire').click()
+        await flushPromises()
+        expect(flowView.setCenter).toHaveBeenCalledOnce()
+        expect(flowView.setCenter).toHaveBeenCalledWith(150, 20, { zoom: 0.5, duration: 300 })
+    })
+
+    it('does not pan to a problem already in view', async () => {
+        vi.mocked(api.getPipeline).mockResolvedValue(invalidPipeline())
+        const w = await mountEditor()
+        canvasMeasures(w, 800, 600)
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        problemLink('Wire').click()
+        await flushPromises()
+        // Save to folder's centre 850,20 is on screen at 550,20
+        flowView.viewport = { x: -300, y: 0, zoom: 1 }
+        clickIn('[data-test="pipeline-invalid"]')
+        await flushPromises()
+        problemLink('Save to folder').click()
+        await flushPromises()
+        expect(w.find('[data-test="node-details"]').text()).toContain('Save to folder')
+        expect(flowView.setCenter).not.toHaveBeenCalled()
     })
 
     it('lists the problem of a wire removed since the save as a deleted wire, not a link', async () => {

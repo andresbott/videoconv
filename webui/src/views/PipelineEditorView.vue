@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
-import { ConnectionMode, VueFlow, type Connection, type VueFlowStore } from '@vue-flow/core'
+import {
+    ConnectionMode,
+    VueFlow,
+    type Connection,
+    type GraphNode,
+    type VueFlowStore
+} from '@vue-flow/core'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import Badge from 'primevue/badge'
@@ -37,6 +43,7 @@ import {
     type ProblemTarget,
     type XY
 } from '@/lib/pipelines'
+import { centreOf, isInView, midpoint, type Point } from '@/lib/viewport'
 
 // The pipeline editor: the back link, the name button, status and Save in the
 // app's top bar (teleported into its context region), the catalogue on the
@@ -225,17 +232,39 @@ const edgeLabels = computed(() => {
 
 // A problem's node or wire is selected on the canvas the way Vue Flow selects
 // a clicked one, which deselects everything else; its node shows in the side
-// panel, its wire leaves the panel empty, as a click on the wire does.
+// panel, its wire leaves the panel empty, as a click on the wire does. The
+// canvas then pans to it if it is out of view: a node's centre, a wire's
+// middle between the centres of its nodes.
 function selectProblem(t: ProblemTarget) {
+    const f = flow.value
     if (t.kind === 'node') {
         selectedId.value = t.id
-        const n = flow.value?.findNode(t.id)
-        if (n) flow.value?.addSelectedNodes([n])
+        const n = f?.findNode(t.id)
+        if (!f || !n) return
+        f.addSelectedNodes([n])
+        reveal(f, nodeCentre(n))
         return
     }
     selectedId.value = undefined
-    const e = flow.value?.findEdge(t.id)
-    if (e) flow.value?.addSelectedEdges([e])
+    const e = f?.findEdge(t.id)
+    if (!f || !e) return
+    f.addSelectedEdges([e])
+    const from = f.findNode(e.source)
+    const to = f.findNode(e.target)
+    if (from && to) reveal(f, midpoint(nodeCentre(from), nodeCentre(to)))
+}
+
+function nodeCentre(n: GraphNode): Point {
+    const { x, y } = n.computedPosition
+    return centreOf({ x, y, ...n.dimensions })
+}
+
+// Centres the canvas on a flow point it does not show, keeping the zoom.
+function reveal(f: VueFlowStore, p: Point) {
+    const rect = canvas.value?.getBoundingClientRect()
+    const viewport = f.getViewport()
+    if (!rect || isInView(p, viewport, rect)) return
+    void f.setCenter(p.x, p.y, { zoom: viewport.zoom, duration: 300 })
 }
 
 // An edge is coloured by its source port's type, and red when it has a problem.
