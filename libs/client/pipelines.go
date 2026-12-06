@@ -208,17 +208,25 @@ type NodeType struct {
 type NodePort struct {
 	Name  string `json:"name"`
 	Label string `json:"label"`
-	// Type is file for a stream, or text, number, bool, path for a value.
+	// Type is file for a stream, or text, number, bool, path or list (a list
+	// of strings) for a value.
 	Type   string `json:"type"`
 	Stream bool   `json:"stream"`
+	// Optional is only set on a value input that shadows the node's setting of
+	// the same name: unwired, the setting applies; wired, the wired value
+	// replaces it for the run. It takes no inline value.
+	Optional bool `json:"optional,omitempty"`
 }
 
 // NodeSetting describes a setting of a node type.
 type NodeSetting struct {
 	Name  string `json:"name"`
 	Label string `json:"label"`
-	// Kind is text, number, bool, path, select, textList, multiSelect (a list
-	// of strings, each one of Options) or value.
+	// Kind is text, number, bool, path, select, textList (a list of strings),
+	// multiSelect (a list of strings, each one of Options) or value. A value
+	// setting (a property's default) has the type the property's type setting
+	// chooses: text, number, bool, path or list, the last a non-empty list of
+	// strings, each one of the property's options setting (a textList).
 	Kind string `json:"kind"`
 	// Options are the allowed values of a select or multiSelect.
 	Options []string `json:"options,omitempty"`
@@ -291,11 +299,13 @@ func (c *Client) ValidatePipelineGraph(ctx context.Context, g Graph) (PipelineVa
 }
 
 // RunPipeline queues a run of the pipeline with property values by name; a
-// property left out uses its default. When a run of the pipeline is waiting
-// or running already, it returns that run with reused true. A missing
-// pipeline is ErrNotFound; one with problems, or a property with neither a
-// value nor a default or with a value of the wrong type, ErrValidation; a
-// full queue ErrQueueFull. Follow the run with JobRun and JobRunLog.
+// property left out uses its default. A list property takes a []string (or
+// []any of strings) holding at least one of its options. When a run of the
+// pipeline is waiting or running already, it returns that run with reused
+// true. A missing pipeline is ErrNotFound; one with problems, or a property
+// with neither a value nor a default or with a value of the wrong type, an
+// empty list or a list item not among the options, ErrValidation; a full
+// queue ErrQueueFull. Follow the run with JobRun and JobRunLog.
 func (c *Client) RunPipeline(ctx context.Context, id string, props map[string]any) (run JobRun, reused bool, err error) {
 	if props == nil {
 		props = map[string]any{}
@@ -336,8 +346,10 @@ func (c *Client) PipelinePreview(ctx context.Context, id, runID string) (Pipelin
 
 // SetPipelineDefaults stores values as the defaults of the named properties of
 // the pipeline; a nil value removes a property's default, a property left out
-// keeps its own. A missing pipeline is ErrNotFound; an unknown property name or
-// a value of the wrong type is ErrValidation, and then nothing is stored.
+// keeps its own. A list property takes a []string holding at least one of its
+// options. A missing pipeline is ErrNotFound; an unknown property name, a
+// value of the wrong type, an empty list or a list item not among the options
+// is ErrValidation, and then nothing is stored.
 func (c *Client) SetPipelineDefaults(ctx context.Context, id string, values map[string]any) error {
 	if values == nil {
 		values = map[string]any{}

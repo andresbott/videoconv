@@ -174,6 +174,8 @@ type nodePortResponse struct {
 	Label  string `json:"label"`
 	Type   string `json:"type"`
 	Stream bool   `json:"stream"`
+	// Optional is sent only when true, so the ports of older catalogues read the same.
+	Optional bool `json:"optional,omitempty"`
 }
 
 type nodeSettingResponse struct {
@@ -284,7 +286,8 @@ func (h *PipelinesHandler) withLastRun(ctx context.Context, p pipelines.Pipeline
 func toNodePorts(ports []fg.Port) []nodePortResponse {
 	out := make([]nodePortResponse, 0, len(ports))
 	for _, p := range ports {
-		out = append(out, nodePortResponse{Name: p.Name, Label: p.Label, Type: p.Type, Stream: p.Stream})
+		out = append(out, nodePortResponse{Name: p.Name, Label: p.Label, Type: p.Type, Stream: p.Stream,
+			Optional: p.Optional})
 	}
 	return out
 }
