@@ -1,0 +1,5 @@
+# galdr CLI config of this checkout, written by galdr init: the server, the project and
+# the repository of the project this checkout is. Keep it out of git; never put a token here.
+url: http://localhost:6210
+project: VCONV
+repo: 4aad04010a6b2bf7
