@@ -48,3 +48,6 @@ sample-data/tmp/*
 sample-data/fail/*
 target
 /templates
+
+# superpowers specs and plans (local working notes)
+/docs/superpowers/
