@@ -1510,8 +1510,9 @@ components:
           type: string
         kind:
           type: string
-          enum: [text, number, bool, path, select, textList, value]
+          enum: [text, number, bool, path, select, textList, multiSelect, value]
           description: >
+            `multiSelect` is a list of strings, each one of `options`.
             `value` is a value of the node's own type: on a property node, the
             type its `type` setting chooses (`text`, `number`, `bool` or `path`),
             which is also the type of its `value` output.
@@ -1519,7 +1520,7 @@ components:
           type: array
           items:
             type: string
-          description: The allowed values of a `select`.
+          description: The allowed values of a `select` or `multiSelect`.
         default:
           description: Default value; its type depends on `kind`.
         required:

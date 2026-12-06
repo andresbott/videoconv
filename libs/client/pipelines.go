@@ -211,9 +211,10 @@ type NodePort struct {
 type NodeSetting struct {
 	Name  string `json:"name"`
 	Label string `json:"label"`
-	// Kind is text, number, bool, path, select or textList.
+	// Kind is text, number, bool, path, select, textList, multiSelect (a list
+	// of strings, each one of Options) or value.
 	Kind string `json:"kind"`
-	// Options are the allowed values of a select.
+	// Options are the allowed values of a select or multiSelect.
 	Options []string `json:"options,omitempty"`
 	// Default depends on Kind; nil when there is none.
 	Default  any  `json:"default,omitempty"`

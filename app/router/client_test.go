@@ -30,7 +30,7 @@ func TestClientAgainstRouter(t *testing.T) {
 	}
 	testJobsClient(ctx, t, c)
 	testProfilesClient(ctx, t, c)
-	testPipelinesClient(ctx, t, c)
+	testPipelinesClient(ctx, t, c, videoFolder(t))
 	testFoldersClient(ctx, t, c, deps.filesRoot)
 }
 
@@ -145,8 +145,9 @@ func testProfilesClient(ctx context.Context, t *testing.T, c *client.Client) {
 	}
 }
 
-// testPipelinesClient drives every pipelines operation of the client.
-func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client) {
+// testPipelinesClient drives every pipelines operation of the client; runs
+// and previews load the videos of folder.
+func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client, folder string) {
 	t.Helper()
 	types, err := c.PipelineNodeTypes(ctx)
 	if err != nil || len(types) != 5 {
@@ -170,7 +171,7 @@ func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client) {
 	graph := &client.Graph{Version: 1,
 		Nodes: []client.GraphNode{
 			node("in", "property", map[string]any{"name": "in", "type": "path"}, map[string]any{}),
-			node("load", "mock.load_folder", map[string]any{}, map[string]any{}),
+			node("load", "mock.load_folder", map[string]any{"extensions": []any{"mkv", "mp4"}}, map[string]any{}),
 			node("box", "mock.container", map[string]any{}, map[string]any{}),
 			node("save", "mock.save_folder", map[string]any{}, map[string]any{"folder": "/out"}),
 		},
@@ -199,7 +200,7 @@ func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client) {
 	if err := c.SetPipelineDefaults(ctx, "missing", nil); !errors.Is(err, client.ErrNotFound) {
 		t.Errorf("defaults of a missing pipeline: got %v, want ErrNotFound", err)
 	}
-	run, reused, err := c.RunPipeline(ctx, p.ID, map[string]any{"in": "/videos"})
+	run, reused, err := c.RunPipeline(ctx, p.ID, map[string]any{"in": folder})
 	if err != nil || reused || run.PipelineID != p.ID {
 		t.Errorf("run pipeline: got %+v reused %v, %v", run, reused, err)
 	}
@@ -229,7 +230,7 @@ func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client) {
 		t.Errorf("graph version 2: got %v, want ErrValidation", err)
 	}
 	testPipelineSchedulesClient(ctx, t, c, p.ID, never.ID)
-	testPipelinePreviewsClient(ctx, t, c, p.ID, never.ID, run.ID)
+	testPipelinePreviewsClient(ctx, t, c, folder, p.ID, never.ID, run.ID)
 	if err := c.DeletePipeline(ctx, p.ID); err != nil {
 		t.Errorf("delete pipeline: %v", err)
 	}
@@ -274,12 +275,12 @@ func testPipelineSchedulesClient(ctx context.Context, t *testing.T, c *client.Cl
 	}
 }
 
-// testPipelinePreviewsClient previews the valid pipeline id through the
-// client and reads the result once the run ended; other is an invalid
+// testPipelinePreviewsClient previews the valid pipeline id on folder through
+// the client and reads the result once the run ended; other is an invalid
 // pipeline and lastRun the latest real run of id, which a preview leaves alone.
-func testPipelinePreviewsClient(ctx context.Context, t *testing.T, c *client.Client, id, other, lastRun string) {
+func testPipelinePreviewsClient(ctx context.Context, t *testing.T, c *client.Client, folder, id, other, lastRun string) {
 	t.Helper()
-	run, reused, err := c.PreviewPipeline(ctx, id, map[string]any{"in": "/videos"})
+	run, reused, err := c.PreviewPipeline(ctx, id, map[string]any{"in": folder})
 	if err != nil || reused || run.Job != "pipeline-preview" || run.PipelineID != id {
 		t.Fatalf("preview pipeline: got %+v reused %v, %v", run, reused, err)
 	}

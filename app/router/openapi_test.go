@@ -389,7 +389,7 @@ func TestOpenAPIResponseContract(t *testing.T) {
 					specPath: "/pipelines/{pipelineId}", body: `{"name":"A","graph":{"version":1,"nodes":[],"edges":[]}}`,
 					wantStatus: http.StatusNotFound},
 				{name: "run pipeline", method: http.MethodPost, path: pls + pl.ID + "/runs",
-					specPath: "/pipelines/{pipelineId}/runs", body: `{"properties":{"in":"/videos"}}`,
+					specPath: "/pipelines/{pipelineId}/runs", body: inBody(t, videos),
 					wantStatus: http.StatusAccepted},
 				{name: "run pipeline without a property value", method: http.MethodPost, path: pls + pl.ID + "/runs",
 					specPath: "/pipelines/{pipelineId}/runs", body: `{"properties":{"in":null}}`,
@@ -409,7 +409,7 @@ func TestOpenAPIResponseContract(t *testing.T) {
 					specPath: "/pipelines/{pipelineId}/runs", wantStatus: http.StatusNotFound},
 				// pipeline previews; a stored preview is checked in TestPreviewPipeline
 				{name: "preview pipeline", method: http.MethodPost, path: pls + pl.ID + "/previews",
-					specPath: previewsSpec, body: `{"properties":{"in":"/videos"}}`, wantStatus: http.StatusAccepted},
+					specPath: previewsSpec, body: inBody(t, videos), wantStatus: http.StatusAccepted},
 				{name: "preview pipeline without a property value", method: http.MethodPost, path: pls + pl.ID + "/previews",
 					specPath: previewsSpec, body: `{"properties":{"in":null}}`, wantStatus: http.StatusUnprocessableEntity},
 				{name: "preview pipeline with a wrong-typed property value", method: http.MethodPost,
@@ -954,7 +954,7 @@ var userExamplePipeline = func() string {
 	}
 	nodes := []string{
 		node("in", "property", `{"name":"in","type":"path"}`, `{}`),
-		node("load", "mock.load_folder", `{}`, `{}`),
+		node("load", "mock.load_folder", `{"extensions":["mkv","mp4"]}`, `{}`),
 		node("hi", "mock.reencode", `{"quality":"high"}`, `{}`),
 		node("lo", "mock.reencode", `{"quality":"low"}`, `{}`),
 		node("hi-mp4", "mock.container", `{"container":"mp4"}`, `{}`),
@@ -979,6 +979,29 @@ var userExamplePipeline = func() string {
 	return `{"name":"Contract","description":"user example","graph":{"version":1,"nodes":[` +
 		strings.Join(nodes, ",") + `],"edges":[` + strings.Join(edges, ",") + `]}}`
 }()
+
+// videoFolder returns a new folder holding movie.mkv, show.mp4 and notes.srt,
+// for the load-folder node of a pipeline run or previewed in these tests.
+func videoFolder(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range []string{"movie.mkv", "show.mp4", "notes.srt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// inBody is a runs or previews body setting the property "in" to folder.
+func inBody(t *testing.T, folder string) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"properties": map[string]any{"in": folder}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
 
 const ghostEdgePipeline = `{"name":"Contract","graph":{"version":1,"nodes":[` +
 	`{"id":"a","type":"mock.load_folder","position":{"x":0,"y":0},"settings":{},"inputs":{}}],` +
@@ -1045,7 +1068,7 @@ func TestRunPipeline(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
 		t.Fatal(err)
 	}
-	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/runs", `{"properties":{"in":"/videos"}}`)
+	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/runs", inBody(t, videoFolder(t)))
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("run: %d %s", rec.Code, rec.Body.String())
 	}
@@ -1214,7 +1237,8 @@ func TestPreviewPipeline(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/previews", `{"properties":{"in":"/videos"}}`)
+	folder := videoFolder(t)
+	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/previews", inBody(t, folder))
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("preview: %d %s", rec.Code, rec.Body.String())
 	}
@@ -1241,7 +1265,7 @@ func TestPreviewPipeline(t *testing.T) {
 	validateResponse(t, doc, http.MethodPost, previewsSpec, rec)
 
 	// a real run of the pipeline is not held up by its preview
-	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/runs", `{"properties":{"in":"/videos"}}`)
+	rec = serve(r, http.MethodPost, "/pipelines/"+p.ID+"/runs", inBody(t, folder))
 	if rec.Code != http.StatusAccepted || strings.Contains(rec.Body.String(), run.ID) {
 		t.Fatalf("run: got %d %s, want 202 with a run of its own", rec.Code, rec.Body.String())
 	}
@@ -1294,6 +1318,11 @@ func TestPreviewPipeline(t *testing.T) {
 	}
 	if len(got.Inputs) == 0 || got.InputsTotal != len(got.Inputs) || len(got.Inputs[0].Media.Tracks) == 0 {
 		t.Errorf("inputs = %+v, total %d", got.Inputs, got.InputsTotal)
+	}
+	for _, in := range got.Inputs {
+		if filepath.Dir(in.Path) != folder || filepath.Ext(in.Path) == ".srt" {
+			t.Errorf("input %s: want a video in %s", in.Path, folder)
+		}
 	}
 	// each input re-encoded in two qualities, each into two containers
 	if len(got.Outputs) != 4*len(got.Inputs) || got.OutputsTotal != len(got.Outputs) {
@@ -1356,7 +1385,7 @@ func TestCanceledPreview(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update: %d %s", rec.Code, rec.Body.String())
 	}
-	run, _, err := deps.jobs.RunPreview(ctx, p.ID, map[string]any{"in": "/videos"})
+	run, _, err := deps.jobs.RunPreview(ctx, p.ID, map[string]any{"in": videoFolder(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
