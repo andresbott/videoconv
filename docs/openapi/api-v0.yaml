@@ -721,6 +721,8 @@ paths:
         carry no compatibility promise. An `optional` value input shadows the
         node's setting of the same name: unwired, the setting applies; wired,
         the wired value replaces it for the run (load folder's `extensions`).
+        A `repeat` stream input is a group a graph wires as instances
+        `<name>_<n>` (`audio_1`, `audio_2`, …), one wire each.
         The `property` type's `type` setting chooses `text`, `number`, `bool`,
         `path` or `list`; its `options` setting holds the choices of a `list`
         property. A node type's `inputs` and `settings` are in display order:
@@ -1232,6 +1234,9 @@ components:
           description: Id of a node of the graph.
         port:
           type: string
+          description: >
+            Name of a port of the node's type; for a repeatable input
+            (`NodePort.repeat`), the name of one of its instances, `<name>_<n>`.
 
     PipelineValidationInput:
       type: object
@@ -1304,10 +1309,13 @@ components:
     NodePort:
       type: object
       additionalProperties: false
-      required: [name, label, type, stream, error]
+      required: [name, label, type, stream, error, repeat]
       properties:
         name:
           type: string
+          description: >
+            The port's name. A repeatable input's name is the name of its group;
+            a graph's edges wire its instances instead, see `repeat`.
         label:
           type: string
         type:
@@ -1322,14 +1330,25 @@ components:
             True only on an error output: a stream output where a node sends
             the items it fails. Wired, such a failure is handled and does not
             fail the run; unwired, it fails the run. False on every other port.
+        repeat:
+          type: boolean
+          description: >
+            True only on a repeatable stream input: a group of inputs a graph
+            wires as instances named `<name>_<n>` (`audio_1`, `audio_2`, …),
+            `n` a whole number from 1 without a leading zero (`audio_0`,
+            `audio_01` and a bare `audio` are not inputs). Each instance has
+            the group's type and takes at most one wire. The group needs at
+            least one wired instance unless it is `optional`. False on every
+            other port.
         optional:
           type: boolean
           description: >
-            Present and true only on an optional value input, which shadows the
-            node's setting of the same name: unwired, the setting applies;
-            wired, the wired value replaces it for the run, and the setting's
-            `options` do not constrain it. It takes no inline value. Absent
-            means false.
+            Present and true only on an optional input. On a value input it
+            shadows the node's setting of the same name: unwired, the setting
+            applies; wired, the wired value replaces it for the run, and the
+            setting's `options` do not constrain it. It takes no inline value.
+            On a repeatable stream input (`repeat`) it means the group may have
+            no wired instance. Absent means false.
 
     NodeSetting:
       type: object

@@ -215,14 +215,20 @@ type NodePort struct {
 	// of strings) for a value.
 	Type   string `json:"type"`
 	Stream bool   `json:"stream"`
-	// Optional is only set on a value input that shadows the node's setting of
-	// the same name: unwired, the setting applies; wired, the wired value
-	// replaces it for the run. It takes no inline value.
+	// Optional is only set on an optional input. On a value input it shadows
+	// the node's setting of the same name: unwired, the setting applies;
+	// wired, the wired value replaces it for the run. It takes no inline
+	// value. On a repeatable stream input it means the group may have no
+	// wired instance.
 	Optional bool `json:"optional,omitempty"`
 	// Error is true only on an error output: a stream output where the node
 	// sends the items it fails. Wired, such a failure is handled and does not
 	// fail the run; unwired, it fails the run.
 	Error bool `json:"error"`
+	// Repeat is true only on a repeatable stream input: a group a graph wires
+	// as instances named <Name>_<n> (n a whole number from 1, no leading
+	// zero), each of the group's type and taking at most one wire.
+	Repeat bool `json:"repeat"`
 }
 
 // NodeSetting describes a setting of a node type.

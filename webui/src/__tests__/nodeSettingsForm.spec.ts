@@ -414,7 +414,16 @@ describe('NodeSettingsForm value inputs', () => {
     it('shows an unwired number input without thousands separators', () => {
         const numberIn: NodeType = {
             ...save,
-            inputs: [{ name: 'n', label: 'N', type: 'number', stream: false, error: false }]
+            inputs: [
+                {
+                    name: 'n',
+                    label: 'N',
+                    type: 'number',
+                    stream: false,
+                    error: false,
+                    repeat: false
+                }
+            ]
         }
         const w = form({}, numberIn, { inputs: { n: 25000 }, wired: [] })
         const input = w.find<HTMLInputElement>('#input-n')

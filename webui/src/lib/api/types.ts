@@ -233,9 +233,13 @@ export interface NodePort {
     // True only on an error output: where a node sends the items it fails.
     // Wired, such a failure is handled and does not fail the run.
     error: boolean
-    // Only on a value input: an optional input shadows the node's setting of
-    // the same name. Unwired, the setting applies; wired, the wired value
-    // replaces it for the run. Absent when the input is not optional.
+    // True only on a repeatable stream input: a group a graph wires as
+    // instances named `<name>_<n>` (n from 1, no leading zero), one wire each.
+    repeat: boolean
+    // Absent when the input is not optional. On a value input, an optional
+    // input shadows the node's setting of the same name: unwired, the setting
+    // applies; wired, the wired value replaces it for the run. On a repeatable
+    // stream input, the group may have no wired instance.
     optional?: boolean
 }
 

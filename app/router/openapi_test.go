@@ -1484,6 +1484,47 @@ func TestNodeTypesErrorOutput(t *testing.T) {
 	}
 }
 
+// TestNodeTypesRepeatableInputs checks the catalogue sends repeat on every
+// port, true only on the repeatable stream inputs in repeatable, and that the
+// answer matches the spec, where repeat is required.
+func TestNodeTypesRepeatableInputs(t *testing.T) {
+	// repeatable holds "<type id>.<input name>" of every repeatable input.
+	repeatable := map[string]bool{}
+	doc := loadSpec(t)
+	r := newTestRouter(t, newDeps(t), false)
+	rec := serve(r, http.MethodGet, "/pipeline-node-types", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("node types: got %d %s", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodGet, "/pipeline-node-types", rec)
+	var cat struct {
+		Items []struct {
+			ID      string           `json:"id"`
+			Inputs  []map[string]any `json:"inputs"`
+			Outputs []map[string]any `json:"outputs"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil {
+		t.Fatal(err)
+	}
+	if len(cat.Items) == 0 {
+		t.Fatal("node types: empty catalogue")
+	}
+	for _, nt := range cat.Items {
+		for _, p := range nt.Inputs {
+			want := repeatable[fmt.Sprintf("%s.%v", nt.ID, p["name"])]
+			if v, ok := p["repeat"]; !ok || v != want {
+				t.Errorf("%s input %v: got repeat %v (present %v), want %v", nt.ID, p["name"], v, ok, want)
+			}
+		}
+		for _, p := range nt.Outputs {
+			if v, ok := p["repeat"]; !ok || v != false {
+				t.Errorf("%s output %v: got repeat %v (present %v), want false", nt.ID, p["name"], v, ok)
+			}
+		}
+	}
+}
+
 // heldPreviews holds every preview until release is closed or its run is
 // stopped, then hands it to the pipelines module, so a stopped preview is
 // stored as canceled.

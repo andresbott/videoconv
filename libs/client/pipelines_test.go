@@ -21,7 +21,7 @@ const pipelineJSON = `{"id":"pl1","name":"Main","description":"d","valid":false,
 	`"lastRun":{"id":"r1","status":"failed","endedAt":"2026-01-02T03:05:00Z"}}`
 
 const nodeTypesJSON = `{"items":[{"id":"mock.reencode","label":"Re-encode","category":"Video","role":"transform",` +
-	`"inputs":[{"name":"in","label":"In","type":"file","stream":true}],` +
+	`"inputs":[{"name":"in","label":"In","type":"file","stream":true,"repeat":true}],` +
 	`"outputs":[{"name":"out","label":"Out","type":"file","stream":true}],` +
 	`"settings":[{"name":"quality","label":"Quality","kind":"select","options":["high","low"],` +
 	`"optionLabels":{"high":"High","low":"Low"},"help":"How hard to try.","default":"high","required":false},` +
@@ -199,6 +199,9 @@ func TestPipelines(t *testing.T) {
 	}
 	if in := types[1].Inputs; len(in) != 2 || !in[0].Optional || in[0].Type != "list" || in[1].Optional {
 		t.Errorf("load folder inputs: got %+v, want extensions optional and folder not", in)
+	}
+	if !types[0].Inputs[0].Repeat || types[0].Outputs[0].Repeat || types[1].Inputs[0].Repeat {
+		t.Errorf("repeat: got %+v and %+v, want only the first type's input repeatable", types[0], types[1].Inputs)
 	}
 	if q := types[0].Settings[0]; q.Min != nil || q.Max != nil || q.Integer || q.ShowWhen != nil {
 		t.Errorf("a setting without rules: got %+v", q)
