@@ -209,9 +209,10 @@ func (e encodeSettings) targetKbps(height int) (int64, bool) {
 }
 
 // qualityFactor is the share of its bit rate a video keeps at a quality level:
-// a made-up curve that falls as the level rises.
+// a made-up curve that falls with every level, from 1 at level 0 through 0.5
+// at the default 28 to about 0.09 at 51.
 func qualityFactor(level int) float64 {
-	return min(max(1.2-float64(level)/40, 0.1), 1.0)
+	return 1 - float64(level)/56
 }
 
 // reencodedTrack predicts the video track t after a re-encode with e. In a

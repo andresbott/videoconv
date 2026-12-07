@@ -493,6 +493,22 @@ func TestReencodedPrediction(t *testing.T) {
 	}
 }
 
+// TestQualityFactorFalls checks the mock curve keeps the whole bit rate at
+// level 0, half at the default 28, and falls with every level up to 51.
+func TestQualityFactorFalls(t *testing.T) {
+	if f := qualityFactor(0); f != 1 {
+		t.Errorf("level 0: factor %v, want 1", f)
+	}
+	if f := qualityFactor(28); f != 0.5 {
+		t.Errorf("level 28: factor %v, want 0.5", f)
+	}
+	for level := 1; level <= 51; level++ {
+		if prev, f := qualityFactor(level-1), qualityFactor(level); f >= prev || f <= 0 {
+			t.Errorf("level %d: factor %v, level %d: %v; want a positive factor below the previous", level-1, prev, level, f)
+		}
+	}
+}
+
 // TestReencodeReadsDefaultsAndJSONNumbers reads the settings as JSON decodes
 // them (float64) and as Go defaults hold them (int).
 func TestReencodeReadsDefaultsAndJSONNumbers(t *testing.T) {
