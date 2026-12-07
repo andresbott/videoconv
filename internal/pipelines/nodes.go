@@ -319,26 +319,27 @@ func wholeNumber(name, label string, lo, hi float64, def int, mode, help string)
 
 // reencoder is what a Re-encode node type varies by codec: its id and label,
 // the codec it encodes to and that codec's name as users know it (H.265), the
-// software encoder (libx265), the label of the NVENC encoder option, the
-// default bitrates in kbps (by height: below 720p, 720p–1079p, 1080p and up;
-// fixed), the default quality level, and the profile setting (bit depth for
-// AV1), a select read into encodeSettings.Profile.
+// software encoder's name as shown in the Encoder option (SVT-AV1; a display
+// name, not the ffmpeg encoder libsvtav1), the label of the NVENC encoder
+// option, the default bitrates in kbps (by height: below 720p, 720p–1079p,
+// 1080p and up; fixed), the default quality level, and the profile setting
+// (bit depth for AV1), a select read into encodeSettings.Profile.
 type reencoder struct {
-	id, label    string
-	codec        videoCodec
-	codecLabel   string
-	software     string
-	nvenc        string
-	byHeight     [3]int
-	fixed        int
-	qualityLevel int
-	profile      fg.Setting
+	id, label     string
+	codec         videoCodec
+	codecLabel    string
+	softwareLabel string
+	nvenc         string
+	byHeight      [3]int
+	fixed         int
+	qualityLevel  int
+	profile       fg.Setting
 }
 
 // reencodeH265 is the Re-encode H.265 node; its id predates the other codecs.
 func reencodeH265() reencoder {
 	return reencoder{
-		id: "mock.reencode", label: "Re-encode H.265", codec: codecHEVC, codecLabel: "H.265", software: "libx265",
+		id: "mock.reencode", label: "Re-encode H.265", codec: codecHEVC, codecLabel: "H.265", softwareLabel: "libx265",
 		nvenc: "NVENC", byHeight: [3]int{1500, 1900, 2200}, fixed: 2000, qualityLevel: 28,
 		profile: fg.Setting{Name: "h265Profile", Label: "H.265 profile", Kind: fg.KindSelect,
 			Options:      []string{"auto", "main", "main10"},
@@ -351,7 +352,7 @@ func reencodeH265() reencoder {
 // cannot encode 10-bit and High 10 plays on almost no hardware decoder.
 func reencodeH264() reencoder {
 	return reencoder{
-		id: "mock.reencode_h264", label: "Re-encode H.264", codec: codecH264, codecLabel: "H.264", software: "libx264",
+		id: "mock.reencode_h264", label: "Re-encode H.264", codec: codecH264, codecLabel: "H.264", softwareLabel: "libx264",
 		nvenc: "NVENC", byHeight: [3]int{2200, 2800, 3300}, fixed: 3000, qualityLevel: 23,
 		profile: fg.Setting{Name: "h264Profile", Label: "H.264 profile", Kind: fg.KindSelect,
 			Options: []string{"auto", "baseline", "main", "high"},
@@ -367,7 +368,7 @@ func reencodeH264() reencoder {
 // its levels go to 63, its default 35 being SVT-AV1's own.
 func reencodeAV1() reencoder {
 	return reencoder{
-		id: "mock.reencode_av1", label: "Re-encode AV1", codec: codecAV1, codecLabel: "AV1", software: "SVT-AV1",
+		id: "mock.reencode_av1", label: "Re-encode AV1", codec: codecAV1, codecLabel: "AV1", softwareLabel: "SVT-AV1",
 		nvenc: "NVENC (RTX 40 and newer)", byHeight: [3]int{1000, 1300, 1500}, fixed: 1400, qualityLevel: 35,
 		profile: fg.Setting{Name: "bitDepth", Label: "Bit depth", Kind: fg.KindSelect,
 			Options:      []string{"auto", "8bit", "10bit"},
@@ -394,7 +395,7 @@ func reencode(r reencoder) NodeType {
 		Outputs: []fg.Port{{Name: "out", Label: "Video", Type: streamVideo, Stream: true}},
 		Settings: []fg.Setting{
 			{Name: "encoder", Label: "Encoder", Kind: fg.KindSelect, Options: []string{"software", "vaapi", "nvenc"},
-				OptionLabels: map[string]string{"software": "Software (" + r.software + ")", "vaapi": "VAAPI", "nvenc": r.nvenc},
+				OptionLabels: map[string]string{"software": "Software (" + r.softwareLabel + ")", "vaapi": "VAAPI", "nvenc": r.nvenc},
 				Default:      "vaapi"},
 			{Name: "qualityMode", Label: "Quality mode", Kind: fg.KindSelect,
 				Options: []string{modeBitrateByHeight, modeFixedBitrate, modeQualityLevel},
