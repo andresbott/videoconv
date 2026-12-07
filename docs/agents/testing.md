@@ -25,7 +25,8 @@ See [architecture.md](architecture.md) for the tiers the layers follow.
 - **License check**: `go-licence-detector` against `zarf/allowedLicenses.json`, indirect dependencies included. A new
   dependency with a license outside the list fails; ask before widening the list.
 - **Lint**: `standard` linters plus `nolintlint`, `gocyclo` (15), `gocognit` (15), `nestif` (6) and `gosec`;
-  complexity linters are skipped in `_test.go`. A `//nolint` must name the linter and explain itself — fix the code
+  complexity linters are skipped in `_test.go`. The `gofmt` formatter is enabled, so a file `gofmt` would change
+  fails `make lint` (fix it with `gofmt -w`). A `//nolint` must name the linter and explain itself — fix the code
   instead when you can.
 
 ## Temporary exclusions: the media packages

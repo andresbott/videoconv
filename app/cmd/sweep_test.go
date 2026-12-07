@@ -76,7 +76,9 @@ type fakeScheduled struct {
 	deleted   []string
 }
 
-func (f *fakeScheduled) ScheduledPipelines(context.Context) ([]string, error) { return f.ids, f.listErr }
+func (f *fakeScheduled) ScheduledPipelines(context.Context) ([]string, error) {
+	return f.ids, f.listErr
+}
 
 func (f *fakeScheduled) DeletePipelineSchedules(_ context.Context, id string) error {
 	f.deleted = append(f.deleted, id)

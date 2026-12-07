@@ -291,7 +291,7 @@ func TestPipelinePreviews(t *testing.T) {
 	}
 }
 
-const scheduleJSON =`{"id":"s1","cron":"0 0 3 * * *","enabled":true,"nextRunAt":"2026-01-03T03:00:00Z",` +
+const scheduleJSON = `{"id":"s1","cron":"0 0 3 * * *","enabled":true,"nextRunAt":"2026-01-03T03:00:00Z",` +
 	`"createdAt":"2026-01-02T03:04:05Z","updatedAt":"2026-01-02T03:04:05Z"}`
 
 func TestPipelineSchedules(t *testing.T) {
