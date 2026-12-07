@@ -332,6 +332,77 @@ export const nodeTypes: NodeType[] = [
         ]
     },
     {
+        id: 'mock.if',
+        label: 'If',
+        category: 'Flow',
+        role: 'transform',
+        inputs: [fileIn],
+        outputs: [
+            { ...stream('file', 'Then'), name: 'then' },
+            { ...stream('file', 'Else'), name: 'else' }
+        ],
+        settings: [
+            {
+                name: 'measure',
+                label: 'Measure',
+                kind: 'select',
+                options: ['video_bitrate', 'file_bitrate', 'height', 'width'],
+                optionLabels: {
+                    video_bitrate: 'Video bitrate (kbps)',
+                    file_bitrate: 'File bitrate (kbps)',
+                    height: 'Height (px)',
+                    width: 'Width (px)'
+                },
+                help: "Read from the first video track that is not cover art. An unknown bitrate is estimated from the file's.",
+                default: 'height',
+                required: true
+            },
+            {
+                name: 'operator',
+                label: 'Operator',
+                kind: 'select',
+                options: ['gt', 'ge', 'lt', 'le'],
+                optionLabels: {
+                    gt: 'greater than (>)',
+                    ge: 'at least (≥)',
+                    lt: 'less than (<)',
+                    le: 'at most (≤)'
+                },
+                default: 'gt',
+                required: true
+            },
+            {
+                name: 'value',
+                label: 'Value',
+                kind: 'number',
+                min: 0,
+                help: "In the measure's unit. A file that passes the test goes to Then, any other to Else.",
+                default: 1080,
+                required: true
+            }
+        ]
+    },
+    {
+        id: 'mock.merge',
+        label: 'Merge',
+        category: 'Flow',
+        role: 'transform',
+        inputs: [{ ...stream('video', 'In', { typeFrom: 'type' }), name: 'in' }],
+        outputs: [{ ...stream('video', 'Out', { typeFrom: 'type' }), name: 'out' }],
+        settings: [
+            {
+                name: 'type',
+                label: 'Type',
+                kind: 'select',
+                options: ['video', 'audio', 'subtitle'],
+                optionLabels: { video: 'Video', audio: 'Audio', subtitle: 'Subtitle' },
+                help: 'The type of stream it joins: wire the branches of an If into it, then it into one Container input.',
+                default: 'video',
+                required: true
+            }
+        ]
+    },
+    {
         id: 'mock.save_folder',
         label: 'Save to folder',
         category: 'Outputs',
