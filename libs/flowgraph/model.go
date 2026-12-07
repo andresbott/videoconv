@@ -88,8 +88,16 @@ type Setting struct {
 	Name, Label string
 	Kind        SettingKind
 	Options     []string // KindSelect and KindMultiSelect only
-	Default     any
-	Required    bool
+	// OptionLabels maps an option to the text the editor shows for it;
+	// KindSelect only. An option without a label shows as itself. The stored
+	// value is always the option, never its label. The registry refuses a
+	// label for a value that is not an option, a blank label, and two options
+	// that would show the same text.
+	OptionLabels map[string]string
+	// Help is a short text the editor shows under the setting's field; "" is none.
+	Help     string
+	Default  any
+	Required bool
 	// Min and Max bound a KindNumber value, both inclusive; nil is no bound.
 	Min, Max *float64
 	// Integer makes a KindNumber value a whole number.

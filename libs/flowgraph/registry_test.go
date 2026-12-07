@@ -271,14 +271,15 @@ func TestRegistryPropertyType(t *testing.T) {
 
 func ptr(f float64) *float64 { return &f }
 
-// ruleSettings returns a select "mode" (x, y; default x) and a number "n"
-// (1 to 10, whole, default 5) shown only while mode is x; required sets n's
-// Required.
+// ruleSettings returns a select "mode" (x, y; default x; only x labelled) and
+// a number "n" (1 to 10, whole, default 5, with a help text) shown only while
+// mode is x; required sets n's Required.
 func ruleSettings(required bool) []Setting {
 	return []Setting{
-		{Name: "mode", Kind: KindSelect, Options: []string{"x", "y"}, Default: "x"},
+		{Name: "mode", Kind: KindSelect, Options: []string{"x", "y"}, OptionLabels: map[string]string{"x": "Mode X"},
+			Default: "x"},
 		{Name: "n", Kind: KindNumber, Min: ptr(1), Max: ptr(10), Integer: true, Default: 5, Required: required,
-			ShowWhen: &ShowWhen{Setting: "mode", Values: []string{"x"}}},
+			ShowWhen: &ShowWhen{Setting: "mode", Values: []string{"x"}}, Help: "From 1 to 10."},
 	}
 }
 
@@ -325,6 +326,19 @@ func TestRegistryRejectsBadSettingRules(t *testing.T) {
 			[]Port{{Name: "a", Type: "number", Optional: true}}, "an optional input shadows it"},
 		"showWhen on shadowed controller": {[]Setting{sel("m", "x"), {Name: "a", Kind: KindNumber, ShowWhen: when("m", "x")}},
 			[]Port{{Name: "m", Type: "text", Optional: true}}, `show-when names "m", which an optional input shadows`},
+		"labels on text": {[]Setting{{Name: "a", Kind: KindText, OptionLabels: map[string]string{"x": "X"}}}, nil,
+			"option labels apply only to a select setting, not text"},
+		"labels on multiSelect": {[]Setting{{Name: "a", Kind: KindMultiSelect, Options: []string{"x"},
+			OptionLabels: map[string]string{"x": "X"}}}, nil,
+			"option labels apply only to a select setting, not multiSelect"},
+		"label for a non-option": {[]Setting{{Name: "a", Kind: KindSelect, Options: []string{"x"},
+			OptionLabels: map[string]string{"y": "Y"}}}, nil, `option label for "y", which is not an option`},
+		"blank label": {[]Setting{{Name: "a", Kind: KindSelect, Options: []string{"x"},
+			OptionLabels: map[string]string{"x": " "}}}, nil, `option "x" has a blank label`},
+		"two labels alike": {[]Setting{{Name: "a", Kind: KindSelect, Options: []string{"x", "y"},
+			OptionLabels: map[string]string{"x": "Same", "y": "Same"}}}, nil, `options "x" and "y" both show as "Same"`},
+		"label like an unlabelled option": {[]Setting{{Name: "a", Kind: KindSelect, Options: []string{"x", "y"},
+			OptionLabels: map[string]string{"x": "y"}}}, nil, `options "x" and "y" both show as "y"`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

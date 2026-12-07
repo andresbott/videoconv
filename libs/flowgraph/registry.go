@@ -3,6 +3,7 @@ package flowgraph
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -204,6 +205,41 @@ func checkSettings[T any](t NodeType[T]) error {
 		if err := checkShowWhen(t, s); err != nil {
 			return fmt.Errorf("setting %q: %w", s.Name, err)
 		}
+		if err := checkOptionLabels(s); err != nil {
+			return fmt.Errorf("setting %q: %w", s.Name, err)
+		}
+	}
+	return nil
+}
+
+// checkOptionLabels refuses labels on a setting that is not a select, a label
+// for a value that is not an option, a blank label, and two options that
+// would show the same text (an option without a label shows as itself).
+func checkOptionLabels(s Setting) error {
+	if len(s.OptionLabels) == 0 {
+		return nil
+	}
+	if s.Kind != KindSelect {
+		return fmt.Errorf("option labels apply only to a select setting, not %s", s.Kind)
+	}
+	for _, o := range slices.Sorted(maps.Keys(s.OptionLabels)) {
+		if !slices.Contains(s.Options, o) {
+			return fmt.Errorf("option label for %q, which is not an option", o)
+		}
+		if strings.TrimSpace(s.OptionLabels[o]) == "" {
+			return fmt.Errorf("option %q has a blank label", o)
+		}
+	}
+	shownBy := make(map[string]string, len(s.Options))
+	for _, o := range s.Options {
+		shown := o
+		if l, ok := s.OptionLabels[o]; ok {
+			shown = l
+		}
+		if prev, ok := shownBy[shown]; ok {
+			return fmt.Errorf("options %q and %q both show as %q", prev, o, shown)
+		}
+		shownBy[shown] = o
 	}
 	return nil
 }
