@@ -5,7 +5,8 @@ import type { NodePort, NodeType } from '@/lib/api/types'
 import { displayValue, inputHandles, nodeTitle, outputsOf, type FlowNode } from '@/lib/pipelines'
 
 // One node on the canvas: a handle per port, coloured by the port's type (a
-// property's by the type it is set to), a repeatable input as its wired
+// property's by the type it is set to, a port with typeFrom by the setting it
+// names, such as a Merge's Type), a repeatable input as its wired
 // instances plus one free one (inputHandles), and the value of each value input
 // nothing is wired into, read only (an optional input has none: unwired, the
 // node's setting of the same name applies). An error output, where the node
@@ -23,7 +24,9 @@ const props = defineProps<{
 }>()
 
 const title = computed(() => nodeTitle(props.nodeType, props.data.settings, props.data.nodeType))
-const inputs = computed(() => (props.nodeType ? inputHandles(props.nodeType, props.wired) : []))
+const inputs = computed(() =>
+    props.nodeType ? inputHandles(props.nodeType, props.wired, props.data.settings) : []
+)
 const outputs = computed(() =>
     props.nodeType ? outputsOf(props.nodeType, props.data.settings) : []
 )

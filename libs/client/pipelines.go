@@ -231,6 +231,11 @@ type NodePort struct {
 	// as instances named <Name>_<n> (n a whole number from 1, no leading
 	// zero), each of the group's type and taking at most one wire.
 	Repeat bool `json:"repeat"`
+	// TypeFrom is set only on a stream port typed by a setting: the name of a
+	// select setting of the node type whose value, for each node, is the
+	// port's type (its default when the stored value is not an option). Type
+	// is the port's type with that default.
+	TypeFrom string `json:"typeFrom,omitempty"`
 }
 
 // NodeSetting describes a setting of a node type.

@@ -151,7 +151,11 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   `flowgraph.IsJoin`, `NodeType.Combine`): a repeatable stream input `p` stands for the inputs `p_1`, `p_2`, … (a
   whole number ≥ 1 without a leading zero, `flowgraph.InstanceGroup`), each of the group's type and taking one wire;
   the group needs a wired instance unless it is `Optional`. A transform with a repeatable input, or more than one
-  stream input, is a join and sets `Combine` instead of `Process`; the registry refuses anything else. A join's plain
+  stream input, is a join and sets `Combine` instead of `Process`; the registry refuses anything else. The one
+  exception is a fan-in group (`flowgraph.Port.FanIn`, 2026-12-07, the Merge node's input): its instances take one
+  wire each and the editor draws them like a join's, but the node is no join. It sets `Process` and handles each
+  item that arrives on any instance on its own, so an instance that gets no item fails nothing. A fan-in group must
+  be the node's only stream input, and only a repeatable stream input can be one. A join's plain
   stream input takes one wire too (each further wire is a problem, `input "p" has more than one wire`); any other
   node's stream input takes several (a fan-in). Every source that reaches one of a join's wired inputs must reach
   all of them (else `inputs come from different sources`), so several sources may feed one join and each source item
@@ -167,6 +171,17 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   save node and broken ones through a join. A wired input with no item while another input got one is an unhandled
   failure (`input "p_1" got no item`), unless the source item already failed, handled or not (the earlier failure
   explains it). A done context stops the joins before the next call.
+- **A port may take its type from a select setting** (2026-12-07, `flowgraph.Port.TypeFrom`, `flowgraph.PortType`):
+  a stream port with `TypeFrom` has as its type the node's stored value of that setting when it is one of the
+  setting's options, else the setting's default; `Port.Type` must equal that default, so code that ignores
+  `TypeFrom` still sees a sensible type, and a repeatable input's instances share the rule. The registry refuses
+  `TypeFrom` on a value port (so a property's value output keeps its own rule) and a named setting that is missing,
+  is not a select, has no default, has a show-when rule or is shadowed by an optional input. The validator resolves
+  both ends of every edge with the nodes' settings before the exact type match, so a wire a Type change breaks is the
+  usual edge problem (`cannot connect video to audio`), and an invalid value is the select's own setting problem
+  while the ports take the default. The runner needs nothing: it does not check types. The engine knows no type
+  names; the catalogue's option values are the types (the Merge node's `type`). The Property node keeps its own
+  `type` setting rule (`propertyType`): a property node's output uses that rule only, never this one.
 - **Load folder probes through `pipelines.Prober`** (2026-12-07): the interface is declared in `internal/pipelines`
   and returns the module's own `Media`; `FFProber` maps `libs/ffprobe`'s output onto it (`media.go`: which streams
   are tracks, what "has video" means), and `app/cmd` passes it in through `pipelines.Cfg.Prober`, so pipeline tests

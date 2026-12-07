@@ -278,6 +278,7 @@ describe('Pipeline editor', () => {
             'Properties',
             'Sources',
             'Video',
+            'Flow',
             'Outputs'
         ])
         expect(groups[0]!.text()).toContain('Property')
@@ -286,8 +287,10 @@ describe('Pipeline editor', () => {
         expect(groups[2]!.text()).toContain('Re-encode H.264')
         expect(groups[2]!.text()).toContain('Re-encode AV1')
         expect(groups[2]!.text()).toContain('Container')
-        expect(groups[3]!.text()).toContain('Save to folder')
-        expect(w.findAll('[data-test^="palette-item-"]')).toHaveLength(7)
+        expect(groups[3]!.text()).toContain('If')
+        expect(groups[3]!.text()).toContain('Merge')
+        expect(groups[4]!.text()).toContain('Save to folder')
+        expect(w.findAll('[data-test^="palette-item-"]')).toHaveLength(9)
     })
 
     it('loads the pipeline into the header and the canvas', async () => {
@@ -411,6 +414,33 @@ describe('Pipeline editor', () => {
                 ['target:subtitle_1', 'Subtitle 1']
             ])
             expect(flowView.updateNodeInternals).toHaveBeenCalledWith(['h-mp4'])
+        })
+
+        it('shows a free Merge In 2 once In 1 is wired, as for a Container', async () => {
+            const g = userExample()
+            g.nodes.push({
+                id: 'merge',
+                type: 'mock.merge',
+                position: { x: 500, y: 0 },
+                settings: { type: 'video' },
+                inputs: {}
+            })
+            vi.mocked(api.getPipeline).mockResolvedValue(pipeline({ graph: g }))
+            const w = await mountEditor()
+            expect(inputsOf(w, 'merge')).toEqual([['target:in_1', 'In 1']])
+
+            w.findComponent({ name: 'VueFlow' }).vm.$emit('connect', {
+                source: 'high',
+                sourceHandle: 'out',
+                target: 'merge',
+                targetHandle: 'in_1'
+            })
+            await flushPromises()
+
+            expect(inputsOf(w, 'merge')).toEqual([
+                ['target:in_1', 'In 1'],
+                ['target:in_2', 'In 2']
+            ])
         })
 
         it('relabels the numbered inputs by position when a middle wire is removed, as a reload shows them', async () => {
@@ -628,6 +658,45 @@ describe('Pipeline editor', () => {
             await flushPromises()
             expect(canvasEdge(w, 'e1')).toBeUndefined()
             expect(canvasEdge(w, 'e2')).toBeDefined()
+        })
+
+        it('drops the wires a Merge’s type change breaks', async () => {
+            const g = userExample()
+            g.nodes.push({
+                id: 'merge',
+                type: 'mock.merge',
+                position: { x: 500, y: 0 },
+                settings: { type: 'video' },
+                inputs: {}
+            })
+            g.edges.push(
+                {
+                    id: 'mh',
+                    from: { node: 'high', port: 'out' },
+                    to: { node: 'merge', port: 'in_1' }
+                },
+                {
+                    id: 'ml',
+                    from: { node: 'low', port: 'out' },
+                    to: { node: 'merge', port: 'in_2' }
+                }
+            )
+            vi.mocked(api.getPipeline).mockResolvedValue(pipeline({ graph: g }))
+            const w = await mountEditor()
+            expect(canvasEdge(w, 'mh')).toBeDefined()
+            w.findComponent({ name: 'VueFlow' }).vm.$emit('node-double-click', {
+                node: { id: 'merge' }
+            })
+            await flushPromises()
+            w.findAllComponents(Select)
+                .find((s) => s.props('inputId') === 'setting-type')!
+                .vm.$emit('update:modelValue', 'audio')
+            await flushPromises()
+            clickIn('[data-test="node-edit-apply"]')
+            await flushPromises()
+            expect(canvasEdge(w, 'mh')).toBeUndefined()
+            expect(canvasEdge(w, 'ml')).toBeUndefined()
+            expect(canvasEdge(w, 'e4')).toBeDefined()
         })
     })
 

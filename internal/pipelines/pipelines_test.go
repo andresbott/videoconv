@@ -256,7 +256,7 @@ func TestUpdateKeepsOwnName(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Description != "new" || len(got.Graph.Nodes) != 11 || !got.Valid {
+		if got.Description != "new" || len(got.Graph.Nodes) != len(userExample().Nodes) || !got.Valid {
 			t.Errorf("got %+v", got)
 		}
 		if !got.CreatedAt.Equal(p.CreatedAt) || !got.UpdatedAt.Equal(c.t.UTC().Truncate(time.Microsecond)) {

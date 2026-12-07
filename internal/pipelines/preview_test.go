@@ -67,13 +67,21 @@ func TestPreviewStoresResult(t *testing.T) {
 			t.Errorf("input = %+v", in)
 		}
 		out := pv.Outputs[0]
-		// The Container holds only the re-encoded video, as nothing feeds it audio.
+		// The Container holds the re-encoded video, then the source's two audio
+		// tracks in AAC, renumbered.
 		hevc := mustReencode(t, src, codecHEVC, encodeSettings{Mode: modeFixedBitrate, Bitrate: 5000}).Tracks[0]
+		aac := src.audioEncoded(audioAAC(), audioSettings{Channels: "keep", Mono: 96, Stereo: 160, Surround: 384})
+		want := []Track{hevc, aac.Tracks[1], aac.Tracks[2]}
+		const rate = 5_000_000 + 160_000 + 384_000
 		// The store keeps only the track fields a preview shows: no profile or pixel format.
 		if out.Path != "/out/movie.high.mp4" || out.Source != movie || out.Media.Container != "mp4" ||
-			len(out.Media.Tracks) != 1 || out.Media.Tracks[0] != toTrackJSON(hevc).track() ||
-			out.Media.BitRate != 5_000_000 || out.Media.SizeBytes != int64(5_000_000*src.DurationSec/8) {
+			len(out.Media.Tracks) != 3 || out.Media.BitRate != rate || out.Media.SizeBytes != int64(rate*src.DurationSec/8) {
 			t.Errorf("output = %+v", out)
+		}
+		for i := range min(len(want), len(out.Media.Tracks)) {
+			if out.Media.Tracks[i] != toTrackJSON(want[i]).track() {
+				t.Errorf("track %d = %+v, want %+v", i, out.Media.Tracks[i], toTrackJSON(want[i]).track())
+			}
 		}
 	})
 }

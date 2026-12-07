@@ -68,14 +68,28 @@ type Port struct {
 	// of the group's type and taking at most one wire. "p" itself is not an
 	// input. The group needs a wired instance unless it is Optional. Only a
 	// transform's stream input can repeat, and such a transform is a join (see
-	// IsJoin and NodeType.Combine). No other input may be named like one of
-	// the group's instances.
+	// IsJoin and NodeType.Combine) unless the group is a FanIn. No other input
+	// may be named like one of the group's instances.
 	Repeat bool
+	// FanIn makes a repeatable stream input one fan-in drawn as instances: each
+	// instance still takes one wire, but the node is no join. It sets Process,
+	// and each item that arrives on any instance is processed on its own, so an
+	// instance that gets no item fails nothing (the branches of a router may
+	// meet there). The group must be the node's only stream input.
+	FanIn bool
 	// Error marks an error output and is only allowed on a stream output. A
 	// node sends the items it fails there; while the port has a wire, such a
 	// failure is handled and the item continues on it. The validator does not
 	// require a wire on an error output.
 	Error bool
+	// TypeFrom names a KindSelect setting of the same node type whose value is
+	// the port's type: the node's stored value when it is one of the setting's
+	// options, else the setting's Default. Type must equal that default, so
+	// code that ignores TypeFrom still sees a sensible type. Only a stream port
+	// may have it; the registry also refuses a setting that is missing, is not
+	// a select, has no default, has a ShowWhen or is shadowed by an optional
+	// input. A repeatable input's instances share it. See PortType.
+	TypeFrom string
 }
 
 // SettingKind is the kind of a node setting.

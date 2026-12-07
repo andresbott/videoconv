@@ -31,6 +31,9 @@ func (r *routeRig) registry(t *testing.T) *Registry[thing] {
 			Outputs: []Port{bad("bad"), stream("main", "x")}, Process: pick},
 		NodeType[thing]{ID: "two", Role: RoleTransform, Inputs: []Port{stream("in", "x")},
 			Outputs: []Port{stream("main", "x"), bad("bad1"), bad("bad2")}, Process: pick},
+		NodeType[thing]{ID: "merge", Role: RoleTransform, Outputs: []Port{stream("main", "x")},
+			Process: func(_ context.Context, _ NodeContext, it thing) (thing, string, error) { return it, "", nil },
+			Inputs:  []Port{{Name: "in", Type: "x", Stream: true, Repeat: true, FanIn: true}}},
 		NodeType[thing]{ID: "sink", Role: RoleSink, Inputs: []Port{stream("in", "x")},
 			Consume: func(_ context.Context, nc NodeContext, it thing) error {
 				r.sunk[nc.NodeID] = append(r.sunk[nc.NodeID], it.Name)
@@ -92,6 +95,30 @@ func TestRouteByNamedOutput(t *testing.T) {
 		t.Fatalf("rep = %+v, err = %v", rep, err)
 	}
 	if !slices.Equal(r.sunk["sinkA"], []string{"a"}) || !slices.Equal(r.sunk["sinkB"], []string{"b"}) {
+		t.Fatalf("sunk = %v", r.sunk)
+	}
+}
+
+// TestFanInGroupMergesBranches routes item a to pick.a and item b to pick.b,
+// both into instances of one fan-in group: each item passes the merge on its
+// own, and the instance that gets no item fails nothing, as no join waits.
+func TestFanInGroupMergesBranches(t *testing.T) {
+	r := newRouteRig("a", "b")
+	r.pick = func(it thing) (thing, string, error) { return it, it.Name, nil }
+	g := Graph{
+		Nodes: []Node{n("src", "src"), n("pick", "pick"), n("merge", "merge"), n("out", "sink")},
+		Edges: []Edge{e("e0", "src", "main", "pick", "in"), e("e1", "pick", "a", "merge", "in_1"),
+			e("e2", "pick", "b", "merge", "in_2"), e("e3", "merge", "main", "out", "in")},
+	}
+	reg := r.registry(t)
+	if ps := reg.Validate(g); len(ps) != 0 {
+		t.Fatalf("problems = %v", ps)
+	}
+	rep, err := reg.Run(context.Background(), g, nil, nil)
+	if err != nil || rep.Failed() {
+		t.Fatalf("rep = %+v, err = %v", rep, err)
+	}
+	if !slices.Equal(r.sunk["out"], []string{"a", "b"}) {
 		t.Fatalf("sunk = %v", r.sunk)
 	}
 }

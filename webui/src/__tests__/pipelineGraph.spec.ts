@@ -11,12 +11,14 @@ import {
     fromFlow,
     groupByCategory,
     inputHandles,
+    inputsOf,
     instancePort,
     newNode,
     nodeFields,
     nodeTitle,
     optionLabel,
     outputsOf,
+    portType,
     problemsByElement,
     propertiesOf,
     propertiesOfRunErrors,
@@ -541,6 +543,88 @@ describe('selectOptions', () => {
     })
 })
 
+describe('ports typed by a setting', () => {
+    const merge = typeOf('mock.merge')
+    // A Re-encode wired into a Merge of the given settings.
+    function graph(mergeSettings: Record<string, unknown>) {
+        return toFlow({
+            version: 1,
+            nodes: [
+                {
+                    id: 're',
+                    type: 'mock.reencode',
+                    position: { x: 0, y: 0 },
+                    settings: {},
+                    inputs: {}
+                },
+                {
+                    id: 'm',
+                    type: 'mock.merge',
+                    position: { x: 0, y: 0 },
+                    settings: mergeSettings,
+                    inputs: {}
+                }
+            ],
+            edges: [{ id: 'w', from: { node: 're', port: 'out' }, to: { node: 'm', port: 'in_1' } }]
+        })
+    }
+
+    it('resolves a port type from the setting, else its default', () => {
+        const p = merge.inputs[0]!
+        expect(portType(merge, { type: 'audio' }, p)).toBe('audio')
+        expect(portType(merge, {}, p)).toBe('video')
+        expect(portType(merge, { type: 'file' }, p)).toBe('video')
+        const plain = typeOf('mock.reencode').outputs[0]!
+        expect(portType(typeOf('mock.reencode'), { type: 'audio' }, plain)).toBe('video')
+    })
+
+    it('types the inputs, outputs and input handles of a node', () => {
+        expect(inputsOf(merge, { type: 'subtitle' }).map((p) => p.type)).toEqual(['subtitle'])
+        expect(outputsOf(merge, { type: 'subtitle' }).map((p) => p.type)).toEqual(['subtitle'])
+        expect(inputHandles(merge, [], { type: 'audio' })[0]!.port.type).toBe('audio')
+        // a type without typed ports keeps its own port lists
+        const re = typeOf('mock.reencode')
+        expect(inputsOf(re, {})).toBe(re.inputs)
+    })
+
+    it('draws the Merge input like a Container group: the wired ones, then a free one', () => {
+        const handles = inputHandles(merge, ['in_1', 'in_2'], { type: 'audio' })
+        expect(handles.map((h) => [h.name, h.label, h.port.type])).toEqual([
+            ['in_1', 'In 1', 'audio'],
+            ['in_2', 'In 2', 'audio'],
+            ['in_3', 'In 3', 'audio']
+        ])
+    })
+
+    it('takes one wire per Merge input', () => {
+        const { nodes, edges } = graph({ type: 'video' })
+        const into = (targetHandle: string) => ({
+            source: 're',
+            sourceHandle: 'out',
+            target: 'm',
+            targetHandle
+        })
+        expect(canConnect(nodeTypes, nodes, edges, into('in_1'))).toBe(false)
+        expect(canConnect(nodeTypes, nodes, edges, into('in_2'))).toBe(true)
+        expect(canConnect(nodeTypes, nodes, edges, into('in'))).toBe(false)
+    })
+
+    it('lets a wire into a Merge only while its type fits', () => {
+        const candidate = { source: 're', sourceHandle: 'out', target: 'm', targetHandle: 'in_1' }
+        const fits = graph({ type: 'video' })
+        expect(canConnect(nodeTypes, fits.nodes, [], candidate)).toBe(true)
+        const audio = graph({ type: 'audio' })
+        expect(canConnect(nodeTypes, audio.nodes, [], candidate)).toBe(false)
+    })
+
+    it('drops the wires of a Merge whose type changes', () => {
+        const { nodes, edges } = graph({ type: 'video' })
+        expect(fittingEdges(nodeTypes, nodes, edges)).toHaveLength(1)
+        nodes[1]!.data.settings = { type: 'audio' }
+        expect(fittingEdges(nodeTypes, nodes, edges)).toHaveLength(0)
+    })
+})
+
 describe('groupByCategory', () => {
     it('keeps the catalogue order of categories and types', () => {
         expect(
@@ -552,6 +636,7 @@ describe('groupByCategory', () => {
                 'Video',
                 ['mock.reencode', 'mock.reencode_h264', 'mock.reencode_av1', 'mock.container']
             ],
+            ['Flow', ['mock.if', 'mock.merge']],
             ['Outputs', ['mock.save_folder']]
         ])
     })

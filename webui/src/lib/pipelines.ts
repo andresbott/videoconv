@@ -171,9 +171,38 @@ export function propertyType(t: NodeType, settings: Record<string, unknown>): Va
     return isValueType(out) ? out : 'text'
 }
 
-/** A node's output ports, with a property's value port typed by its "type" setting. */
+/**
+ * The type of port p on a node of type t with the given settings, the
+ * server's flowgraph.PortType: p's own type, or, when p takes it from a
+ * select setting (typeFrom), the node's value of that setting when it is one
+ * of its options, else the setting's default.
+ */
+export function portType(t: NodeType, settings: Record<string, unknown>, p: NodePort): string {
+    if (!p.typeFrom) return p.type
+    const s = t.settings.find((x) => x.name === p.typeFrom)
+    if (!s) return p.type
+    const v = settings[s.name]
+    if (typeof v === 'string' && (s.options ?? []).includes(v)) return v
+    return typeof s.default === 'string' ? s.default : p.type
+}
+
+/** ports with each one typed by the node's settings (portType); ports itself when none takes its type from one. */
+function typedPorts(t: NodeType, settings: Record<string, unknown>, ports: NodePort[]): NodePort[] {
+    if (!ports.some((p) => p.typeFrom)) return ports
+    return ports.map((p) => (p.typeFrom ? { ...p, type: portType(t, settings, p) } : p))
+}
+
+/** A node's input ports, each typed by the node's settings (portType). */
+export function inputsOf(t: NodeType, settings: Record<string, unknown>): NodePort[] {
+    return typedPorts(t, settings, t.inputs)
+}
+
+/**
+ * A node's output ports, with a property's value port typed by its "type"
+ * setting and a port with typeFrom by that setting (portType).
+ */
 export function outputsOf(t: NodeType, settings: Record<string, unknown>): NodePort[] {
-    if (t.role !== 'property') return t.outputs
+    if (t.role !== 'property') return typedPorts(t, settings, t.outputs)
     const vt = propertyType(t, settings)
     return t.outputs.map((p) => (p.stream ? p : { ...p, type: vt }))
 }
@@ -284,14 +313,19 @@ export interface InputHandle {
 }
 
 /**
- * The input sockets of a node of type t whose wired inputs are `wired`, in
- * socket order: a plain input as it is; for a repeatable group, its wired
+ * The input sockets of a node of type t whose wired inputs are `wired` and
+ * whose settings are `settings` (which type a port with typeFrom), in socket
+ * order: a plain input as it is; for a repeatable group, its wired
  * instances by number, labelled by position ("Audio 1", "Audio 2"), then one
  * free instance numbered after the highest. Instance names never change, so a
  * removed middle wire leaves a gap in the numbers but not in the labels.
  */
-export function inputHandles(t: NodeType, wired: string[]): InputHandle[] {
-    return t.inputs.flatMap((p): InputHandle[] => {
+export function inputHandles(
+    t: NodeType,
+    wired: string[],
+    settings: Record<string, unknown> = {}
+): InputHandle[] {
+    return inputsOf(t, settings).flatMap((p): InputHandle[] => {
         if (!p.repeat) return [{ name: p.name, label: p.label, port: p }]
         const ns = new Set<number>()
         for (const w of wired) {
@@ -318,13 +352,15 @@ function portOf(
     const node = nodes.find((n) => n.id === nodeId)
     const t = node && types.find((x) => x.id === node.data.nodeType)
     if (!t) return undefined
-    if (side === 'inputs') return instancePort(t.inputs, port)
+    if (side === 'inputs') return instancePort(inputsOf(t, node.data.settings), port)
     return outputsOf(t, node.data.settings).find((p) => p.name === port)
 }
 
 /**
- * The edges whose ports still fit: after a property changes type, its wires
- * into inputs of another type are dropped, as the canvas would not draw them.
+ * The edges whose ports still fit: after a property changes type, or a node
+ * changes the setting its ports take their type from (a Merge's Type), its
+ * wires between ports of different types are dropped, as the canvas would not
+ * draw them.
  */
 export function fittingEdges<E extends FlowEdge>(
     types: NodeType[],

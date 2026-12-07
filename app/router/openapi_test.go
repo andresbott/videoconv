@@ -986,8 +986,8 @@ func TestPipelineContractDetails(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil {
 		t.Fatal(err)
 	}
-	if len(cat.Items) != 7 {
-		t.Errorf("catalogue: got %d node types, want 7", len(cat.Items))
+	if len(cat.Items) != 15 {
+		t.Errorf("catalogue: got %d node types, want 15", len(cat.Items))
 	}
 }
 
@@ -1533,6 +1533,7 @@ func TestNodeTypesRepeatableInputs(t *testing.T) {
 	// repeatable holds "<type id>.<input name>" of every repeatable input.
 	repeatable := map[string]bool{
 		"mock.container.video": true, "mock.container.audio": true, "mock.container.subtitle": true,
+		"mock.merge.in": true,
 	}
 	found := 0
 	for _, nt := range fetchNodeTypePorts(t) {
@@ -1553,6 +1554,33 @@ func TestNodeTypesRepeatableInputs(t *testing.T) {
 	}
 	if found != len(repeatable) {
 		t.Errorf("found %d of the %d repeatable inputs", found, len(repeatable))
+	}
+}
+
+// TestNodeTypesTypeFrom checks the catalogue sends typeFrom "type" on the
+// Merge node's in and out ports and leaves it out on every other port, and
+// that the answer matches the spec.
+func TestNodeTypesTypeFrom(t *testing.T) {
+	// typed holds "<type id>.<in|out>.<port name>" of every port typed by a setting.
+	typed := map[string]bool{"mock.merge.in.in": true, "mock.merge.out.out": true}
+	found := 0
+	for _, nt := range fetchNodeTypePorts(t) {
+		for side, ports := range map[string][]map[string]any{"in": nt.Inputs, "out": nt.Outputs} {
+			for _, p := range ports {
+				v, ok := p["typeFrom"]
+				if typed[fmt.Sprintf("%s.%s.%v", nt.ID, side, p["name"])] {
+					found++
+					if v != "type" {
+						t.Errorf("%s %s port %v: got typeFrom %v, want type", nt.ID, side, p["name"], v)
+					}
+				} else if ok {
+					t.Errorf("%s %s port %v: got typeFrom %v, want none", nt.ID, side, p["name"], v)
+				}
+			}
+		}
+	}
+	if found != len(typed) {
+		t.Errorf("found %d of the %d typed ports", found, len(typed))
 	}
 }
 

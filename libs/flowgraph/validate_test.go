@@ -949,3 +949,96 @@ func TestValidateRepeatableInputShadowsNoSetting(t *testing.T) {
 		t.Fatalf("got %v, want it to contain %v", got, want)
 	}
 }
+
+// typeFromRegistry returns a source "src" with an output "x" of type a, the
+// type "merge" (see mergeType) and a sink "sinkB" with an input "in" of type b.
+func typeFromRegistry(t *testing.T) *Registry[items] {
+	t.Helper()
+	r, err := NewRegistry(
+		NodeType[items]{ID: "src", Role: RoleSource, Emit: emit, Outputs: []Port{stream("x", "a")}},
+		mergeType(),
+		NodeType[items]{ID: "sinkB", Role: RoleSink, Consume: consume, Inputs: []Port{stream("in", "b")}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// typeFromChain returns src → merge → sinkB with the merge's "kind" setting
+// set to kind (left out when nil).
+func typeFromChain(kind any) Graph {
+	settings := map[string]any{}
+	if kind != nil {
+		settings["kind"] = kind
+	}
+	return Graph{
+		Nodes: []Node{n("s", "src"), nodeWith("m", "merge", settings, nil), n("k", "sinkB")},
+		Edges: []Edge{e("e0", "s", "x", "m", "in"), e("e1", "m", "out", "k", "in")},
+	}
+}
+
+// edgeProblems returns the problems of ps on an edge; a broken edge also
+// leaves its ports unwired, which the tests below do not look at.
+func edgeProblems(ps []Problem) []Problem {
+	var out []Problem
+	for _, p := range ps {
+		if strings.HasPrefix(p.Pointer, "/edges/") {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func TestTypeFromFollowsSetting(t *testing.T) {
+	cases := []struct {
+		kind string
+		want []Problem
+	}{
+		{"b", []Problem{{Pointer: "/edges/0", Msg: "cannot connect a to b"}}},
+		{"a", []Problem{{Pointer: "/edges/1", Msg: "cannot connect a to b"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.kind, func(t *testing.T) {
+			if ps := edgeProblems(typeFromRegistry(t).Validate(typeFromChain(tc.kind))); !reflect.DeepEqual(ps, tc.want) {
+				t.Fatalf("got %v, want %v", ps, tc.want)
+			}
+		})
+	}
+}
+
+func TestTypeFromInvalidValueUsesDefault(t *testing.T) {
+	ps := typeFromRegistry(t).Validate(typeFromChain("file"))
+	if !slices.Contains(pointers(ps), "/nodes/1/settings/kind") {
+		t.Errorf("got %v, want a problem on /nodes/1/settings/kind", ps)
+	}
+	// The ports take the default type a: src → merge fits, merge → sinkB does not.
+	want := []Problem{{Pointer: "/edges/1", Msg: "cannot connect a to b"}}
+	if got := edgeProblems(ps); !reflect.DeepEqual(got, want) {
+		t.Fatalf("edge problems %v, want %v", got, want)
+	}
+}
+
+func TestPortType(t *testing.T) {
+	m := mergeType()
+	in := m.Inputs[0]
+	cases := []struct {
+		name     string
+		settings map[string]any
+		p        Port
+		want     string
+	}{
+		{"no typeFrom", map[string]any{"kind": "b"}, stream("in", "z"), "z"},
+		{"stored option", map[string]any{"kind": "b"}, in, "b"},
+		{"unknown value", map[string]any{"kind": "file"}, in, "a"},
+		{"not a string", map[string]any{"kind": 3}, in, "a"},
+		{"missing value", nil, in, "a"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := PortType(m, Node{Type: "merge", Settings: tc.settings}, tc.p); got != tc.want {
+				t.Fatalf("PortType = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
