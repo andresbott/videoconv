@@ -285,44 +285,59 @@ func ruleSettings(required bool) []Setting {
 func TestRegistryRejectsBadSettingRules(t *testing.T) {
 	sel := func(name string, opts ...string) Setting { return Setting{Name: name, Kind: KindSelect, Options: opts} }
 	when := func(setting string, values ...string) *ShowWhen { return &ShowWhen{Setting: setting, Values: values} }
+	// Every case breaks a rule of setting "a"; reason is what the error says
+	// is wrong with it.
 	cases := map[string]struct {
 		settings []Setting
 		inputs   []Port
-		want     string
+		reason   string
 	}{
-		"min on text": {[]Setting{{Name: "a", Kind: KindText, Min: ptr(1)}}, nil, `setting "a"`},
-		"max on bool": {[]Setting{{Name: "a", Kind: KindBool, Max: ptr(1)}}, nil, `setting "a"`},
+		"min on text": {[]Setting{{Name: "a", Kind: KindText, Min: ptr(1)}}, nil,
+			"apply only to a number setting, not text"},
+		"max on bool": {[]Setting{{Name: "a", Kind: KindBool, Max: ptr(1)}}, nil,
+			"apply only to a number setting, not bool"},
 		"integer on select": {[]Setting{{Name: "a", Kind: KindSelect, Options: []string{"x"}, Integer: true}}, nil,
-			`setting "a"`},
-		"min above max":        {[]Setting{{Name: "a", Kind: KindNumber, Min: ptr(5), Max: ptr(1)}}, nil, `setting "a"`},
-		"default out of range": {[]Setting{{Name: "a", Kind: KindNumber, Max: ptr(10), Default: 11}}, nil, `setting "a"`},
-		"default below min":    {[]Setting{{Name: "a", Kind: KindNumber, Min: ptr(1), Default: 0.5}}, nil, `setting "a"`},
+			"apply only to a number setting, not select"},
+		"min above max": {[]Setting{{Name: "a", Kind: KindNumber, Min: ptr(5), Max: ptr(1)}}, nil,
+			"min 5 is above max 1"},
+		"default out of range": {[]Setting{{Name: "a", Kind: KindNumber, Max: ptr(10), Default: 11}}, nil,
+			"default: must be at most 10, got 11"},
+		"default below min": {[]Setting{{Name: "a", Kind: KindNumber, Min: ptr(1), Default: 0.5}}, nil,
+			"default: must be at least 1, got 0.5"},
 		"fractional default on integer": {[]Setting{{Name: "a", Kind: KindNumber, Integer: true, Default: 1.5}}, nil,
-			`setting "a"`},
-		"default not a number":     {[]Setting{{Name: "a", Kind: KindNumber, Default: "5"}}, nil, `setting "a"`},
-		"showWhen missing setting": {[]Setting{{Name: "a", Kind: KindText, ShowWhen: when("nope", "x")}}, nil, `setting "a"`},
+			"default: must be a whole number, got 1.5"},
+		"default not a number": {[]Setting{{Name: "a", Kind: KindNumber, Default: "5"}}, nil,
+			"default: expected a number"},
+		"showWhen missing setting": {[]Setting{{Name: "a", Kind: KindText, ShowWhen: when("nope", "x")}}, nil,
+			`show-when names "nope", which is not a setting of the type`},
 		"showWhen on non-select": {[]Setting{{Name: "m", Kind: KindText}, {Name: "a", Kind: KindText, ShowWhen: when("m", "x")}},
-			nil, `setting "a"`},
+			nil, `show-when names "m", a text setting, not a select`},
 		"showWhen on itself": {[]Setting{{Name: "a", Kind: KindSelect, Options: []string{"x"}, ShowWhen: when("a", "x")}},
-			nil, `setting "a"`},
+			nil, "show-when names the setting itself"},
 		"showWhen without values": {[]Setting{sel("m", "x"), {Name: "a", Kind: KindText, ShowWhen: when("m")}}, nil,
-			`setting "a"`},
+			"show-when lists no value"},
 		"showWhen value not an option": {[]Setting{sel("m", "x"), {Name: "a", Kind: KindText, ShowWhen: when("m", "y")}},
-			nil, `setting "a"`},
+			nil, `show-when value "y" is not an option of "m"`},
 		"showWhen on a dependent setting": {[]Setting{sel("m", "x"), {Name: "b", Kind: KindSelect, Options: []string{"z"},
-			ShowWhen: when("m", "x")}, {Name: "a", Kind: KindText, ShowWhen: when("b", "z")}}, nil, `setting "a"`},
+			ShowWhen: when("m", "x")}, {Name: "a", Kind: KindText, ShowWhen: when("b", "z")}}, nil,
+			`show-when names "b", which has a show-when rule of its own`},
 		"showWhen on shadowed setting": {[]Setting{sel("m", "x"), {Name: "a", Kind: KindNumber, ShowWhen: when("m", "x")}},
-			[]Port{{Name: "a", Type: "number", Optional: true}}, `setting "a"`},
+			[]Port{{Name: "a", Type: "number", Optional: true}}, "an optional input shadows it"},
 		"showWhen on shadowed controller": {[]Setting{sel("m", "x"), {Name: "a", Kind: KindNumber, ShowWhen: when("m", "x")}},
-			[]Port{{Name: "m", Type: "text", Optional: true}}, `setting "a"`},
+			[]Port{{Name: "m", Type: "text", Optional: true}}, `show-when names "m", which an optional input shadows`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			typ := NodeType[items]{ID: "t", Role: RoleSink, Consume: consume,
 				Inputs: append([]Port{stream("x", "x")}, tc.inputs...), Settings: tc.settings}
 			_, err := NewRegistry(typ)
-			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), `node type "t"`) {
-				t.Fatalf("err = %v, want it to name the type and contain %q", err, tc.want)
+			if err == nil {
+				t.Fatal("registered, want an error")
+			}
+			for _, want := range []string{`node type "t"`, `setting "a"`, tc.reason} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("err = %v, want it to contain %q", err, want)
+				}
 			}
 		})
 	}
