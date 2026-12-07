@@ -1452,7 +1452,8 @@ func TestNodeTypesSettingRules(t *testing.T) {
 			`"help":"CRF/QP, 0–63. Lower is better quality and bigger files.","default":35,` +
 			`"required":true,"min":0,"max":63,"integer":true,"showWhen":{"setting":"qualityMode","values":["quality_level"]}}`,
 		"mock.reencode_av1/encoder": `{"name":"encoder","label":"Encoder","kind":"select","options":["software","vaapi","nvenc"],` +
-			`"optionLabels":{"nvenc":"NVENC (RTX 40 and newer)","software":"Software (SVT-AV1)","vaapi":"VAAPI"},` +
+			`"optionLabels":{"nvenc":"NVENC (RTX 40 and newer)","software":"Software (SVT-AV1)",` +
+			`"vaapi":"VAAPI (Intel Arc, AMD RDNA3 and newer)"},` +
 			`"default":"vaapi","required":false}`,
 		"mock.reencode_av1/bitDepth": `{"name":"bitDepth","label":"Bit depth","kind":"select","options":["auto","8bit","10bit"],` +
 			`"optionLabels":{"10bit":"10-bit","8bit":"8-bit","auto":"Auto"},"default":"auto","required":false}`,

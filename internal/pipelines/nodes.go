@@ -320,15 +320,17 @@ func wholeNumber(name, label string, lo, hi float64, def int, mode, help string)
 // reencoder is what a Re-encode node type varies by codec: its id and label,
 // the codec it encodes to and that codec's name as users know it (H.265), the
 // software encoder's name as shown in the Encoder option (SVT-AV1; a display
-// name, not the ffmpeg encoder libsvtav1), the label of the NVENC encoder
-// option, the default bitrates in kbps (by height: below 720p, 720p–1079p,
-// 1080p and up; fixed), the default quality level, and the profile setting
-// (bit depth for AV1), a select read into encodeSettings.Profile.
+// name, not the ffmpeg encoder libsvtav1), the labels of the VAAPI and NVENC
+// encoder options (naming the hardware a codec needs, as nothing checks it),
+// the default bitrates in kbps (by height: below 720p, 720p–1079p, 1080p and
+// up; fixed), the default quality level, and the profile setting (bit depth
+// for AV1), a select read into encodeSettings.Profile.
 type reencoder struct {
 	id, label     string
 	codec         videoCodec
 	codecLabel    string
 	softwareLabel string
+	vaapi         string
 	nvenc         string
 	byHeight      [3]int
 	fixed         int
@@ -340,7 +342,7 @@ type reencoder struct {
 func reencodeH265() reencoder {
 	return reencoder{
 		id: "mock.reencode", label: "Re-encode H.265", codec: codecHEVC, codecLabel: "H.265", softwareLabel: "libx265",
-		nvenc: "NVENC", byHeight: [3]int{1500, 1900, 2200}, fixed: 2000, qualityLevel: 28,
+		vaapi: "VAAPI", nvenc: "NVENC", byHeight: [3]int{1500, 1900, 2200}, fixed: 2000, qualityLevel: 28,
 		profile: fg.Setting{Name: "h265Profile", Label: "H.265 profile", Kind: fg.KindSelect,
 			Options:      []string{"auto", "main", "main10"},
 			OptionLabels: map[string]string{"auto": "Auto", "main": "Main (8-bit)", "main10": "Main 10 (10-bit)"},
@@ -353,7 +355,7 @@ func reencodeH265() reencoder {
 func reencodeH264() reencoder {
 	return reencoder{
 		id: "mock.reencode_h264", label: "Re-encode H.264", codec: codecH264, codecLabel: "H.264", softwareLabel: "libx264",
-		nvenc: "NVENC", byHeight: [3]int{2200, 2800, 3300}, fixed: 3000, qualityLevel: 23,
+		vaapi: "VAAPI", nvenc: "NVENC", byHeight: [3]int{2200, 2800, 3300}, fixed: 3000, qualityLevel: 23,
 		profile: fg.Setting{Name: "h264Profile", Label: "H.264 profile", Kind: fg.KindSelect,
 			Options: []string{"auto", "baseline", "main", "high"},
 			OptionLabels: map[string]string{"auto": "Auto", "baseline": "Baseline (8-bit)", "main": "Main (8-bit)",
@@ -363,13 +365,15 @@ func reencodeH264() reencoder {
 }
 
 // reencodeAV1 is the Re-encode AV1 node: SVT-AV1 in software (libsvtav1),
-// av1_vaapi and av1_nvenc, which needs an RTX 40 or newer. Its Main profile
-// covers 8 and 10 bit, so it has a bit depth setting instead of a profile;
-// its levels go to 63, its default 35 being SVT-AV1's own.
+// av1_vaapi, which needs an Intel Arc or an AMD RDNA3 or newer, and
+// av1_nvenc, which needs an RTX 40 or newer. Its Main profile covers 8 and 10
+// bit, so it has a bit depth setting instead of a profile; its levels go to
+// 63, its default 35 being SVT-AV1's own.
 func reencodeAV1() reencoder {
 	return reencoder{
 		id: "mock.reencode_av1", label: "Re-encode AV1", codec: codecAV1, codecLabel: "AV1", softwareLabel: "SVT-AV1",
-		nvenc: "NVENC (RTX 40 and newer)", byHeight: [3]int{1000, 1300, 1500}, fixed: 1400, qualityLevel: 35,
+		vaapi: "VAAPI (Intel Arc, AMD RDNA3 and newer)", nvenc: "NVENC (RTX 40 and newer)",
+		byHeight: [3]int{1000, 1300, 1500}, fixed: 1400, qualityLevel: 35,
 		profile: fg.Setting{Name: "bitDepth", Label: "Bit depth", Kind: fg.KindSelect,
 			Options:      []string{"auto", "8bit", "10bit"},
 			OptionLabels: map[string]string{"auto": "Auto", "8bit": "8-bit", "10bit": "10-bit"},
@@ -395,7 +399,7 @@ func reencode(r reencoder) NodeType {
 		Outputs: []fg.Port{{Name: "out", Label: "Video", Type: streamVideo, Stream: true}},
 		Settings: []fg.Setting{
 			{Name: "encoder", Label: "Encoder", Kind: fg.KindSelect, Options: []string{"software", "vaapi", "nvenc"},
-				OptionLabels: map[string]string{"software": "Software (" + r.softwareLabel + ")", "vaapi": "VAAPI", "nvenc": r.nvenc},
+				OptionLabels: map[string]string{"software": "Software (" + r.softwareLabel + ")", "vaapi": r.vaapi, "nvenc": r.nvenc},
 				Default:      "vaapi"},
 			{Name: "qualityMode", Label: "Quality mode", Kind: fg.KindSelect,
 				Options: []string{modeBitrateByHeight, modeFixedBitrate, modeQualityLevel},

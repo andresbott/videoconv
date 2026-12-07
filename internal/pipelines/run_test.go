@@ -1164,26 +1164,27 @@ func TestReencodeNodeTypes(t *testing.T) {
 		return nt.Settings[i]
 	}
 	tests := []struct {
-		r                          reencoder
-		id, label, software, nvenc string
-		copied                     string
-		level, maxLevel            int
-		profile                    flowgraph.Setting
+		r                                 reencoder
+		id, label, software, vaapi, nvenc string
+		copied                            string
+		level, maxLevel                   int
+		profile                           flowgraph.Setting
 	}{
-		{reencodeH265(), "mock.reencode", "Re-encode H.265", "Software (libx265)", "NVENC",
+		{reencodeH265(), "mock.reencode", "Re-encode H.265", "Software (libx265)", "VAAPI", "NVENC",
 			"An H.265 source already at or below this bitrate is copied, not re-encoded.", 28, 51,
 			flowgraph.Setting{Name: "h265Profile", Label: "H.265 profile", Kind: flowgraph.KindSelect,
 				Options:      []string{"auto", "main", "main10"},
 				OptionLabels: map[string]string{"auto": "Auto", "main": "Main (8-bit)", "main10": "Main 10 (10-bit)"},
 				Default:      "auto"}},
-		{reencodeH264(), "mock.reencode_h264", "Re-encode H.264", "Software (libx264)", "NVENC",
+		{reencodeH264(), "mock.reencode_h264", "Re-encode H.264", "Software (libx264)", "VAAPI", "NVENC",
 			"An H.264 source already at or below this bitrate is copied, not re-encoded.", 23, 51,
 			flowgraph.Setting{Name: "h264Profile", Label: "H.264 profile", Kind: flowgraph.KindSelect,
 				Options: []string{"auto", "baseline", "main", "high"},
 				OptionLabels: map[string]string{"auto": "Auto", "baseline": "Baseline (8-bit)", "main": "Main (8-bit)",
 					"high": "High (8-bit)"},
 				Default: "auto"}},
-		{reencodeAV1(), "mock.reencode_av1", "Re-encode AV1", "Software (SVT-AV1)", "NVENC (RTX 40 and newer)",
+		{reencodeAV1(), "mock.reencode_av1", "Re-encode AV1", "Software (SVT-AV1)",
+			"VAAPI (Intel Arc, AMD RDNA3 and newer)", "NVENC (RTX 40 and newer)",
 			"An AV1 source already at or below this bitrate is copied, not re-encoded.", 35, 63,
 			flowgraph.Setting{Name: "bitDepth", Label: "Bit depth", Kind: flowgraph.KindSelect,
 				Options:      []string{"auto", "8bit", "10bit"},
@@ -1209,7 +1210,7 @@ func TestReencodeNodeTypes(t *testing.T) {
 			if !slices.Equal(encoder.Options, []string{"software", "vaapi", "nvenc"}) || encoder.Default != "vaapi" {
 				t.Errorf("encoder options %v, default %v", encoder.Options, encoder.Default)
 			}
-			wantEncoders := map[string]string{"software": tc.software, "vaapi": "VAAPI", "nvenc": tc.nvenc}
+			wantEncoders := map[string]string{"software": tc.software, "vaapi": tc.vaapi, "nvenc": tc.nvenc}
 			if !reflect.DeepEqual(encoder.OptionLabels, wantEncoders) {
 				t.Errorf("encoder labels = %v, want %v", encoder.OptionLabels, wantEncoders)
 			}

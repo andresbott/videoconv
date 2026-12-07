@@ -478,6 +478,9 @@ describe('nodeTitle', () => {
         expect(nodeTitle(typeOf('mock.reencode_av1'), { encoder: 'nvenc' })).toBe(
             'Re-encode AV1 · NVENC (RTX 40 and newer)'
         )
+        expect(nodeTitle(typeOf('mock.reencode_av1'), { encoder: 'vaapi' })).toBe(
+            'Re-encode AV1 · VAAPI (Intel Arc, AMD RDNA3 and newer)'
+        )
         expect(nodeTitle(typeOf('mock.container'), { container: 'mkv' })).toBe('Container · MKV')
         expect(nodeTitle(typeOf('property'), { name: 'in' })).toBe('Property · in')
         expect(nodeTitle(typeOf('mock.save_folder'), {})).toBe('Save to folder')

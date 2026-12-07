@@ -76,6 +76,7 @@ interface Reencoder {
     label: string
     codec: string
     software: string
+    vaapi: string
     nvenc: string
     byHeight: [number, number, number]
     fixed: number
@@ -103,7 +104,7 @@ function reencode(r: Reencoder): NodeType {
                 options: ['software', 'vaapi', 'nvenc'],
                 optionLabels: {
                     software: `Software (${r.software})`,
-                    vaapi: 'VAAPI',
+                    vaapi: r.vaapi,
                     nvenc: r.nvenc
                 },
                 default: 'vaapi',
@@ -244,6 +245,7 @@ export const nodeTypes: NodeType[] = [
         label: 'Re-encode H.265',
         codec: 'H.265',
         software: 'libx265',
+        vaapi: 'VAAPI',
         nvenc: 'NVENC',
         byHeight: [1500, 1900, 2200],
         fixed: 2000,
@@ -264,6 +266,7 @@ export const nodeTypes: NodeType[] = [
         label: 'Re-encode H.264',
         codec: 'H.264',
         software: 'libx264',
+        vaapi: 'VAAPI',
         nvenc: 'NVENC',
         byHeight: [2200, 2800, 3300],
         fixed: 3000,
@@ -289,6 +292,7 @@ export const nodeTypes: NodeType[] = [
         label: 'Re-encode AV1',
         codec: 'AV1',
         software: 'SVT-AV1',
+        vaapi: 'VAAPI (Intel Arc, AMD RDNA3 and newer)',
         nvenc: 'NVENC (RTX 40 and newer)',
         byHeight: [1000, 1300, 1500],
         fixed: 1400,
