@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { Handle, Position } from '@vue-flow/core'
+import { computed, watch } from 'vue'
+import { Handle, Position, useVueFlow } from '@vue-flow/core'
 import type { NodePort, NodeType } from '@/lib/api/types'
 import { displayValue, inputHandles, nodeTitle, outputsOf, type FlowNode } from '@/lib/pipelines'
 
@@ -26,6 +26,17 @@ const title = computed(() => nodeTitle(props.nodeType, props.data.settings, prop
 const inputs = computed(() => (props.nodeType ? inputHandles(props.nodeType, props.wired) : []))
 const outputs = computed(() =>
     props.nodeType ? outputsOf(props.nodeType, props.data.settings) : []
+)
+
+// Vue Flow measures a node's handles when the node mounts or resizes; when an
+// instance of a repeatable input is added or removed it is told to measure this
+// node again, once the handles are rendered, so a wire reaches a new handle and
+// none snaps to a removed one.
+const { updateNodeInternals } = useVueFlow()
+watch(
+    () => inputs.value.map((i) => i.name).join(' '),
+    () => updateNodeInternals([props.id]),
+    { flush: 'post' }
 )
 
 const errorOutputHint = 'Error output: the items this node fails leave here'

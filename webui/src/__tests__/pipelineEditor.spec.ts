@@ -34,7 +34,8 @@ const NODE_SIZE = { width: 100, height: 40 }
 // a store with the parts the view uses; selecting answers with update:nodes
 // and update:edges, as Vue Flow does outside multi-select: selecting a node
 // deselects every wire, selecting a wire deselects every node. A found node
-// has its position as computedPosition and NODE_SIZE as dimensions.
+// has its position as computedPosition and NODE_SIZE as dimensions. A node
+// reaches updateNodeInternals through useVueFlow.
 vi.mock('@vue-flow/core', async () => {
     const { defineComponent, h, onMounted } = await import('vue')
     type StubEdge = { id: string; selected?: boolean }
@@ -82,8 +83,7 @@ vi.mock('@vue-flow/core', async () => {
                     addSelectedEdges: (picked: StubEdge[]) =>
                         select(new Set(), new Set(picked.map((e) => e.id))),
                     getViewport: () => ({ ...flowView.viewport }),
-                    setCenter: flowView.setCenter,
-                    updateNodeInternals: flowView.updateNodeInternals
+                    setCenter: flowView.setCenter
                 })
             )
             return () =>
@@ -114,6 +114,8 @@ vi.mock('@vue-flow/core', async () => {
     return {
         VueFlow,
         Handle,
+        // what a node asks of the store it renders in
+        useVueFlow: () => ({ updateNodeInternals: flowView.updateNodeInternals }),
         Position: { Left: 'left', Right: 'right', Top: 'top', Bottom: 'bottom' },
         ConnectionMode: { Strict: 'strict', Loose: 'loose' }
     }

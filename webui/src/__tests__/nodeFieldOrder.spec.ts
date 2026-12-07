@@ -10,7 +10,8 @@ import { nodeTypes } from './pipelineFixtures'
 // A Handle needs a Vue Flow store; the order of the rows does not.
 vi.mock('@vue-flow/core', () => ({
     Handle: defineComponent({ setup: () => () => h('span') }),
-    Position: { Left: 'left', Right: 'right' }
+    Position: { Left: 'left', Right: 'right' },
+    useVueFlow: () => ({ updateNodeInternals: () => {} })
 }))
 
 /** The labels of a node's value sockets on the canvas, top to bottom. */

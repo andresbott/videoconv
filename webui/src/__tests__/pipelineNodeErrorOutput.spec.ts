@@ -7,7 +7,8 @@ import { nodeTypes } from './pipelineFixtures'
 // A Handle needs a Vue Flow store; its classes fall through to the span.
 vi.mock('@vue-flow/core', () => ({
     Handle: defineComponent({ setup: () => () => h('span') }),
-    Position: { Left: 'left', Right: 'right' }
+    Position: { Left: 'left', Right: 'right' },
+    useVueFlow: () => ({ updateNodeInternals: () => {} })
 }))
 
 function mountLoadFolder() {
