@@ -28,10 +28,6 @@ info:
     Jobs are background work the server defines (`GET /jobs`). A job has at
     most one waiting or running run at a time. Run and schedule ids are UUID
     strings.
-
-
-    Profiles are the conversion presets the transcode job will use: codec,
-    encoder, container and quality. Profile ids are UUID strings.
 servers:
   - url: /api/v0
     description: >
@@ -46,10 +42,6 @@ tags:
       Background jobs: start a run, follow its progress
       and log, cancel it, and run a job on cron schedules. Backed by the
       `internal/jobs` module.
-  - name: profiles
-    description: >
-      Conversion profiles: named presets of codec, encoder, container and
-      quality. Backed by the `internal/profiles` module.
   - name: pipelines
     description: >
       Experimental. Pipelines: named graphs of nodes (sources, transforms,
@@ -299,113 +291,6 @@ paths:
                 type: string
         '400':
           $ref: '#/components/responses/BadRequest'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/Internal'
-
-  /profiles:
-    get:
-      operationId: listProfiles
-      tags: [profiles]
-      summary: List profiles
-      description: Returns every conversion profile, ordered by name.
-      responses:
-        '200':
-          description: The profiles.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProfileList'
-        '500':
-          $ref: '#/components/responses/Internal'
-    post:
-      operationId: createProfile
-      tags: [profiles]
-      summary: Create a profile
-      description: >
-        Adds a conversion profile. Only the numbers of the chosen quality mode
-        may be set; names are unique.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ProfileInput'
-      responses:
-        '201':
-          description: The created profile.
-          headers:
-            Location:
-              description: URL of the created profile.
-              schema:
-                type: string
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Profile'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/Internal'
-
-  /profiles/{profileId}:
-    parameters:
-      - $ref: '#/components/parameters/ProfileId'
-    get:
-      operationId: getProfile
-      tags: [profiles]
-      summary: Get a profile
-      description: Returns one conversion profile.
-      responses:
-        '200':
-          description: The profile.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Profile'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/Internal'
-    put:
-      operationId: updateProfile
-      tags: [profiles]
-      summary: Replace a profile
-      description: >
-        Replaces every setting of the profile; numbers of quality modes other
-        than the chosen one are cleared.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ProfileInput'
-      responses:
-        '200':
-          description: The changed profile.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Profile'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/Internal'
-    delete:
-      operationId: deleteProfile
-      tags: [profiles]
-      summary: Delete a profile
-      description: Deletes the profile.
-      responses:
-        '204':
-          description: The profile was deleted.
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -966,15 +851,6 @@ components:
         type: string
         maxLength: 64
 
-    ProfileId:
-      name: profileId
-      in: path
-      required: true
-      description: Id of the profile.
-      schema:
-        type: string
-        maxLength: 64
-
     PipelineId:
       name: pipelineId
       in: path
@@ -1160,141 +1036,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/JobRun'
-
-    Bitrate:
-      type: integer
-      description: Bits per second.
-      minimum: 1
-      maximum: 1000000000
-      examples: [1500000]
-
-    ProfileInput:
-      type: object
-      additionalProperties: false
-      description: >
-        The settings of a profile. `h265Profile` defaults to `auto`.
-      required: [name, videoCodec, encoder, container, qualityMode, copySubtitles]
-      properties:
-        name:
-          type: string
-          description: Unique; surrounding spaces are trimmed.
-          minLength: 1
-          maxLength: 64
-          examples: ['H.265 VAAPI']
-        videoCodec:
-          type: string
-          enum: [h265]
-        encoder:
-          type: string
-          enum: [software, vaapi, nvenc]
-          description: "`software` is libx265."
-        container:
-          type: string
-          enum: [mkv, mp4]
-        qualityMode:
-          type: string
-          enum: [bitrate_by_height, fixed_bitrate, quality_level]
-          description: >
-            `bitrate_by_height` picks `bitrateSmall` (source below 720 lines),
-            `bitrateMedium` (720 to 1079) or `bitrateHigh` (1080 and up);
-            `fixed_bitrate` uses `bitrate`; `quality_level` uses `qualityLevel`
-            (CRF/QP). Only the chosen mode's numbers may be set.
-        bitrateSmall:
-          $ref: '#/components/schemas/Bitrate'
-        bitrateMedium:
-          $ref: '#/components/schemas/Bitrate'
-        bitrateHigh:
-          $ref: '#/components/schemas/Bitrate'
-        bitrate:
-          $ref: '#/components/schemas/Bitrate'
-        qualityLevel:
-          type: integer
-          minimum: 0
-          maximum: 51
-        maxHeight:
-          type: integer
-          minimum: 144
-          maximum: 4320
-          description: Taller sources are downscaled; absent keeps the source size.
-        h265Profile:
-          type: string
-          enum: [auto, main, main10]
-          description: "`main` forces 8-bit, `main10` 10-bit output; `auto` lets ffmpeg choose."
-        copySubtitles:
-          type: boolean
-          description: "Must be false with container mp4."
-
-    Profile:
-      type: object
-      additionalProperties: false
-      required: [id, name, videoCodec, encoder, container, qualityMode, h265Profile, copySubtitles, createdAt, updatedAt]
-      properties:
-        id:
-          type: string
-        name:
-          type: string
-          description: Unique; surrounding spaces are trimmed.
-          minLength: 1
-          maxLength: 64
-          examples: ['H.265 VAAPI']
-        videoCodec:
-          type: string
-          enum: [h265]
-        encoder:
-          type: string
-          enum: [software, vaapi, nvenc]
-          description: "`software` is libx265."
-        container:
-          type: string
-          enum: [mkv, mp4]
-        qualityMode:
-          type: string
-          enum: [bitrate_by_height, fixed_bitrate, quality_level]
-          description: >
-            `bitrate_by_height` picks `bitrateSmall` (source below 720 lines),
-            `bitrateMedium` (720 to 1079) or `bitrateHigh` (1080 and up);
-            `fixed_bitrate` uses `bitrate`; `quality_level` uses `qualityLevel`
-            (CRF/QP). Only the chosen mode's numbers may be set.
-        bitrateSmall:
-          $ref: '#/components/schemas/Bitrate'
-        bitrateMedium:
-          $ref: '#/components/schemas/Bitrate'
-        bitrateHigh:
-          $ref: '#/components/schemas/Bitrate'
-        bitrate:
-          $ref: '#/components/schemas/Bitrate'
-        qualityLevel:
-          type: integer
-          minimum: 0
-          maximum: 51
-        maxHeight:
-          type: integer
-          minimum: 144
-          maximum: 4320
-          description: Taller sources are downscaled; absent keeps the source size.
-        h265Profile:
-          type: string
-          enum: [auto, main, main10]
-          description: "`main` forces 8-bit, `main10` 10-bit output; `auto` lets ffmpeg choose."
-        copySubtitles:
-          type: boolean
-          description: "Must be false with container mp4."
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-
-    ProfileList:
-      type: object
-      additionalProperties: false
-      required: [items]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: '#/components/schemas/Profile'
 
     PipelineCreate:
       type: object

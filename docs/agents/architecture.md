@@ -26,7 +26,7 @@ Start here, then read the topic doc for the area you change:
                app/router/handlers   HTTP ⇄ module translation, wire structs
                app/spa  app/logger  app/metainfo
                  │
-               internal/jobs  internal/profiles  internal/pipelines     business modules
+               internal/jobs  internal/pipelines     business modules
                internal/ffmpegtranscode  internal/tmpl     media packages, kept from the CLI, not wired yet
                  │
                libs/client  libs/flowgraph  libs/fsbrowse  libs/ffprobe        foundation
@@ -40,8 +40,9 @@ tiers for [go-deps-view](https://github.com/candy-tools/go-deps-view); nothing e
   package, one file per area. If a handler starts deciding *business* rules, the rule belongs in a module.
 - **`internal/<module>` owns one concern: its logic, its tables, a small public API.** Modules never import `app/`
   and never import each other. When a module needs another's capability it declares a small interface and `app/`
-  passes the implementation in. `internal/jobs`, `internal/profiles` (the conversion
-  profiles, the first module with a table of its own) and `internal/pipelines` are the wired modules today.
+  passes the implementation in. `internal/jobs` and `internal/pipelines` are the wired modules today. The
+  conversion profiles module, `internal/profiles`, was removed on 2026-12-07: its encoding settings moved onto the
+  Re-encode node.
 - **The media packages are kept, not wired.** `internal/ffmpegtranscode` (builds and runs an `ffmpeg` command) and
   `internal/tmpl` (loads and renders the conversion templates, samples in `zarf/templates/`) come from the old CLI.
   Nothing in `app/` imports them yet; the transcode job will. Until they are repaired they sit outside the test,

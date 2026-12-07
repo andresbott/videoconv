@@ -14,7 +14,6 @@ import (
 	"github.com/AndresBott/videoconv/app/spa"
 	"github.com/AndresBott/videoconv/internal/jobs"
 	"github.com/AndresBott/videoconv/internal/pipelines"
-	"github.com/AndresBott/videoconv/internal/profiles"
 	"github.com/AndresBott/videoconv/libs/ffprobe"
 	"github.com/AndresBott/videoconv/libs/fsbrowse"
 	"github.com/go-bumbu/db/gormdb"
@@ -140,7 +139,6 @@ func runServer(configFile string) (err error) {
 // modules are the business modules, built once on the shared db.
 type modules struct {
 	jobs      *jobs.Service
-	profiles  *profiles.Service
 	pipelines *pipelines.Service
 }
 
@@ -163,11 +161,7 @@ func newModules(cfg AppCfg, db *gorm.DB, l *slog.Logger) (modules, error) {
 	if err != nil {
 		return modules{}, fmt.Errorf("init jobs: %w", err)
 	}
-	profilesSvc, err := profiles.New(db, profiles.Cfg{})
-	if err != nil {
-		return modules{}, fmt.Errorf("init profiles: %w", err)
-	}
-	return modules{jobs: jobsSvc, profiles: profilesSvc, pipelines: pipelinesSvc}, nil
+	return modules{jobs: jobsSvc, pipelines: pipelinesSvc}, nil
 }
 
 // newProber returns the prober load folder probes its files with: ffprobe as
@@ -222,7 +216,6 @@ func newMainHandler(cfg AppCfg, mods modules, l *slog.Logger) (http.Handler, err
 	rcfg := router.Cfg{
 		Logger:     l,
 		Jobs:       mods.jobs,
-		Profiles:   mods.profiles,
 		Pipelines:  mods.pipelines,
 		Folders:    folders,
 		UI:         ui,

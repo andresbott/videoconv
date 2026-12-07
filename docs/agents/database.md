@@ -2,7 +2,8 @@
 
 [`github.com/go-bumbu/db/gormdb`](https://github.com/go-bumbu/db) opens a `*gorm.DB` for the driver named in
 `DB.Type`; nothing above it knows which one it is. Each business module receives that handle, migrates its own tables
-and is the only code that touches them. Today the tables are tempo's, owned by `internal/jobs`, `profiles`, owned by `internal/profiles`, and `pipelines` and `pipeline_previews`, owned by `internal/pipelines`.
+and is the only code that touches them. Today the tables are tempo's, owned by `internal/jobs`, and `pipelines` and `pipeline_previews`, owned by `internal/pipelines`.
+Databases created before 2026-12-07 keep an unused `profiles` table; nothing reads or writes it.
 See [architecture.md](architecture.md) for module boundaries, [testing.md](testing.md) for the database matrix.
 
 | `DB.Type` | Settings | Notes |
@@ -35,7 +36,7 @@ See [architecture.md](architecture.md) for module boundaries, [testing.md](testi
 
 ## Module persistence rules
 
-Every module with a store of its own (today `internal/profiles` and `internal/pipelines`) follows these rules:
+Every module with a store of its own (today `internal/pipelines`) follows these rules:
 
 - **Only a module's own store reads or writes its tables.** No joins or queries across modules, no shared
   persistence models. Need another module's data? Ask its API through an interface `app/` passes in.
@@ -55,20 +56,12 @@ Every module with a store of its own (today `internal/profiles` and `internal/pi
 - IDs are generated in the module (`crypto/rand`), not by the database.
 - Inject the clock through `Cfg.Now`; never call `time.Now` directly in module logic.
 
-## The profiles of `internal/profiles`
-
-One table, `profiles` (row type `profileRow`, `store.go`): one column per setting, the numbers of the quality modes
-nullable (only the chosen mode's are set; an update writes every column with `Select("*")`, so a mode switch clears
-the others). `name` has a unique index; the service also checks it inside the write transaction, and a clash, either
-way, is a `*ValidationError` on `name`. **Starter profiles are seeded only when `New` creates the table**
-(`HasTable` before `AutoMigrate`): deleting them is permanent, and a database that predates profiles gets them on
-its first start with them.
-
 ## The pipelines of `internal/pipelines`
 
 One table, `pipelines` (row type `pipelineRow`, `store.go`): the graph is one JSON text column, written and read
 through private structs (`docJSON`) with the wire-shaped tags, so the stored document is the API's. `name` has a
-unique index, checked like the profiles' (`checkNameFree` + `insertErr`). Nothing is seeded. Validity is **computed on
+unique index; the service also checks it inside the write transaction (`checkNameFree`), and a clash, either way
+(`insertErr`), is a validation error on `name`. Nothing is seeded. Validity is **computed on
 every read** from the catalogue (`problems`), never stored: a graph with problems still saves, and a node type
 removed from the catalogue shows up as a problem on its node, not as an error. Only the name, the description and the
 document shape (version, node and edge ids, edge endpoints) are rejected on write. `SetDefaults` (`defaults.go`) is the one partial write: in one transaction (the row read

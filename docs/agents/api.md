@@ -20,8 +20,6 @@ spec documents no `401` or `403`.
 | `GET /api/v0/job-runs/{runId}` | one run |
 | `POST /api/v0/job-runs/{runId}/cancel` | cancel a waiting run or stop a running one; `204`, also for a run that already ended |
 | `GET /api/v0/job-runs/{runId}/log` | `text/plain`, the last `?tail=` lines (1–1000, default 1000) |
-| `GET` / `POST /api/v0/profiles` | the conversion profiles, ordered by name; create one: `201` + `Location`, `422` with one field error per broken rule (a duplicate name is a `422` on `/name`) |
-| `GET` / `PUT` / `DELETE /api/v0/profiles/{profileId}` | one profile; `PUT` replaces every setting (the numbers of other quality modes are cleared); delete, `204` |
 | `GET` / `POST /api/v0/pipelines` | the pipelines (without graph), ordered by name then id, each with its `lastRun` (`{id, status, endedAt}`, the run of the hidden job `pipeline` queued last; absent when it never ran or its runs left the history, `jobs.Service.LatestPipelineRuns`); create one (experimental): `201` + `Location`, a missing `graph` is an empty one, `422` only for the name, the description length and the document shape |
 | `GET` / `PUT` / `DELETE /api/v0/pipelines/{pipelineId}` | one pipeline with its graph, `valid` and `problems` (computed on read) and its `lastRun` (as in the list; also on the `PUT` answer); `PUT` replaces name, description and graph; delete, `204`, also deletes the pipeline's schedules (a failure there is logged at error level and still a `204`; the startup sweep removes what is left, [server-lifecycle.md](server-lifecycle.md)) |
 | `POST /api/v0/pipelines/{pipelineId}/runs` | run a pipeline with `{"properties": {name: value}}` (a missing one uses its default), as a run of the hidden job `pipeline`: `202` + `Location` under `/job-runs`, or `200` with the pipeline's run already waiting or running; `422` when the pipeline has problems, or on `/properties/<name>` for each property with neither a value (`null` is none) nor a default or with a value of the wrong type (`must be a <type> value`, the check of the defaults; for a `list` property an empty list is `pick at least one` and an item not among its options `must be one of the options: …`, blank options neither matching nor listed; a stored default that would be used is checked the same way), nothing queued then; values for names no property has are ignored; `429` when the queue is full |
@@ -35,8 +33,9 @@ spec documents no `401` or `403`.
 | `GET /api/v0/pipeline-node-types` | the catalogue of node types (ports and settings); only the mock nodes ship. A type's `inputs` and `settings` are in display order, which the web editor depends on: it draws the input sockets and lists the edit dialog's input fields in the order of `inputs` (load folder: `extensions`, then `folder`), after the settings that have no input socket, in the order of `settings`. Every port carries `error`, true only on an error output: a stream output a node sends the items it fails down (load folder's `failed`, after `files`); wired, such a failure is handled and does not fail the run, unwired it fails the run, and the validator does not require it wired. A port's `optional` (sent only when true) marks a value input that shadows the node's setting of the same name: unwired the setting applies, wired the value replaces it for the run, and it takes no inline value (load folder's `extensions`, a `list` input). A setting's `kind` is `text`, `number`, `bool`, `path`, `select` (one of `options`), `textList` (a list of strings), `multiSelect` (a list of strings, each one of `options`; load folder's `extensions`) or `value`; a required list setting that is empty counts as missing. A `number` setting may carry `min` and `max` (inclusive bounds) and `integer` (sent only when true: a whole number); a value that breaks them is a problem on the setting. A setting's `showWhen` (`{setting, values}`, absent when always active) names a `select` setting of the same type: the setting is active only while that select holds one of `values` (its stored value, else its default; a value that is not an option makes it inactive). An inactive setting is not required, not checked, not passed to the node when it runs, and hidden by the editor. One `property` type: its `type` setting (`text`, `number`, `bool`, `path`, `list`: a list of strings) types its `value` output and its `default` (setting kind `value`); its `options` setting (`textList`) holds the choices of a `list` property, whose default must be a non-empty pick of them (other types ignore it) |
 | `GET /api/v0/fs/directories?path=&hidden=` | the subfolders of a server folder (`{path, parent, entries: [{name, path}]}`, sorted by name, no files, dot-folders only with `hidden=true`); an empty `path` lists the configured roots (`Files.Roots`; none with `Files.Disabled`, where every other `path` is outside the roots); `404` for a missing folder, `422` on `/path` for a relative path, one holding a NUL byte, one outside the roots (also when a symlink on the way leads outside a root, whether its target exists or not, so nothing outside the roots can be probed), a path naming no folder (a file, a path through a file, a symlink loop, a name too long; its `/path` detail is `not a folder`, which the folder picker relies on to go to the parent) or an unreadable folder; `hidden=false` only filters dot-folders out of the listing, it is not access control: a dot-folder inside a root asked for by its `path` is listed; `400` for a repeated `path` or a `hidden` other than `true`/`false`. The web UI's folder picker uses it; the logic is `libs/fsbrowse` |
 
-Run and schedule ids are tempo's UUID strings, profile ids the profiles module's; a malformed one is a `404`, like
-an unknown one.
+Run and schedule ids are tempo's UUID strings; a malformed one is a `404`, like an unknown one. The conversion
+profiles (`/profiles`) were removed on 2026-12-07: their encoding settings are the Re-encode node's, and every
+`/profiles` path is a `404` (`TestProfilesRouteIsGone`).
 
 ## Invariants
 
@@ -70,7 +69,7 @@ an unknown one.
 | Source | Status | Slug |
 |---|---|---|
 | body not one valid JSON object, unknown field, over 1 MiB (`decodeJSON`) | 400 | `bad_request` |
-| `jobs.ErrJobNotFound`, `ErrRunNotFound`, `ErrScheduleNotFound`, `profiles.ErrNotFound` | 404 | `not_found` |
+| `jobs.ErrJobNotFound`, `ErrRunNotFound`, `ErrScheduleNotFound` | 404 | `not_found` |
 | `jobs.ErrQueueFull` | 429 | `queue_full` |
 | `jobs.ErrTooManySchedules` (`MaxSchedulesPerJob`, 5; `JobsHandler.writeError`, detail `a job has at most 5 schedules`) | 422 | `validation_error`, no field |
 | `jobs.ErrTooManySchedules` on a pipeline (`MaxSchedulesPerPipeline`, 5; `PipelinesHandler.writeError`, detail `a pipeline has at most 5 schedules`) | 422 | `validation_error`, no field |
@@ -80,7 +79,6 @@ an unknown one.
 | `fsbrowse.ErrNotFound` | 404 | `not_found` |
 | `fsbrowse.ErrOutsideRoots`, `ErrNotDirectory`, `ErrNotReadable` (pointer `/path`) | 422 | `validation_error` |
 | `jobs.*ValidationError` (`WriteValidation`, pointer `/<field>`) | 422 | `validation_error` |
-| `profiles.*ValidationError` (one pointer `/<field>` per broken rule) | 422 | `validation_error` |
 | `pipelines.ErrNotFound` (an unknown or malformed id) | 404 | `not_found` |
 | `pipelines.*ValidationError` (pointer `/<field>`, e.g. `/name`, `/graph/edges/0/to/node`), from a save or a validation | 422 | `validation_error` |
 | a `PUT /pipelines/{pipelineId}` or `POST /pipeline-validations` body without `graph` (`PipelinesHandler.writeGraphRequired`, pointer `/graph`) | 422 | `validation_error` |
@@ -91,8 +89,7 @@ an unknown one.
 | anything else | 500 | `internal` |
 
 The jobs handler maps every `internal/jobs` error in one place, `JobsHandler.writeError`
-(`app/router/handlers/jobs.go`); the profiles handler likewise in `ProfilesHandler.writeError`
-(`app/router/handlers/profiles.go`) and the pipelines handler in `PipelinesHandler.writeError`
+(`app/router/handlers/jobs.go`); the pipelines handler likewise in `PipelinesHandler.writeError`
 (`app/router/handlers/pipelines.go`, which also maps the `internal/jobs` errors of a pipeline's runs and
 schedules), and the folders handler in `FoldersHandler.writeError`
 (`app/router/handlers/folders.go`). A graph that breaks rules other than the document shape is saved, not a `422`:
@@ -115,11 +112,10 @@ body is validated against its schema.
 
 ## Go client (`libs/client`)
 
-Hand-written against the spec, stdlib only, shares no types with the server. It covers five areas:
+Hand-written against the spec, stdlib only, shares no types with the server. It covers four areas:
 
 - the server: `Info`;
 - jobs: `Jobs`, `RunJob`, `JobRuns`, `JobRun`, `CancelJobRun`, `JobRunLog` and the schedule methods;
-- profiles: `Profiles`, `Profile`, `CreateProfile`, `UpdateProfile`, `DeleteProfile`;
 - pipelines: `Pipelines`, `Pipeline`, `CreatePipeline`, `UpdatePipeline`, `DeletePipeline`, `PipelineNodeTypes`,
   `ValidatePipelineGraph` (a `PipelineValidation`; a broken shape is `ErrValidation`, nothing is stored),
   `RunPipeline`, `SetPipelineDefaults`, `PipelineRuns` (a run is a `JobRun` with `PipelineID`, previews included, told apart by `Job`; follow it with `JobRun` / `JobRunLog`),

@@ -37,7 +37,7 @@ See [architecture.md](architecture.md) for the tiers, [database.md](database.md)
 ## Startup (`runServer`, `app/cmd/server.go`)
 
     resolve config file → getAppCfg → logger → startup + buffered config logs
-      → openDB (deferred Close) → newModules (prober, pipelines, jobs, profiles) → newMainHandler (UI, metrics, router.New)
+      → openDB (deferred Close) → newModules (prober, pipelines, jobs) → newMainHandler (UI, metrics, router.New)
       → servers: main (+ observability if enabled) → jobs.Start → sweepPipelineSchedules
       → serveWithGracefulShutdown
 

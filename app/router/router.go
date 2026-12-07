@@ -25,8 +25,6 @@ type Cfg struct {
 	Logger *slog.Logger
 	// Jobs is the jobs module (internal/jobs); required.
 	Jobs handlers.JobsService
-	// Profiles is the profiles module (internal/profiles); required.
-	Profiles handlers.ProfilesService
 	// Pipelines is the pipelines module (internal/pipelines); required.
 	Pipelines handlers.PipelinesService
 	// Folders lists the server's folders inside the configured roots
@@ -82,9 +80,6 @@ func newRoutes(cfg Cfg) (*mux.Router, error) {
 	logger := cfg.Logger
 	if cfg.Jobs == nil {
 		return nil, errors.New("router: Jobs is required")
-	}
-	if cfg.Profiles == nil {
-		return nil, errors.New("router: Profiles is required")
 	}
 	if cfg.Pipelines == nil {
 		return nil, errors.New("router: Pipelines is required")
