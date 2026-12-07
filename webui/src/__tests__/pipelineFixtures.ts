@@ -1,4 +1,11 @@
-import type { Graph, MediaInfo, NodeSetting, NodeType, PipelinePreview } from '@/lib/api/types'
+import type {
+    Graph,
+    MediaInfo,
+    NodePort,
+    NodeSetting,
+    NodeType,
+    PipelinePreview
+} from '@/lib/api/types'
 
 /** The one property type: its "type" setting chooses the type of its value. */
 const property: NodeType = {
@@ -56,15 +63,15 @@ function wholeNumber(
 /** Re-encode's copiedHelp in internal/pipelines/nodes.go. */
 const copiedHelp = 'A source already at or below this bitrate is copied, not re-encoded.'
 
-const fileIn = { name: 'in', label: 'In', type: 'file', stream: true, error: false, repeat: false }
-const fileOut = {
-    name: 'out',
-    label: 'Out',
-    type: 'file',
-    stream: true,
-    error: false,
-    repeat: false
+/** A stream port named name of the type of the same name: internal/pipelines/nodes.go. */
+function stream(name: string, label: string, over: Partial<NodePort> = {}): NodePort {
+    return { name, label, type: name, stream: true, error: false, repeat: false, ...over }
 }
+
+const fileIn = { ...stream('file', 'In'), name: 'in' }
+const fileOut = { ...stream('file', 'Out'), name: 'out' }
+/** Re-encode's output: a video stream, which only a Container takes. */
+const videoOut = { ...stream('video', 'Video'), name: 'out' }
 
 /** The server's catalogue (GET /pipeline-node-types), in the server's order. */
 export const nodeTypes: NodeType[] = [
@@ -128,7 +135,7 @@ export const nodeTypes: NodeType[] = [
         category: 'Video',
         role: 'transform',
         inputs: [fileIn],
-        outputs: [fileOut],
+        outputs: [videoOut],
         settings: [
             {
                 name: 'encoder',
@@ -233,7 +240,11 @@ export const nodeTypes: NodeType[] = [
         label: 'Container',
         category: 'Video',
         role: 'transform',
-        inputs: [fileIn],
+        inputs: [
+            stream('video', 'Video', { repeat: true }),
+            stream('audio', 'Audio', { repeat: true, optional: true }),
+            stream('subtitle', 'Subtitle', { repeat: true, optional: true })
+        ],
         outputs: [fileOut],
         settings: [
             {
@@ -350,8 +361,8 @@ function reencodeSettings(bitrate: number, tag: string): Record<string, unknown>
 
 /**
  * The user's example: a folder (path) property `in` into Load, two Re-encodes (high,
- * low, by tag), four Containers, one Save. Load's folder carries a stale inline value
- * although it is wired; Save's folder is inline.
+ * low, by tag), each into the Video 1 input of two Containers, one Save. Load's folder
+ * carries a stale inline value although it is wired; Save's folder is inline.
  */
 export function userExample(): Graph {
     return {
@@ -378,10 +389,10 @@ export function userExample(): Graph {
             edge('e1', 'prop', 'value', 'load', 'folder'),
             edge('e2', 'load', 'files', 'high', 'in'),
             edge('e3', 'load', 'files', 'low', 'in'),
-            edge('e4', 'high', 'out', 'h-mp4', 'in'),
-            edge('e5', 'high', 'out', 'h-mkv', 'in'),
-            edge('e6', 'low', 'out', 'l-mp4', 'in'),
-            edge('e7', 'low', 'out', 'l-mkv', 'in'),
+            edge('e4', 'high', 'out', 'h-mp4', 'video_1'),
+            edge('e5', 'high', 'out', 'h-mkv', 'video_1'),
+            edge('e6', 'low', 'out', 'l-mp4', 'video_1'),
+            edge('e7', 'low', 'out', 'l-mkv', 'video_1'),
             edge('e8', 'h-mp4', 'out', 'save', 'in'),
             edge('e9', 'h-mkv', 'out', 'save', 'in'),
             edge('e10', 'l-mp4', 'out', 'save', 'in'),

@@ -7,7 +7,7 @@ import ConfirmDialog from 'primevue/confirmdialog'
 import PipelineEditorView from '@/views/PipelineEditorView.vue'
 import type { Graph, JobRun, Pipeline, PipelineValidation } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
-import { fromFlow, toFlow, withoutPositions } from '@/lib/pipelines'
+import { fromFlow, toFlow, withoutPositions, type FlowEdge, type FlowNode } from '@/lib/pipelines'
 import { APP_HEADER_CONTEXT_ID } from '@/lib/appHeader'
 import type { QueryClient } from '@tanstack/vue-query'
 import { queryKeys } from '@/composables/useApi'
@@ -16,10 +16,12 @@ import { nodeTypes, previewFixture, userExample } from './pipelineFixtures'
 
 vi.mock('@/lib/api/api')
 
-// The stub's viewport, which a test sets, and its setCenter, which a test checks.
+// The stub's viewport, which a test sets, and its setCenter and
+// updateNodeInternals, which a test checks.
 const flowView = vi.hoisted(() => ({
     viewport: { x: 0, y: 0, zoom: 1 },
-    setCenter: vi.fn()
+    setCenter: vi.fn(),
+    updateNodeInternals: vi.fn()
 }))
 
 // Every node of the stub measures this much, as Vue Flow would once rendered.
@@ -79,7 +81,8 @@ vi.mock('@vue-flow/core', async () => {
                     addSelectedEdges: (picked: StubEdge[]) =>
                         select(new Set(), new Set(picked.map((e) => e.id))),
                     getViewport: () => ({ ...flowView.viewport }),
-                    setCenter: flowView.setCenter
+                    setCenter: flowView.setCenter,
+                    updateNodeInternals: flowView.updateNodeInternals
                 })
             )
             return () =>
@@ -359,6 +362,108 @@ describe('Pipeline editor', () => {
         expect(w.find('[data-node="load"] [data-test="inline-extensions"]').exists()).toBe(false)
         const socket = w.find('[data-node="load"] [data-handle="target:extensions"]')
         expect(socket.classes()).toContain('port-list')
+    })
+
+    describe('numbered inputs', () => {
+        // The Container h-mp4 with its video wire (e4) removed.
+        function withoutE4(): Pipeline {
+            const g = userExample()
+            return pipeline({ graph: { ...g, edges: g.edges.filter((e) => e.id !== 'e4') } })
+        }
+
+        // The target handles of a node, top to bottom, with their row's label.
+        function inputsOf(w: VueWrapper, nodeId: string) {
+            return w
+                .findAll(`[data-node="${nodeId}"] .port.in`)
+                .map((row) => [
+                    row.find('[data-handle]').attributes('data-handle'),
+                    row.find('.port-label').text()
+                ])
+        }
+
+        it('shows a free Video 2 once Video 1 is wired, and has Vue Flow measure the node again', async () => {
+            vi.mocked(api.getPipeline).mockResolvedValue(withoutE4())
+            const w = await mountEditor()
+            expect(inputsOf(w, 'h-mp4')).toEqual([
+                ['target:video_1', 'Video 1'],
+                ['target:audio_1', 'Audio 1'],
+                ['target:subtitle_1', 'Subtitle 1']
+            ])
+            flowView.updateNodeInternals.mockClear()
+
+            w.findComponent({ name: 'VueFlow' }).vm.$emit('connect', {
+                source: 'high',
+                sourceHandle: 'out',
+                target: 'h-mp4',
+                targetHandle: 'video_1'
+            })
+            await flushPromises()
+
+            expect(inputsOf(w, 'h-mp4')).toEqual([
+                ['target:video_1', 'Video 1'],
+                ['target:video_2', 'Video 2'],
+                ['target:audio_1', 'Audio 1'],
+                ['target:subtitle_1', 'Subtitle 1']
+            ])
+            expect(flowView.updateNodeInternals).toHaveBeenCalledWith(['h-mp4'])
+        })
+
+        it('relabels the numbered inputs by position when a middle wire is removed, as a reload shows them', async () => {
+            const g = userExample()
+            g.edges.push(
+                {
+                    id: 'v2',
+                    from: { node: 'low', port: 'out' },
+                    to: { node: 'h-mp4', port: 'video_2' }
+                },
+                {
+                    id: 'v3',
+                    from: { node: 'low', port: 'out' },
+                    to: { node: 'h-mp4', port: 'video_3' }
+                }
+            )
+            vi.mocked(api.getPipeline).mockResolvedValue(pipeline({ graph: g }))
+            const w = await mountEditor()
+            const flow = w.findComponent({ name: 'VueFlow' })
+            const edges = flow.props('edges') as { id: string }[]
+            flow.vm.$emit(
+                'update:edges',
+                edges.filter((e) => e.id !== 'v2')
+            )
+            await flushPromises()
+
+            const relabelled = [
+                ['target:video_1', 'Video 1'],
+                ['target:video_3', 'Video 2'],
+                ['target:video_4', 'Video 3'],
+                ['target:audio_1', 'Audio 1'],
+                ['target:subtitle_1', 'Subtitle 1']
+            ]
+            expect(inputsOf(w, 'h-mp4')).toEqual(relabelled)
+
+            // the saved graph reads back the same
+            const saved = fromFlow(
+                flow.props('nodes') as FlowNode[],
+                flow.props('edges') as FlowEdge[]
+            )
+            vi.mocked(api.getPipeline).mockResolvedValue(pipeline({ graph: saved }))
+            for (const m of mounted.splice(0)) m.unmount()
+            const reloaded = await mountEditor()
+            expect(inputsOf(reloaded, 'h-mp4')).toEqual(relabelled)
+        })
+
+        it('leaves Vue Flow alone when no node’s inputs change', async () => {
+            const w = await mountEditor()
+            flowView.updateNodeInternals.mockClear()
+            w.findComponent({ name: 'VueFlow' }).vm.$emit('connect', {
+                source: 'load',
+                sourceHandle: 'files',
+                target: 'save',
+                targetHandle: 'in'
+            })
+            await flushPromises()
+            expect(flowView.updateNodeInternals).not.toHaveBeenCalled()
+        })
     })
 
     it('saves the graph from fromFlow', async () => {

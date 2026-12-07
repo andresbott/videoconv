@@ -227,7 +227,8 @@ export interface PreviewItemError {
 export interface NodePort {
     name: string
     label: string
-    // 'file' for a stream, or text, number, bool, path, list for a value.
+    // file, video, audio or subtitle for a stream, or text, number, bool,
+    // path, list for a value.
     type: string
     stream: boolean
     // True only on an error output: where a node sends the items it fails.

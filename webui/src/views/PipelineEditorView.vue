@@ -39,6 +39,7 @@ import {
     canConnect,
     fittingEdges,
     fromFlow,
+    inputHandles,
     newNode,
     nodeTitle,
     NODE_TYPE_MIME,
@@ -380,6 +381,31 @@ const wiredInputs = computed(() => {
     for (const e of edges.value) (out[e.target] ??= []).push(e.targetHandle)
     return out
 })
+
+// The input handles of each node with a repeatable input, as PipelineNode
+// draws them. Vue Flow measures a node's handles when the node mounts or
+// resizes; when an instance is added or removed it is told to measure that
+// node again, so a wire reaches a new handle and none snaps to a removed one.
+const repeatHandles = computed(() => {
+    const out: Record<string, string> = {}
+    for (const n of nodes.value) {
+        const t = typeById.value.get(n.data.nodeType)
+        if (!t?.inputs.some((p) => p.repeat)) continue
+        out[n.id] = inputHandles(t, wiredInputs.value[n.id] ?? [])
+            .map((h) => h.name)
+            .join(' ')
+    }
+    return out
+})
+
+watch(
+    repeatHandles,
+    (now, before) => {
+        const changed = Object.keys(now).filter((id) => id in before && now[id] !== before[id])
+        if (changed.length > 0) flow.value?.updateNodeInternals(changed)
+    },
+    { flush: 'post' }
+)
 
 function isValidConnection(c: Candidate) {
     return canConnect(types.value, nodes.value, edges.value, c)
@@ -1041,6 +1067,15 @@ watch(
 }
 .canvas :deep(.edge-list .vue-flow__edge-path) {
     stroke: var(--c-orange-500);
+}
+.canvas :deep(.edge-video .vue-flow__edge-path) {
+    stroke: var(--c-indigo-500);
+}
+.canvas :deep(.edge-audio .vue-flow__edge-path) {
+    stroke: var(--c-lime-500);
+}
+.canvas :deep(.edge-subtitle .vue-flow__edge-path) {
+    stroke: var(--c-fuchsia-500);
 }
 .canvas :deep(.edge-problem .vue-flow__edge-path) {
     stroke: var(--app-danger);

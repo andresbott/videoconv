@@ -2,10 +2,11 @@
 import { computed } from 'vue'
 import { Handle, Position } from '@vue-flow/core'
 import type { NodePort, NodeType } from '@/lib/api/types'
-import { displayValue, nodeTitle, outputsOf, type FlowNode } from '@/lib/pipelines'
+import { displayValue, inputHandles, nodeTitle, outputsOf, type FlowNode } from '@/lib/pipelines'
 
 // One node on the canvas: a handle per port, coloured by the port's type (a
-// property's by the type it is set to), and the value of each value input
+// property's by the type it is set to), a repeatable input as its wired
+// instances plus one free one (inputHandles), and the value of each value input
 // nothing is wired into, read only (an optional input has none: unwired, the
 // node's setting of the same name applies). An error output, where the node
 // sends the items it fails, has its label in the danger colour with a tooltip;
@@ -22,6 +23,7 @@ const props = defineProps<{
 }>()
 
 const title = computed(() => nodeTitle(props.nodeType, props.data.settings, props.data.nodeType))
+const inputs = computed(() => (props.nodeType ? inputHandles(props.nodeType, props.wired) : []))
 const outputs = computed(() =>
     props.nodeType ? outputsOf(props.nodeType, props.data.settings) : []
 )
@@ -43,16 +45,16 @@ function inline(p: NodePort) {
             <span>{{ title }}</span>
             <i v-if="problems.length" class="pi pi-exclamation-circle" aria-label="Has problems" />
         </header>
-        <div v-for="p in nodeType?.inputs ?? []" :key="`in-${p.name}`" class="port in">
+        <div v-for="i in inputs" :key="`in-${i.name}`" class="port in">
             <Handle
-                :id="p.name"
+                :id="i.name"
                 type="target"
                 :position="Position.Left"
-                :class="['handle', `port-${p.type}`]"
+                :class="['handle', `port-${i.port.type}`]"
             />
-            <span class="port-label">{{ p.label }}</span>
-            <span v-if="inline(p)" class="inline-value" :data-test="`inline-${p.name}`">
-                {{ displayValue(data.inputs[p.name]) }}
+            <span class="port-label">{{ i.label }}</span>
+            <span v-if="inline(i.port)" class="inline-value" :data-test="`inline-${i.name}`">
+                {{ displayValue(data.inputs[i.name]) }}
             </span>
         </div>
         <div
@@ -159,5 +161,14 @@ function inline(p: NodePort) {
 }
 .port-list {
     background: var(--c-orange-500);
+}
+.port-video {
+    background: var(--c-indigo-500);
+}
+.port-audio {
+    background: var(--c-lime-500);
+}
+.port-subtitle {
+    background: var(--c-fuchsia-500);
 }
 </style>

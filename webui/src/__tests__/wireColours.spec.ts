@@ -18,4 +18,10 @@ describe('wire colours', () => {
         expect(Object.keys(sockets)).toContain('list')
         expect(wires).toEqual(sockets)
     })
+
+    it('gives the video, audio and subtitle sockets colours of their own', () => {
+        const sockets = coloursOf(node, 'port-', 'background')
+        expect(Object.keys(sockets)).toEqual(expect.arrayContaining(['video', 'audio', 'subtitle']))
+        expect(new Set(Object.values(sockets)).size).toBe(Object.keys(sockets).length)
+    })
 })

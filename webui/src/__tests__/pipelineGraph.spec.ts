@@ -10,6 +10,8 @@ import {
     formFields,
     fromFlow,
     groupByCategory,
+    inputHandles,
+    instancePort,
     newNode,
     nodeFields,
     nodeTitle,
@@ -219,6 +221,109 @@ describe('canConnect', () => {
                 targetHandle: 'in'
             })
         ).toBe(false)
+    })
+
+    it('rejects Re-encode’s video into Save to folder’s file input', () => {
+        expect(c('high', 'out', 'save', 'in')).toBe(false)
+    })
+
+    it('accepts Re-encode’s video into a Container’s numbered video input', () => {
+        const free = edges.filter((e) => e.target !== 'h-mp4')
+        expect(
+            canConnect(nodeTypes, nodes, free, {
+                source: 'high',
+                sourceHandle: 'out',
+                target: 'h-mp4',
+                targetHandle: 'video_1'
+            })
+        ).toBe(true)
+    })
+
+    it('rejects a second wire into a numbered input', () => {
+        // h-mp4's video_1 has high's wire (e4)
+        expect(c('low', 'out', 'h-mp4', 'video_1')).toBe(false)
+    })
+
+    it('accepts a wire into the next numbered input while the first is wired', () => {
+        expect(c('low', 'out', 'h-mp4', 'video_2')).toBe(true)
+    })
+
+    it('rejects the group name and names that only look like numbered inputs', () => {
+        for (const port of ['video', 'video_0', 'video_01', 'video_x', 'in_1']) {
+            expect(c('low', 'out', 'h-mp4', port)).toBe(false)
+        }
+    })
+
+    it('drops no wire into a numbered input that fits', () => {
+        expect(fittingEdges(nodeTypes, nodes, edges)).toEqual(edges)
+    })
+})
+
+describe('instancePort', () => {
+    const inputs = typeOf('mock.container').inputs
+
+    it('resolves a numbered input to its group’s port under the instance name', () => {
+        expect(instancePort(inputs, 'video_2')).toEqual({ ...inputs[0], name: 'video_2' })
+        expect(instancePort(inputs, 'audio_12')).toEqual({ ...inputs[1], name: 'audio_12' })
+    })
+
+    it('resolves a plain input by its name', () => {
+        const save = typeOf('mock.save_folder').inputs
+        expect(instancePort(save, 'folder')).toBe(save[1])
+    })
+
+    it('refuses the group name, a zero, a leading zero, a non-number and a plain port’s instance', () => {
+        for (const name of ['video', 'video_0', 'video_01', 'video_x', 'video_', '_1']) {
+            expect(instancePort(inputs, name)).toBeUndefined()
+        }
+        expect(instancePort(typeOf('mock.save_folder').inputs, 'in_1')).toBeUndefined()
+    })
+})
+
+describe('inputHandles', () => {
+    const container = typeOf('mock.container')
+    const handles = (wired: string[]) =>
+        inputHandles(container, wired).map((h) => [h.name, h.label])
+
+    it('shows one free numbered input per group with no wire', () => {
+        expect(handles([])).toEqual([
+            ['video_1', 'Video 1'],
+            ['audio_1', 'Audio 1'],
+            ['subtitle_1', 'Subtitle 1']
+        ])
+    })
+
+    it('shows the wired inputs labelled by position, then a free one after the highest', () => {
+        // the middle of three audio wires (audio_2) was deleted
+        expect(handles(['audio_3', 'video_1', 'audio_1'])).toEqual([
+            ['video_1', 'Video 1'],
+            ['video_2', 'Video 2'],
+            ['audio_1', 'Audio 1'],
+            ['audio_3', 'Audio 2'],
+            ['audio_4', 'Audio 3'],
+            ['subtitle_1', 'Subtitle 1']
+        ])
+    })
+
+    it('carries the group’s port under the instance name', () => {
+        const [video] = inputHandles(container, ['video_1'])
+        expect(video!.port).toEqual({ ...container.inputs[0], name: 'video_1' })
+    })
+
+    it('counts an input with two wires once and ignores names that are no instance', () => {
+        expect(handles(['video_1', 'video_1', 'video_0', 'video', 'nope_1'])).toEqual([
+            ['video_1', 'Video 1'],
+            ['video_2', 'Video 2'],
+            ['audio_1', 'Audio 1'],
+            ['subtitle_1', 'Subtitle 1']
+        ])
+    })
+
+    it('keeps the plain inputs as they are, in socket order', () => {
+        const save = typeOf('mock.save_folder')
+        expect(inputHandles(save, ['in'])).toEqual(
+            save.inputs.map((p) => ({ name: p.name, label: p.label, port: p }))
+        )
     })
 })
 
