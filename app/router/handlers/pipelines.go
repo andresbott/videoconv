@@ -180,6 +180,8 @@ type nodePortResponse struct {
 	Error bool `json:"error"`
 	// Repeat is required, so it is sent on every port, false included.
 	Repeat bool `json:"repeat"`
+	// TypeFrom is sent only on a port typed by a setting.
+	TypeFrom string `json:"typeFrom,omitempty"`
 }
 
 type nodeSettingResponse struct {
@@ -306,7 +308,7 @@ func toNodePorts(ports []fg.Port) []nodePortResponse {
 	out := make([]nodePortResponse, 0, len(ports))
 	for _, p := range ports {
 		out = append(out, nodePortResponse{Name: p.Name, Label: p.Label, Type: p.Type, Stream: p.Stream,
-			Optional: p.Optional, Error: p.Error, Repeat: p.Repeat})
+			Optional: p.Optional, Error: p.Error, Repeat: p.Repeat, TypeFrom: p.TypeFrom})
 	}
 	return out
 }

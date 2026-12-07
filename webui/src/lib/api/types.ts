@@ -244,6 +244,11 @@ export interface NodePort {
     // applies; wired, the wired value replaces it for the run. On a repeatable
     // stream input, the group may have no wired instance.
     optional?: boolean
+    // Present only on a stream port typed by a setting: the name of a select
+    // setting of the node type whose value, for each node, is the port's type
+    // (its default when the stored value is not an option). `type` is the
+    // port's type with that default.
+    typeFrom?: string
 }
 
 // 'multiSelect' is a list of strings, each one of options. 'value' is a value

@@ -1556,6 +1556,33 @@ func TestNodeTypesRepeatableInputs(t *testing.T) {
 	}
 }
 
+// TestNodeTypesTypeFrom checks the catalogue sends typeFrom "type" on the
+// Merge node's in and out ports and leaves it out on every other port, and
+// that the answer matches the spec.
+func TestNodeTypesTypeFrom(t *testing.T) {
+	// typed holds "<type id>.<in|out>.<port name>" of every port typed by a setting.
+	typed := map[string]bool{"mock.merge.in.in": true, "mock.merge.out.out": true}
+	found := 0
+	for _, nt := range fetchNodeTypePorts(t) {
+		for side, ports := range map[string][]map[string]any{"in": nt.Inputs, "out": nt.Outputs} {
+			for _, p := range ports {
+				v, ok := p["typeFrom"]
+				if typed[fmt.Sprintf("%s.%s.%v", nt.ID, side, p["name"])] {
+					found++
+					if v != "type" {
+						t.Errorf("%s %s port %v: got typeFrom %v, want type", nt.ID, side, p["name"], v)
+					}
+				} else if ok {
+					t.Errorf("%s %s port %v: got typeFrom %v, want none", nt.ID, side, p["name"], v)
+				}
+			}
+		}
+	}
+	if found != len(typed) {
+		t.Errorf("found %d of the %d typed ports", found, len(typed))
+	}
+}
+
 // heldPreviews holds every preview until release is closed or its run is
 // stopped, then hands it to the pipelines module, so a stopped preview is
 // stored as canceled.

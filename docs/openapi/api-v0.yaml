@@ -1352,6 +1352,14 @@ components:
             setting's `options` do not constrain it. It takes no inline value.
             On a repeatable stream input (`repeat`) it means the group may have
             no wired instance. Absent means false.
+        typeFrom:
+          type: string
+          description: >
+            Present only on a stream port typed by a setting: the name of a
+            `select` setting of the node type whose value is this port's type,
+            for each node. A stored value that is not one of the setting's
+            `options` gives the setting's default. `type` is the type the port
+            has with that default. Absent means the port's type is `type`.
 
     NodeSetting:
       type: object
