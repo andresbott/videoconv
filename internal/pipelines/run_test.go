@@ -394,6 +394,14 @@ func defaultEncodeSettings() encodeSettings {
 func TestReencodedPrediction(t *testing.T) {
 	in := fakeMedia("movie.mkv")
 	withMax := func(e encodeSettings, h int) encodeSettings { e.MaxHeight = h; return e }
+	// high is the fake movie with its video track h px high, still 8 000 kbps,
+	// above every default target.
+	high := func(h int) Media {
+		m := in
+		m.Tracks = slices.Clone(in.Tracks)
+		m.Tracks[0].Height = h
+		return m
+	}
 	// cover adds a cover art taller than 720 px with an unknown bit rate.
 	cover := in
 	cover.Tracks = append(slices.Clone(in.Tracks), Track{Index: 4, Kind: TrackVideo, Codec: "mjpeg", Width: 600, Height: 900, AttachedPic: true})
@@ -419,6 +427,10 @@ func TestReencodedPrediction(t *testing.T) {
 		wantErr []string
 	}{
 		{name: "by height, 1080 tier", in: in, e: defaultEncodeSettings(), codec: "hevc", rate: 2_200_000, w: 1920, h: 1080},
+		{name: "by height, 1079 is the 720 tier", in: high(1079), e: defaultEncodeSettings(), codec: "hevc", rate: 1_900_000, w: 1920, h: 1079},
+		{name: "by height, 720 is the 720 tier", in: high(720), e: defaultEncodeSettings(), codec: "hevc", rate: 1_900_000, w: 1920, h: 720},
+		{name: "by height, 719 is below 720", in: high(719), e: defaultEncodeSettings(), codec: "hevc", rate: 1_500_000, w: 1920, h: 719},
+		{name: "by height, below 720 tier", in: high(480), e: defaultEncodeSettings(), codec: "hevc", rate: 1_500_000, w: 1920, h: 480},
 		{name: "fixed", in: in, e: encodeSettings{Mode: modeFixedBitrate, Bitrate: 3000}, codec: "hevc", rate: 3_000_000, w: 1920, h: 1080},
 		{name: "quality 28", in: in, e: encodeSettings{Mode: modeQualityLevel, QualityLevel: 28}, codec: "hevc", rate: 4_000_000, w: 1920, h: 1080},
 		{name: "scaled", in: in, e: withMax(defaultEncodeSettings(), 720), codec: "hevc", rate: 2_200_000, w: 1280, h: 720},
