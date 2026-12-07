@@ -46,7 +46,9 @@ func videoDir(t *testing.T, names ...string) string {
 // exampleDir is a folder for userExample: movie.mkv and show.mp4.
 func exampleDir(t *testing.T) string { return videoDir(t, "movie.mkv", "show.mp4") }
 
-// userExample loads the mkv and mp4 files of the folder in its property "in".
+// userExample loads the mkv and mp4 files of the folder in its property "in",
+// re-encodes each at two bit rates, tagged high and low, puts each video into
+// an mp4 and an mkv Container, and saves all four files into /out.
 func userExample() Document {
 	return Document{
 		Version: DocVersion,
@@ -65,10 +67,10 @@ func userExample() Document {
 			edge("e0", "in", "value", "load", "folder"),
 			edge("e1", "load", "files", "hi", "in"),
 			edge("e2", "load", "files", "lo", "in"),
-			edge("e3", "hi", "out", "hi4", "in"),
-			edge("e4", "hi", "out", "hik", "in"),
-			edge("e5", "lo", "out", "lo4", "in"),
-			edge("e6", "lo", "out", "lok", "in"),
+			edge("e3", "hi", "out", "hi4", "video_1"),
+			edge("e4", "hi", "out", "hik", "video_1"),
+			edge("e5", "lo", "out", "lo4", "video_1"),
+			edge("e6", "lo", "out", "lok", "video_1"),
 			edge("e7", "hi4", "out", "save", "in"),
 			edge("e8", "hik", "out", "save", "in"),
 			edge("e9", "lo4", "out", "save", "in"),
@@ -117,7 +119,7 @@ func TestRunUserExample(t *testing.T) {
 }
 
 // simpleChain loads the mkv files of folder, passes them through mid and
-// saves them to /out.
+// saves them to /out. A Container in mid takes the item on its video_1 input.
 func simpleChain(folder string, mid []DocNode, saveSettings map[string]any) Document {
 	nodes := []DocNode{
 		node("load", "mock.load_folder", map[string]any{"extensions": []any{"mkv"}}, map[string]any{"folder": folder}),
@@ -127,17 +129,199 @@ func simpleChain(folder string, mid []DocNode, saveSettings map[string]any) Docu
 	var edges []DocEdge
 	prev, port := "load", "files"
 	for i, n := range nodes[1:] {
-		edges = append(edges, edge("e"+string(rune('0'+i)), prev, port, n.ID, "in"))
+		in := "in"
+		if n.Type == "mock.container" {
+			in = "video_1"
+		}
+		edges = append(edges, edge("e"+string(rune('0'+i)), prev, port, n.ID, in))
 		prev, port = n.ID, "out"
 	}
 	return Document{Version: DocVersion, Nodes: nodes, Edges: edges}
 }
 
+// containerNode is a Container node "c" in container c.
+func containerNode(c string) DocNode {
+	return node("c", "mock.container", map[string]any{"container": c}, nil)
+}
+
+// reencodeIntoContainer is a Re-encode node with tag at a fixed 3 000 kbps
+// and a Container node in container c, for simpleChain.
+func reencodeIntoContainer(tag, c string) []DocNode {
+	return []DocNode{node("re", "mock.reencode", fixedBitrate(3000, tag), nil), containerNode(c)}
+}
+
+func TestReencodeAndContainerPorts(t *testing.T) {
+	re := reencode()
+	wantRe := []flowgraph.Port{{Name: "out", Label: "Video", Type: "video", Stream: true}}
+	if !reflect.DeepEqual(re.Outputs, wantRe) || !reflect.DeepEqual(re.Inputs, []flowgraph.Port{fileIn}) {
+		t.Errorf("re-encode ports: inputs %+v, outputs %+v", re.Inputs, re.Outputs)
+	}
+	c := container()
+	wantIn := []flowgraph.Port{
+		{Name: "video", Label: "Video", Type: "video", Stream: true, Repeat: true},
+		{Name: "audio", Label: "Audio", Type: "audio", Stream: true, Repeat: true, Optional: true},
+		{Name: "subtitle", Label: "Subtitle", Type: "subtitle", Stream: true, Repeat: true, Optional: true},
+	}
+	if !reflect.DeepEqual(c.Inputs, wantIn) || !reflect.DeepEqual(c.Outputs, []flowgraph.Port{fileOut}) {
+		t.Errorf("container ports: inputs %+v, outputs %+v", c.Inputs, c.Outputs)
+	}
+	if !flowgraph.IsJoin(c) || c.Process != nil || c.Combine == nil {
+		t.Error("the container must be a join with Combine and no Process")
+	}
+}
+
+// TestReencodeOutputsOnlyVideo re-encodes an item holding video, audio,
+// subtitle and cover art: its video stream keeps the re-encoded video and the
+// cover art only, with their ffprobe indexes, its bit rate theirs.
+func TestReencodeOutputsOnlyVideo(t *testing.T) {
+	in := fakeMedia("movie.mkv")
+	cover := Track{Index: 4, Kind: TrackVideo, Codec: "mjpeg", Width: 600, Height: 900, AttachedPic: true}
+	in.Tracks = append(in.Tracks, cover)
+	got, out, err := reencode().Process(context.Background(),
+		flowgraph.NodeContext{Settings: fixedBitrate(3000, "")}, video{Name: "movie", Media: in})
+	if err != nil || out != "" {
+		t.Fatalf("out %q, err %v", out, err)
+	}
+	wantTracks := []Track{mustReencode(t, in, encodeSettings{Mode: modeFixedBitrate, Bitrate: 3000}).Tracks[0], cover}
+	m := got.Media
+	if !reflect.DeepEqual(m.Tracks, wantTracks) || wantTracks[0].Codec != "hevc" {
+		t.Errorf("tracks = %+v, want %+v", m.Tracks, wantTracks)
+	}
+	if m.DurationSec != in.DurationSec || m.BitRate != 3_000_000 || m.SizeBytes != int64(3_000_000*in.DurationSec/8) {
+		t.Errorf("duration %v, bit rate %d, size %d", m.DurationSec, m.BitRate, m.SizeBytes)
+	}
+	if len(in.Tracks) != 5 || in.Tracks[1].Kind != TrackAudio {
+		t.Errorf("the input media was changed: %+v", in.Tracks)
+	}
+}
+
+// TestContainerComposes joins two video inputs, an audio and a subtitle one
+// into one file: name, tags and source from video_2, the lowest instance
+// (video_10 sorts before it as text), tracks of each input's kind only, video,
+// then audio, then subtitle, in instance order, renumbered from 0.
+func TestContainerComposes(t *testing.T) {
+	hevc := func(index int, rate int64) Track {
+		return Track{Index: index, Kind: TrackVideo, Codec: "hevc", BitRate: rate, Width: 1920, Height: 1080}
+	}
+	aac := Track{Index: 1, Kind: TrackAudio, Codec: "aac", Language: "eng", BitRate: 192_000}
+	sub := Track{Index: 3, Kind: TrackSubtitle, Codec: "mov_text", Language: "eng"}
+	low := video{Name: "a", Tags: []string{"lo"}, Ext: ".mkv", Source: "/in/a.mkv",
+		Media: Media{Container: "mkv", DurationSec: 100, Tracks: []Track{hevc(0, 2_000_000)}}}
+	high := video{Name: "b", Tags: []string{"hq"}, Ext: ".mp4", Source: "/in/b.mp4",
+		Media: Media{Container: "mp4", DurationSec: 90, Tracks: []Track{hevc(2, 5_000_000)}}}
+	in := map[string]video{
+		"video_10":   high,
+		"video_2":    low,
+		"audio_1":    {Name: "c", Media: Media{DurationSec: 80, Tracks: []Track{hevc(0, 8_000_000), aac}}},
+		"subtitle_1": {Name: "d", Media: Media{DurationSec: 120, Tracks: []Track{aac, sub}}},
+	}
+	got, out, err := container().Combine(context.Background(),
+		flowgraph.NodeContext{Settings: map[string]any{"container": "mkv"}}, in)
+	if err != nil || out != "" {
+		t.Fatalf("out %q, err %v", out, err)
+	}
+	const rate = 2_000_000 + 5_000_000 + 192_000
+	want := video{Name: "a", Tags: []string{"lo"}, Ext: ".mkv", Source: "/in/a.mkv", Media: Media{
+		Container: "mkv", DurationSec: 120, BitRate: rate, SizeBytes: rate * 120 / 8,
+		Tracks: []Track{hevc(0, 2_000_000), hevc(1, 5_000_000),
+			{Index: 2, Kind: TrackAudio, Codec: "aac", Language: "eng", BitRate: 192_000},
+			{Index: 3, Kind: TrackSubtitle, Codec: "subrip", Language: "eng"}},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+	if high.Media.Tracks[0].Index != 2 || in["subtitle_1"].Media.Tracks[1].Codec != "mov_text" {
+		t.Error("the input media was changed")
+	}
+}
+
+// TestContainerEdgeCases: a failed file's unknown media stays unknown, and a
+// call without a video input, or with an input that is none of the
+// Container's, fails instead of making a file up.
+func TestContainerEdgeCases(t *testing.T) {
+	nc := flowgraph.NodeContext{Settings: map[string]any{"container": "mp4"}}
+	got, _, err := container().Combine(context.Background(), nc,
+		map[string]video{"video_1": {Name: "broken", Ext: ".mkv", Source: "/in/broken.mkv", Err: "boom"}})
+	if want := (video{Name: "broken", Ext: ".mp4", Source: "/in/broken.mkv", Err: "boom"}); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("unknown media: got %+v, %v; want %+v", got, err, want)
+	}
+	for name, in := range map[string]map[string]video{
+		"no input":         {},
+		"no video input":   {"audio_1": {}},
+		"an unknown input": {"video_1": {}, "extra_1": {}},
+	} {
+		if _, _, err := container().Combine(context.Background(), nc, in); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+// TestReencodeToSaveIsInvalid: a video stream is not a file, so Re-encode
+// cannot feed Save to folder.
+func TestReencodeToSaveIsInvalid(t *testing.T) {
+	doc := simpleChain("/in", []DocNode{node("re", "mock.reencode", byHeight(""), nil)}, nil)
+	var got []string
+	for _, p := range problems(doc) {
+		got = append(got, p.Pointer+" "+p.Msg)
+	}
+	if want := "/graph/edges/1 cannot connect video to file"; !slices.Contains(got, want) {
+		t.Errorf("problems = %v, want %q among them", got, want)
+	}
+}
+
+// TestRunThroughContainer runs and previews Load folder → Re-encode →
+// Container → Save to folder: the file takes the Container's extension, and
+// its planned media holds only the video, as nothing feeds audio.
+func TestRunThroughContainer(t *testing.T) {
+	doc := simpleChain(videoDir(t, "movie.mkv"), reencodeIntoContainer("hq", "mp4"), nil)
+	res, err := RunDocument(context.Background(), doc, nil, fakeProber{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/out/movie.hq.mp4"}; !slices.Equal(res.Outputs, want) || len(res.Errors) != 0 {
+		t.Errorf("outputs = %v, errors = %v, want %v", res.Outputs, res.Errors, want)
+	}
+	pv, err := PreviewDocument(context.Background(), doc, nil, fakeProber{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pv.Outputs) != 1 || pv.Outputs[0].Media.Container != "mp4" || len(pv.Outputs[0].Media.Tracks) != 1 ||
+		pv.Outputs[0].Media.Tracks[0].Kind != TrackVideo {
+		t.Errorf("preview outputs = %+v, want one mp4 holding one video track", pv.Outputs)
+	}
+}
+
+// TestFailedFileBesideContainer loads a broken and a good file into
+// Re-encode → Container → Save, the broken one going to its wired Failed
+// output: it is a handled failure only, the Container adds none, and the good
+// file is saved.
+func TestFailedFileBesideContainer(t *testing.T) {
+	doc := simpleChain(videoDir(t, "broken.mkv", "movie.mkv"), reencodeIntoContainer("", "mp4"), nil)
+	doc.Nodes = append(doc.Nodes, node("aside", "mock.save_folder", nil, map[string]any{"folder": "/failed"}))
+	doc.Edges = append(doc.Edges, edge("ef", "load", "failed", "aside", "in"))
+	for name, preview := range map[string]bool{"run": false, "preview": true} {
+		t.Run(name, func(t *testing.T) {
+			errs, err := runEnv(context.Background(), newExecEnv(preview, brokenProber()), doc, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(errs) != 1 || errs[0].NodeID != "load" || !errs[0].Handled {
+				t.Errorf("errors = %+v, want the one handled failure of load", errs)
+			}
+		})
+	}
+	res, err := RunDocument(context.Background(), doc, nil, brokenProber())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/failed/broken.mkv", "/out/movie.mp4"}; !slices.Equal(res.Outputs, want) {
+		t.Errorf("outputs = %v, want %v", res.Outputs, want)
+	}
+}
+
 func TestCustomTagAndPattern(t *testing.T) {
-	doc := simpleChain(videoDir(t, "movie.mkv"), []DocNode{
-		node("re", "mock.reencode", fixedBitrate(3000, "hq"), nil),
-		node("c", "mock.container", map[string]any{"container": "mp4"}, nil),
-	}, map[string]any{"pattern": "{name}-{tags}.{ext}"})
+	doc := simpleChain(videoDir(t, "movie.mkv"), reencodeIntoContainer("hq", "mp4"),
+		map[string]any{"pattern": "{name}-{tags}.{ext}"})
 	res, err := RunDocument(context.Background(), doc, nil, fakeProber{})
 	if err != nil {
 		t.Fatal(err)
@@ -148,9 +332,7 @@ func TestCustomTagAndPattern(t *testing.T) {
 }
 
 func TestNoTagsNoDot(t *testing.T) {
-	doc := simpleChain(videoDir(t, "movie.mkv"), []DocNode{
-		node("c", "mock.container", map[string]any{"container": "mkv"}, nil),
-	}, nil)
+	doc := simpleChain(videoDir(t, "movie.mkv"), nil, nil)
 	res, err := RunDocument(context.Background(), doc, nil, fakeProber{})
 	if err != nil {
 		t.Fatal(err)
@@ -166,15 +348,17 @@ func TestDuplicateOutputIsItemError(t *testing.T) {
 		Nodes: []DocNode{
 			node("load", "mock.load_folder", map[string]any{"extensions": []any{"mkv"}},
 				map[string]any{"folder": videoDir(t, "movie.mkv")}),
+			node("re", "mock.reencode", byHeight(""), nil),
 			node("a", "mock.container", map[string]any{"container": "mp4"}, nil),
 			node("b", "mock.container", map[string]any{"container": "mp4"}, nil),
 			node("save", "mock.save_folder", nil, map[string]any{"folder": "/out"}),
 		},
 		Edges: []DocEdge{
-			edge("e0", "load", "files", "a", "in"),
-			edge("e1", "load", "files", "b", "in"),
-			edge("e2", "a", "out", "save", "in"),
-			edge("e3", "b", "out", "save", "in"),
+			edge("e0", "load", "files", "re", "in"),
+			edge("e1", "re", "out", "a", "video_1"),
+			edge("e2", "re", "out", "b", "video_1"),
+			edge("e3", "a", "out", "save", "in"),
+			edge("e4", "b", "out", "save", "in"),
 		},
 	}
 	res, err := RunDocument(context.Background(), doc, nil, fakeProber{})
@@ -572,6 +756,7 @@ func TestReencodeReadsDefaultsAndJSONNumbers(t *testing.T) {
 func TestReencodeConflictIsAnItemError(t *testing.T) {
 	doc := simpleChain(videoDir(t, "movie.mkv"), []DocNode{
 		node("re", "mock.reencode", map[string]any{"qualityMode": "fixed_bitrate", "bitrate": float64(9000), "maxHeight": float64(720)}, nil),
+		containerNode("mkv"),
 	}, nil)
 	// Each mode returns the item errors and the number of outputs.
 	modes := []struct {
@@ -613,7 +798,7 @@ func TestReencodeConflictIsAnItemError(t *testing.T) {
 func TestOldReencodeNodeIsInvalid(t *testing.T) {
 	dir := videoDir(t, "movie.mkv")
 	doc := simpleChain(dir, []DocNode{
-		node("re", "mock.reencode", map[string]any{"quality": "high", "tag": "hq"}, nil),
+		node("re", "mock.reencode", map[string]any{"quality": "high", "tag": "hq"}, nil), containerNode("mkv"),
 	}, nil)
 	var got []string
 	for _, p := range problems(doc) {
@@ -630,6 +815,7 @@ func TestOldReencodeNodeIsInvalid(t *testing.T) {
 			"bitrateSmall": float64(1500), "bitrateMedium": float64(1900), "bitrateHigh": float64(2200),
 			"h265Profile": "auto", "tag": "hq",
 		}, nil),
+		containerNode("mkv"),
 	}, nil)
 	if ps := problems(applied); len(ps) != 0 {
 		t.Errorf("after Apply: problems = %v, want none", ps)
@@ -644,7 +830,7 @@ func TestOldReencodeNodeIsInvalid(t *testing.T) {
 }
 
 func TestReencodeEmptyTagAddsNothing(t *testing.T) {
-	doc := simpleChain(videoDir(t, "movie.mkv"), []DocNode{node("re", "mock.reencode", byHeight(""), nil)}, nil)
+	doc := simpleChain(videoDir(t, "movie.mkv"), []DocNode{node("re", "mock.reencode", byHeight(""), nil), containerNode("mkv")}, nil)
 	res, err := RunDocument(context.Background(), doc, nil, fakeProber{})
 	if err != nil {
 		t.Fatal(err)
@@ -679,10 +865,7 @@ func TestRemuxedUnknownMedia(t *testing.T) {
 
 func TestPreviewDocument(t *testing.T) {
 	dir := videoDir(t, "movie.mkv")
-	doc := simpleChain(dir, []DocNode{
-		node("re", "mock.reencode", fixedBitrate(3000, "low"), nil),
-		node("c", "mock.container", map[string]any{"container": "mp4"}, nil),
-	}, nil)
+	doc := simpleChain(dir, reencodeIntoContainer("low", "mp4"), nil)
 	res, err := PreviewDocument(context.Background(), doc, nil, fakeProber{})
 	if err != nil {
 		t.Fatal(err)
@@ -692,8 +875,12 @@ func TestPreviewDocument(t *testing.T) {
 	if len(res.Inputs) != 1 || !reflect.DeepEqual(res.Inputs[0], PreviewFile{Path: movie, Media: src}) {
 		t.Errorf("inputs = %+v", res.Inputs)
 	}
+	// The Container gets only the re-encoded video: nothing feeds it audio.
 	reencoded := mustReencode(t, src, encodeSettings{Mode: modeFixedBitrate, Bitrate: 3000})
-	out := PreviewFile{Path: "/out/movie.low.mp4", Source: movie, Media: reencoded.remuxed("mp4")}
+	out := PreviewFile{Path: "/out/movie.low.mp4", Source: movie, Media: Media{
+		Container: "mp4", DurationSec: src.DurationSec, BitRate: 3_000_000, SizeBytes: int64(3_000_000 * src.DurationSec / 8),
+		Tracks: []Track{reencoded.Tracks[0]},
+	}}
 	if len(res.Outputs) != 1 || !reflect.DeepEqual(res.Outputs[0], out) {
 		t.Errorf("outputs = %+v, want %+v", res.Outputs, out)
 	}
@@ -729,9 +916,7 @@ func TestPreviewWritesNothing(t *testing.T) {
 
 func TestPreviewKeepsDuplicateCheck(t *testing.T) {
 	// movie.mkv and movie.mp4 both become /out/movie.mp4.
-	doc := simpleChain(videoDir(t, "movie.mkv", "movie.mp4"), []DocNode{
-		node("c", "mock.container", map[string]any{"container": "mp4"}, nil),
-	}, nil)
+	doc := simpleChain(videoDir(t, "movie.mkv", "movie.mp4"), reencodeIntoContainer("", "mp4"), nil)
 	doc.Nodes[0].Settings = map[string]any{"extensions": []any{"mkv", "mp4"}}
 	res, err := PreviewDocument(context.Background(), doc, nil, fakeProber{})
 	if err != nil {
@@ -983,15 +1168,25 @@ func TestPreviewFailedFile(t *testing.T) {
 	}
 }
 
+// failedThroughContainer is failedChain(folder, true) with load folder's
+// failed output going through a Re-encode tagged tag and a Container in
+// container c before the save node "aside". Fill folder with broken files
+// only: a good one takes the files output, never reaches the Container, and
+// fails there (input "video_1" got no item).
+func failedThroughContainer(folder, tag, c string) Document {
+	doc := failedChain(folder, true)
+	doc.Nodes = append(doc.Nodes, node("re", "mock.reencode", byHeight(tag), nil), containerNode(c))
+	doc.Edges[len(doc.Edges)-1] = edge("ef", "load", "failed", "re", "in")
+	doc.Edges = append(doc.Edges, edge("er", "re", "out", "c", "video_1"), edge("ec", "c", "out", "aside", "in"))
+	return doc
+}
+
 // TestPreviewFailedFileRemuxed sends a failed file, with no media, through a
-// container change: its planned output keeps the unknown media, with no
-// container made up for it.
+// re-encode and a container: its planned output keeps the unknown media, with
+// no container or track made up for it.
 func TestPreviewFailedFileRemuxed(t *testing.T) {
 	dir := videoDir(t, "broken.mkv")
-	doc := failedChain(dir, true)
-	doc.Nodes = append(doc.Nodes, node("c", "mock.container", map[string]any{"container": "mp4"}, nil))
-	doc.Edges[len(doc.Edges)-1] = edge("ef", "load", "failed", "c", "in")
-	doc.Edges = append(doc.Edges, edge("ec", "c", "out", "aside", "in"))
+	doc := failedThroughContainer(dir, "", "mp4")
 	res, err := PreviewDocument(context.Background(), doc, nil, brokenProber())
 	if err != nil {
 		t.Fatal(err)
@@ -1005,13 +1200,10 @@ func TestPreviewFailedFileRemuxed(t *testing.T) {
 	}
 }
 
-// TestFailedFileThroughTransform sends a failed file, with no media, through
-// a re-encode before saving it.
+// TestFailedFileThroughTransform runs a failed file, with no media, through a
+// re-encode and a container before saving it: a handled failure only.
 func TestFailedFileThroughTransform(t *testing.T) {
-	doc := failedChain(videoDir(t, "broken.mkv"), true)
-	doc.Nodes = append(doc.Nodes, node("re", "mock.reencode", byHeight("high"), nil))
-	doc.Edges[len(doc.Edges)-1] = edge("ef", "load", "failed", "re", "in")
-	doc.Edges = append(doc.Edges, edge("er", "re", "out", "aside", "in"))
+	doc := failedThroughContainer(videoDir(t, "broken.mkv"), "high", "mkv")
 	res, err := RunDocument(context.Background(), doc, nil, brokenProber())
 	if err != nil {
 		t.Fatal(err)

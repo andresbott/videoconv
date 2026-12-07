@@ -1,6 +1,7 @@
 package pipelines
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,8 +17,15 @@ import (
 	fg "github.com/AndresBott/videoconv/libs/flowgraph"
 )
 
-// streamFile is the stream type of video items.
-const streamFile = "file"
+// The stream types: a file holds tracks in a container; a video, audio or
+// subtitle stream holds tracks of that kind only, which a Container node puts
+// into a file. Every stream carries a video item.
+const (
+	streamFile     = "file"
+	streamVideo    = "video"
+	streamAudio    = "audio"
+	streamSubtitle = "subtitle"
+)
 
 // video is the item flowing through a pipeline: the file it comes from
 // (Source), the name and tags its output gets, its media as predicted so far,
@@ -315,14 +323,17 @@ const copiedHelp = "A source already at or below this bitrate is copied, not re-
 
 // reencode re-encodes the video track of its item, as encodeSettings and
 // Media.reencoded describe; a video it can neither copy nor scale is an item
-// error. Its settings shape only the video: container and subtitles belong to
-// a Container node. A non-empty tag is added to the item's name tags. The
-// encoder comes first, so the editor shows it in the node's title.
+// error. It takes a file and outputs a video stream: its item keeps only the
+// video tracks, cover art included, for a Container node to put into a file.
+// Its settings shape only the video. A non-empty tag is added to the item's
+// name tags. The encoder comes first, so the editor shows it in the node's
+// title.
 func reencode() NodeType {
 	maxHeightMin, maxHeightMax := 144.0, 4320.0
 	return NodeType{
 		ID: "mock.reencode", Label: "Re-encode", Category: "Video", Role: fg.RoleTransform,
-		Inputs: []fg.Port{fileIn}, Outputs: []fg.Port{fileOut},
+		Inputs:  []fg.Port{fileIn},
+		Outputs: []fg.Port{{Name: "out", Label: "Video", Type: streamVideo, Stream: true}},
 		Settings: []fg.Setting{
 			{Name: "encoder", Label: "Encoder", Kind: fg.KindSelect, Options: []string{"software", "vaapi", "nvenc"},
 				OptionLabels: map[string]string{"software": "Software (libx265)", "vaapi": "VAAPI", "nvenc": "NVENC"},
@@ -356,27 +367,77 @@ func reencode() NodeType {
 			if err != nil {
 				return v, "", err
 			}
-			v.Media = m
+			v.Media = m.onlyKind(TrackVideo)
 			return v, "", nil
 		},
 	}
 }
 
+// containerInput is a repeatable input group of the Container and the kind of
+// track it takes.
+type containerInput struct{ group, kind string }
+
+// containerInputs are the Container's input groups, in the order their tracks
+// take in the file.
+var containerInputs = []containerInput{
+	{streamVideo, TrackVideo}, {streamAudio, TrackAudio}, {streamSubtitle, TrackSubtitle},
+}
+
+// container joins the video, audio and subtitle streams of one source item
+// into a file (contained). Video is required, audio and subtitle are
+// optional; each group takes any number of wires, one per instance.
 func container() NodeType {
 	return NodeType{
 		ID: "mock.container", Label: "Container", Category: "Video", Role: fg.RoleTransform,
-		Inputs: []fg.Port{fileIn}, Outputs: []fg.Port{fileOut},
+		Inputs: []fg.Port{
+			{Name: streamVideo, Label: "Video", Type: streamVideo, Stream: true, Repeat: true},
+			{Name: streamAudio, Label: "Audio", Type: streamAudio, Stream: true, Repeat: true, Optional: true},
+			{Name: streamSubtitle, Label: "Subtitle", Type: streamSubtitle, Stream: true, Repeat: true, Optional: true},
+		},
+		Outputs: []fg.Port{fileOut},
 		Settings: []fg.Setting{
 			{Name: "container", Label: "Container", Kind: fg.KindSelect, Options: []string{"mp4", "mkv"},
 				OptionLabels: map[string]string{"mp4": "MP4", "mkv": "MKV"}, Default: "mp4"},
 		},
-		Process: func(_ context.Context, nc fg.NodeContext, v video) (video, string, error) {
-			c := str(nc.Settings, "container")
-			v.Ext = "." + c
-			v.Media = v.Media.remuxed(c)
-			return v, "", nil
+		Combine: func(_ context.Context, nc fg.NodeContext, in map[string]video) (video, string, error) {
+			v, err := contained(str(nc.Settings, "container"), in)
+			return v, "", err
 		},
 	}
+}
+
+// contained is the file in container c made of the items in, keyed by the
+// Container's input instances: its name, tags, source and error come from the
+// video input of the lowest index; its media holds the tracks of each input's
+// kind, video inputs first, then audio, then subtitle, each group in index
+// order (composed). It fails without a video input or on an input that is
+// none of the Container's.
+func contained(c string, in map[string]video) (video, error) {
+	type part struct {
+		group, n int // the index of the group in containerInputs, the instance number
+		name     string
+	}
+	parts := make([]part, 0, len(in))
+	for name := range in {
+		group, n, _ := fg.InstanceGroup(name)
+		g := slices.IndexFunc(containerInputs, func(ci containerInput) bool { return ci.group == group })
+		if g < 0 {
+			return video{}, fmt.Errorf("container: %q is not an input", name)
+		}
+		parts = append(parts, part{group: g, n: n, name: name})
+	}
+	slices.SortFunc(parts, func(a, b part) int { return cmp.Or(cmp.Compare(a.group, b.group), cmp.Compare(a.n, b.n)) })
+	if len(parts) == 0 || parts[0].group != 0 {
+		return video{}, errors.New("container: no video input")
+	}
+	media := make([]Media, len(parts))
+	for i, p := range parts {
+		media[i] = in[p.name].Media.onlyKind(containerInputs[p.group].kind)
+	}
+	v := in[parts[0].name]
+	v.Ext = "." + c
+	v.Media = composed(c, media)
+	return v, nil
 }
 
 func saveFolder(env *execEnv) NodeType {

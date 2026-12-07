@@ -901,10 +901,10 @@ var userExampleGraph = func() string {
 		edge("e1", "in", "value", "load", "folder"),
 		edge("e2", "load", "files", "hi", "in"),
 		edge("e3", "load", "files", "lo", "in"),
-		edge("e4", "hi", "out", "hi-mp4", "in"),
-		edge("e5", "hi", "out", "hi-mkv", "in"),
-		edge("e6", "lo", "out", "lo-mp4", "in"),
-		edge("e7", "lo", "out", "lo-mkv", "in"),
+		edge("e4", "hi", "out", "hi-mp4", "video_1"),
+		edge("e5", "hi", "out", "hi-mkv", "video_1"),
+		edge("e6", "lo", "out", "lo-mp4", "video_1"),
+		edge("e7", "lo", "out", "lo-mkv", "video_1"),
 		edge("e8", "hi-mp4", "out", "save", "in"),
 		edge("e9", "hi-mkv", "out", "save", "in"),
 		edge("e10", "lo-mp4", "out", "save", "in"),
@@ -1166,7 +1166,7 @@ func TestSetPipelineDefaults(t *testing.T) {
 
 // listPropertyPipeline is a pipeline whose list property exts (options mkv and
 // mp4, no default) is wired into load folder's optional extensions input; the
-// path property in picks the folder.
+// path property in picks the folder, whose files are saved as they are.
 var listPropertyPipeline = func() string {
 	node := func(id, typ string, settings, inputs string) string {
 		return `{"id":"` + id + `","type":"` + typ + `","position":{"x":0,"y":0},"settings":` + settings + `,"inputs":` + inputs + `}`
@@ -1178,14 +1178,12 @@ var listPropertyPipeline = func() string {
 		node("in", "property", `{"name":"in","type":"path"}`, `{}`),
 		node("exts", "property", `{"name":"exts","type":"list","options":["mkv","mp4"]}`, `{}`),
 		node("load", "mock.load_folder", `{"extensions":["mp4"]}`, `{}`),
-		node("box", "mock.container", `{}`, `{}`),
 		node("save", "mock.save_folder", `{}`, `{"folder":"/out"}`),
 	}
 	edges := []string{
 		edge("e1", "in", "value", "load", "folder"),
 		edge("e2", "exts", "value", "load", "extensions"),
-		edge("e3", "load", "files", "box", "in"),
-		edge("e4", "box", "out", "save", "in"),
+		edge("e3", "load", "files", "save", "in"),
 	}
 	return `{"name":"List property","graph":{"version":1,"nodes":[` + strings.Join(nodes, ",") +
 		`],"edges":[` + strings.Join(edges, ",") + `]}}`
@@ -1489,7 +1487,9 @@ func TestNodeTypesErrorOutput(t *testing.T) {
 // answer matches the spec, where repeat is required.
 func TestNodeTypesRepeatableInputs(t *testing.T) {
 	// repeatable holds "<type id>.<input name>" of every repeatable input.
-	repeatable := map[string]bool{}
+	repeatable := map[string]bool{
+		"mock.container.video": true, "mock.container.audio": true, "mock.container.subtitle": true,
+	}
 	doc := loadSpec(t)
 	r := newTestRouter(t, newDeps(t), false)
 	rec := serve(r, http.MethodGet, "/pipeline-node-types", "")
@@ -1510,9 +1510,13 @@ func TestNodeTypesRepeatableInputs(t *testing.T) {
 	if len(cat.Items) == 0 {
 		t.Fatal("node types: empty catalogue")
 	}
+	found := 0
 	for _, nt := range cat.Items {
 		for _, p := range nt.Inputs {
 			want := repeatable[fmt.Sprintf("%s.%v", nt.ID, p["name"])]
+			if want {
+				found++
+			}
 			if v, ok := p["repeat"]; !ok || v != want {
 				t.Errorf("%s input %v: got repeat %v (present %v), want %v", nt.ID, p["name"], v, ok, want)
 			}
@@ -1522,6 +1526,9 @@ func TestNodeTypesRepeatableInputs(t *testing.T) {
 				t.Errorf("%s output %v: got repeat %v (present %v), want false", nt.ID, p["name"], v, ok)
 			}
 		}
+	}
+	if found != len(repeatable) {
+		t.Errorf("found %d of the %d repeatable inputs", found, len(repeatable))
 	}
 }
 

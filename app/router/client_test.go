@@ -262,13 +262,15 @@ func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client, fo
 		Nodes: []client.GraphNode{
 			node("in", "property", map[string]any{"name": "in", "type": "path"}, map[string]any{}),
 			node("load", "mock.load_folder", map[string]any{"extensions": []any{"mkv", "mp4"}}, map[string]any{}),
+			node("re", "mock.reencode", map[string]any{"qualityMode": "fixed_bitrate", "bitrate": 3000}, map[string]any{}),
 			node("box", "mock.container", map[string]any{}, map[string]any{}),
 			node("save", "mock.save_folder", map[string]any{}, map[string]any{"folder": "/out"}),
 		},
 		Edges: []client.GraphEdge{
 			edge("e1", "in", "value", "load", "folder"),
-			edge("e2", "load", "files", "box", "in"),
-			edge("e3", "box", "out", "save", "in"),
+			edge("e2", "load", "files", "re", "in"),
+			edge("e3", "re", "out", "box", "video_1"),
+			edge("e4", "box", "out", "save", "in"),
 		}}
 	v, err := c.ValidatePipelineGraph(ctx, *graph)
 	if err != nil || !v.Valid || v.Problems == nil || len(v.Problems) != 0 {
@@ -281,11 +283,11 @@ func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client, fo
 		t.Errorf("validate graph version 2: got %v, want ErrValidation", err)
 	}
 	put, err := c.UpdatePipeline(ctx, p.ID, client.PipelineInput{Name: "Client pipeline", Graph: graph})
-	if err != nil || !put.Valid || len(put.Problems) != 0 || len(put.Graph.Nodes) != 4 {
+	if err != nil || !put.Valid || len(put.Problems) != 0 || len(put.Graph.Nodes) != 5 {
 		t.Fatalf("update pipeline: got %+v, %v; want a valid pipeline", put, err)
 	}
-	if got, err := c.Pipeline(ctx, p.ID); err != nil || !got.Valid || got.Graph.Edges[2].To.Node != "save" ||
-		got.Graph.Nodes[3].Inputs["folder"] != "/out" {
+	if got, err := c.Pipeline(ctx, p.ID); err != nil || !got.Valid || got.Graph.Edges[2].To.Port != "video_1" ||
+		got.Graph.Edges[3].To.Node != "save" || got.Graph.Nodes[4].Inputs["folder"] != "/out" {
 		t.Errorf("get pipeline: got %+v, %v", got, err)
 	}
 	if err := c.SetPipelineDefaults(ctx, p.ID, map[string]any{"in": "/defaults"}); err != nil {

@@ -67,11 +67,12 @@ func TestPreviewStoresResult(t *testing.T) {
 			t.Errorf("input = %+v", in)
 		}
 		out := pv.Outputs[0]
-		want := mustReencode(t, src, encodeSettings{Mode: modeFixedBitrate, Bitrate: 5000}).remuxed("mp4")
+		// The Container holds only the re-encoded video, as nothing feeds it audio.
+		hevc := mustReencode(t, src, encodeSettings{Mode: modeFixedBitrate, Bitrate: 5000}).Tracks[0]
 		// The store keeps only the track fields a preview shows: no profile or pixel format.
 		if out.Path != "/out/movie.high.mp4" || out.Source != movie || out.Media.Container != "mp4" ||
-			out.Media.Tracks[0] != toTrackJSON(want.Tracks[0]).track() || out.Media.Tracks[3].Codec != "mov_text" ||
-			out.Media.BitRate != want.BitRate || out.Media.SizeBytes != want.SizeBytes {
+			len(out.Media.Tracks) != 1 || out.Media.Tracks[0] != toTrackJSON(hevc).track() ||
+			out.Media.BitRate != 5_000_000 || out.Media.SizeBytes != int64(5_000_000*src.DurationSec/8) {
 			t.Errorf("output = %+v", out)
 		}
 	})

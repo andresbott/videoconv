@@ -327,6 +327,31 @@ func (m Media) unknownVideoRate() int64 {
 // subtitleCodec is the text subtitle codec each container takes.
 var subtitleCodec = map[string]string{"mp4": "mov_text", "mkv": "subrip"}
 
+// onlyKind returns m with only its tracks of kind, its bit rate and size
+// recomputed from them. m is not changed.
+func (m Media) onlyKind(kind string) Media {
+	m.Tracks = slices.DeleteFunc(slices.Clone(m.Tracks), func(t Track) bool { return t.Kind != kind })
+	m.recompute()
+	return m
+}
+
+// composed predicts a file in container c holding the tracks of parts, in
+// order, renumbered from 0: its duration is the longest part's, its bit rate
+// and size are recomputed from the tracks, and it is remuxed to c, so parts
+// with no tracks (failed files) make unknown media.
+func composed(c string, parts []Media) Media {
+	var m Media
+	for _, p := range parts {
+		m.DurationSec = max(m.DurationSec, p.DurationSec)
+		for _, t := range p.Tracks {
+			t.Index = len(m.Tracks)
+			m.Tracks = append(m.Tracks, t)
+		}
+	}
+	m.recompute()
+	return m.remuxed(c)
+}
+
 // remuxed predicts m in container c: text subtitles take the codec c takes.
 // Unknown media, with no container and no tracks (a file that failed the
 // probe), stays unknown. m is not changed.
