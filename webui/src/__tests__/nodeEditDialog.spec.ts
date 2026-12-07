@@ -137,7 +137,7 @@ describe('NodeEditDialog', () => {
             expect(w.emitted('apply')).toEqual([[{ mode: 'a', x: 5 }, {}]])
         })
 
-        it('Apply on an old Re-encode node stores the defaults and its tag, without quality', async () => {
+        function mountReencode(settings: Record<string, unknown>) {
             const reencode = nodeTypes.find((t) => t.id === 'mock.reencode') as NodeType
             const node = toFlow({
                 version: 1,
@@ -146,16 +146,20 @@ describe('NodeEditDialog', () => {
                         id: 're',
                         type: reencode.id,
                         position: { x: 0, y: 0 },
-                        settings: { quality: 'high', tag: 'hq' },
+                        settings,
                         inputs: {}
                     }
                 ],
                 edges: []
             }).nodes[0]!
-            const w = mount(NodeEditDialog, {
+            return mount(NodeEditDialog, {
                 props: { visible: true, node, nodeType: reencode, title: 'Re-encode', wired: [] },
                 global: { plugins: [PrimeVue], stubs: { transition: false } }
             })
+        }
+
+        it('Apply on an old Re-encode node stores the defaults and its tag, without quality', async () => {
+            const w = mountReencode({ quality: 'high', tag: 'hq' })
             await flushPromises()
             apply()
             expect(w.emitted('apply')).toEqual([
@@ -173,6 +177,18 @@ describe('NodeEditDialog', () => {
                     {}
                 ]
             ])
+        })
+
+        it('Apply keeps a number typed out of range, for the server to report', async () => {
+            const w = mountReencode({ qualityMode: 'quality_level', qualityLevel: 28 })
+            await flushPromises()
+            // Typed, then left: the input settles its value when it loses focus.
+            const input = numberField(w, 'maxHeight')!.find<HTMLInputElement>('input').element
+            input.value = '50'
+            input.dispatchEvent(new Event('blur'))
+            await flushPromises()
+            apply()
+            expect(w.emitted('apply')![0]![0]).toMatchObject({ maxHeight: 50 })
         })
     })
 

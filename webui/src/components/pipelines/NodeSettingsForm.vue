@@ -272,8 +272,6 @@ function pickFolder(path: string) {
                     v-else-if="kindOf(f.setting) === 'number'"
                     :input-id="`setting-${f.setting.name}`"
                     :model-value="num(f.setting)"
-                    :min="f.setting.min"
-                    :max="f.setting.max"
                     :max-fraction-digits="f.setting.integer ? 0 : undefined"
                     :use-grouping="false"
                     :input-props="{ 'data-test': `setting-${f.setting.name}` }"

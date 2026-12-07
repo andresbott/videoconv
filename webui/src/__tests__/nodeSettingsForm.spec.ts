@@ -268,14 +268,15 @@ describe('NodeSettingsForm show-when rules', () => {
         expect(numberOf(w, 'y')).toBeDefined()
     })
 
-    it('number fields get min, max and whole-number input', () => {
+    it('number fields get whole-number input but no bounds', () => {
+        // The bounds are the server's to check: the input does not clamp to them.
         const w = form({ mode: 'a', x: 3 }, reencodeLike)
         const x = numberOf(w, 'x')!
-        expect(x.props('min')).toBe(1)
-        expect(x.props('max')).toBe(10)
+        expect(x.props('min')).toBeNull()
+        expect(x.props('max')).toBeNull()
         expect(x.props('maxFractionDigits')).toBe(0)
 
-        // A number with no rules keeps the input's own defaults: no bounds.
+        // A number with no rules keeps the input's own defaults.
         const y = numberOf(form({ mode: 'b' }, reencodeLike), 'y')!
         expect(y.props('min')).toBeNull()
         expect(y.props('max')).toBeNull()
