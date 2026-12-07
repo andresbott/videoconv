@@ -1693,7 +1693,7 @@ func TestMixedFolderThroughContainer(t *testing.T) {
 // outputs, each through a Re-encode: a good file reaches only video_1, which
 // fails it at the Container; a broken file reaches only video_2 after its
 // handled failure, which explains the missing video_1, so the Container skips
-// it silently. Nothing is saved.
+// it silently. Nothing is saved, in a run and in a preview.
 func TestFilesAndFailedIntoOneContainer(t *testing.T) {
 	doc := failedChain(videoDir(t, "broken.mkv", "movie.mkv"), false)
 	doc.Nodes = slices.Insert(doc.Nodes, 1, node("good", "mock.reencode", byHeight(""), nil),
@@ -1703,18 +1703,23 @@ func TestFilesAndFailedIntoOneContainer(t *testing.T) {
 		edge("e3", "good", "out", "c", "video_1"), edge("e4", "bad", "out", "c", "video_2"),
 		edge("e5", "c", "out", "save", "in"),
 	}
-	res, err := RunDocument(context.Background(), doc, nil, brokenProber())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.Outputs) != 0 {
-		t.Errorf("outputs = %v, want none", res.Outputs)
-	}
-	if len(res.Errors) != 2 || !res.Errors[0].Handled || res.Errors[0].Item != 0 {
-		t.Fatalf("errors = %+v", res.Errors)
-	}
-	if e := res.Errors[1]; e.Handled || e.Item != 1 || e.NodeID != "c" || e.Msg != `input "video_2" got no item` {
-		t.Errorf("error = %+v", e)
+	for name, preview := range map[string]bool{"run": false, "preview": true} {
+		t.Run(name, func(t *testing.T) {
+			env := newExecEnv(preview, brokenProber())
+			errs, err := runEnv(context.Background(), env, doc, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if written, planned := env.written.outputs(), env.planned.list(); len(written) != 0 || len(planned) != 0 {
+				t.Errorf("written %v, planned %+v, want none", written, planned)
+			}
+			if len(errs) != 2 || !errs[0].Handled || errs[0].Item != 0 {
+				t.Fatalf("errors = %+v", errs)
+			}
+			if e := errs[1]; e.Handled || e.Item != 1 || e.NodeID != "c" || e.Msg != `input "video_2" got no item` {
+				t.Errorf("error = %+v", e)
+			}
+		})
 	}
 }
 
