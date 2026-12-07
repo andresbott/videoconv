@@ -27,10 +27,9 @@ Start here, then read the topic doc for the area you change:
                app/spa  app/logger  app/metainfo
                  │
                internal/jobs  internal/profiles  internal/pipelines     business modules
-               internal/ffmpegtranscode  internal/ffprobe  internal/tmpl
-                                                   media packages, kept from the CLI, not wired yet
+               internal/ffmpegtranscode  internal/tmpl     media packages, kept from the CLI, not wired yet
                  │
-               libs/client  libs/flowgraph  libs/fsbrowse        foundation
+               libs/client  libs/flowgraph  libs/fsbrowse  libs/ffprobe        foundation
                (external: go-bumbu/db/gormdb, go-bumbu/http (middleware, problemjson, spa), go-bumbu/config, go-bumbu/tempo, ...)
 
 Dependencies only point down: `app/` → `internal/` → `libs/`. `.go-deps-view.config` lays the graph out along these
@@ -43,11 +42,16 @@ tiers for [go-deps-view](https://github.com/candy-tools/go-deps-view); nothing e
   and never import each other. When a module needs another's capability it declares a small interface and `app/`
   passes the implementation in. `internal/jobs`, `internal/profiles` (the conversion
   profiles, the first module with a table of its own) and `internal/pipelines` are the wired modules today.
-- **The media packages are kept, not wired.** `internal/ffprobe` (runs `ffprobe` and parses its output),
-  `internal/ffmpegtranscode` (builds and runs an `ffmpeg` command) and `internal/tmpl` (loads and renders the
-  conversion templates, samples in `zarf/templates/`) come from the old CLI. Nothing in `app/` imports them yet; the
-  transcode job will. Until they are repaired they sit outside the test, coverage and lint gates
-  ([testing.md](testing.md), `TODO.md` → "Fix the media libraries").
+- **The media packages are kept, not wired.** `internal/ffmpegtranscode` (builds and runs an `ffmpeg` command) and
+  `internal/tmpl` (loads and renders the conversion templates, samples in `zarf/templates/`) come from the old CLI.
+  Nothing in `app/` imports them yet; the transcode job will. Until they are repaired they sit outside the test,
+  coverage and lint gates ([testing.md](testing.md), `TODO.md` → "Fix the media libraries"). The third,
+  `internal/ffprobe`, was replaced by `libs/ffprobe` (2026-12-07).
+- **`libs/ffprobe` runs ffprobe and parses its output, nothing more** (2026-12-07): `New(Cfg{Binary})` resolves the
+  binary (empty means `ffprobe` on `PATH`), `Probe(ctx, path)` returns the format and every stream with ffprobe's
+  own index, numbers parsed (unknown ones are 0). A failed probe is an `*ffprobe.Error` whose message starts with the
+  path; a done context kills ffprobe. What a stream means to a pipeline (which ones are tracks, what "has video"
+  means) is `internal/pipelines`' policy, not the library's.
 - **Interfaces live on the consumer side.** `handlers.JobsService` is declared in `app/`, where it is used, so
   handlers test against fakes and modules export concrete `*Service` types.
 - **`libs/` is agnostic foundation.** Describable without a business word; never imports `internal/` or `app/`;
@@ -153,7 +157,7 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
 
 - Layer rules are documented and visualized, not enforced: depguard (or go-arch-lint) is planned in `TODO.md`.
 - CI does not call `make verify` — details and the planned fixes in [testing.md](testing.md).
-- The media packages (`internal/ffmpegtranscode`, `internal/ffprobe`, `internal/tmpl`) are temporarily excluded from
+- The media packages (`internal/ffmpegtranscode`, `internal/tmpl`) are temporarily excluded from
   the tests, the coverage gate and lint; repairing them and removing the exclusions is `TODO.md` → "Fix the media
   libraries" — [testing.md](testing.md).
 - Schema changes rely on GORM `AutoMigrate` only; there are no versioned migrations — [database.md](database.md).

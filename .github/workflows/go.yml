@@ -21,6 +21,10 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # libs/ffprobe's integration test runs the real ffprobe, which ffmpeg provides.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: run tests
         run: make test
 

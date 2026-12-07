@@ -10,8 +10,8 @@ default: help
 COVER_PROFILE ?= coverage.out
 
 # temporary: see TODO.md "Fix the media libraries". MEDIA_PKGS fail their tests today, so the test run skips them;
-# COVERAGE_SKIP keeps all three media packages out of the coverage gate.
-MEDIA_PKGS := github.com/AndresBott/videoconv/internal/ffmpegtranscode github.com/AndresBott/videoconv/internal/ffprobe
+# COVERAGE_SKIP keeps both media packages out of the coverage gate.
+MEDIA_PKGS := github.com/AndresBott/videoconv/internal/ffmpegtranscode
 COVERAGE_SKIP := $(MEDIA_PKGS) github.com/AndresBott/videoconv/internal/tmpl
 TEST_PKGS = $(filter-out $(MEDIA_PKGS),$(shell go list ./...))
 

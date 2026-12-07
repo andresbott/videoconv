@@ -30,24 +30,25 @@ See [architecture.md](architecture.md) for the tiers the layers follow.
 
 ## Temporary exclusions: the media packages
 
-The three media packages kept from the old CLI are outside the gates until they are repaired (`TODO.md` → "Fix the
-media libraries"). This is the one sanctioned exception to "never exclude a package"; do not add to it.
+The two media packages kept from the old CLI are outside the gates until they are repaired (`TODO.md` → "Fix the
+media libraries"). This is the one sanctioned exception to "never exclude a package"; do not add to it. The third,
+`internal/ffprobe`, left it on 2026-12-07: it was replaced by `libs/ffprobe`, which is inside every gate.
 
 | Package | Tests (`make test`) | Coverage gate | Lint |
 |---|---|---|---|
 | `internal/ffmpegtranscode` | skipped (`MEDIA_PKGS`: `TestGetCmd` fails) | skipped (`COVERAGE_SKIP`; below 70%) | excluded (`.golangci.yaml` `exclusions.paths`) |
-| `internal/ffprobe` | skipped (`MEDIA_PKGS`: `TestProbeVideo` fails) | skipped (`COVERAGE_SKIP`) | excluded |
 | `internal/tmpl` | run | skipped (`COVERAGE_SKIP`) | excluded |
 
 The lint findings behind the exclusion are gosec G204/G304 and govet's `reflect.Ptr`. `make benchmark` and
-`make cover-report` still run `./...`, media packages included. Fixing them means repairing the two tests, bringing
+`make cover-report` still run `./...`, media packages included. Fixing them means repairing the test, bringing
 `ffmpegtranscode` to 70%, resolving the lint findings, then deleting `MEDIA_PKGS` / `COVERAGE_SKIP` in the `Makefile`
 and the `paths` entries in `.golangci.yaml`.
 
 ## CI vs local (known debt)
 
 CI (`.github/workflows/go.yml`, `webui.yml`) runs on every PR, and only on PRs (a merge to `main` is
-not re-checked; it already passed as a PR): `make test` + `make coverage`, the
+not re-checked; it already passed as a PR): `make test` + `make coverage` (after installing ffmpeg, so
+`libs/ffprobe`'s test on real files runs; it skips where ffprobe is missing), the
 golangci-lint action, `make license-check`, `make spec-lint`, and `make ui-test` + `make package-ui`. It does not run
 `make verify` or the benchmarks, and it never runs Postgres. The planned fixes are in `TODO.md` → "Fix the verify
 process"; follow them rather than inventing another scheme.
@@ -61,7 +62,7 @@ process"; follow them rather than inventing another scheme.
 | Contract | `app/router/openapi_test.go` | spec ⇄ routes coverage and response schemas ([api.md](api.md)); a preview held running by a wrapping executor (`heldPreviews`, `newDepsWith`) for the `200` reuse, the `404` before the end and a canceled preview; a preview listed in the pipeline's runs; a graph validation that stores nothing and refuses a broken shape with the pointers of a save (`TestValidatePipelineContractDetails`); a list property's defaults, run and preview values (request bodies checked against the spec too, `validateRequestBody`) and load folder's optional extensions input in the catalogue; `error` on every port of the catalogue (true only on load folder's `failed`) and a preview with a handled failure (`TestNodeTypesErrorOutput`, `TestPreviewHandledError`) |
 | Client | `app/router/client_test.go`, `libs/client` | `libs/client` against the real router (load folder's error output and a handled preview failure read through it included); client error decoding |
 | Process | `app/cmd/*_test.go` | config precedence and validation, bind errors, forced close of stuck handlers, one failing server stopping all, `runServer` wiring, the startup sweep of orphaned pipeline schedules |
-| Libs | `libs/**/…_test.go` | each lib alone, no app fixtures |
+| Libs | `libs/**/…_test.go` | each lib alone, no app fixtures; `libs/ffprobe` parses recorded ffprobe output (`testdata/*.json`), runs a fake `#!/bin/sh` ffprobe for its arguments, errors and cancellation, and probes the sample videos with the real binary (`TestProbeRealFiles`, skipped without ffprobe) — the only test that runs it |
 | UI | `webui/src/__tests__/` | the shell (the editor's top bar in the same column as every page's, read from `App.vue`'s styles), the nav, the home page, the settings, the one `.sr-only` utility (`srOnly.spec.ts`, read from `main.css` and the views that use it), the router, `apiError.ts`, the jobs helpers, the runs table's hover and pointer (rows of both runs lists open their run on a click; `runsTableStyle.spec.ts` reads the cursor rules from `JobRunsTable.vue`), the preview calls of `api.ts`, the preview result (an item error sent to the error output marked as handled, an input with unknown media reading "media unknown" with no summary in its details) and the run dialog's Result and Log tabs, the folder field (`PathInput`), the multi-select with its "All" checkbox (`MultiSelectAll`), the pipeline page's Run form with a list property (fake timers: the pick saved 600 ms after the last change or when the dropdown closes, an emptied pick saved as `null` and flagged on Run, an equal pick's settled save keeping the server's message), the node settings form (its multi-select, folder picker, a list property's options and default (the picks of removed options dropped on the field's `change`, not while typing), and a wired optional input hiding its setting), its fields in the order of the node's value sockets on the canvas (`nodeFieldOrder.spec.ts`, for every node type of the fixture catalogue) and the node edit dialog's Escape with the picker open (real transitions, so PrimeVue binds its listener) and its Apply of a list default trimmed on the options field's blur (jsdom moves no focus on a click, so the test sends the `change` itself), each wire coloured like its socket (`wireColours.spec.ts`, read from the two components' styles), an error output marked on the canvas (`pipelineNodeErrorOutput.spec.ts`: its label's class and tooltip, its socket keeping its type's colour), the editor's **Preview** (its place before Save, disabled while unsaved, invalid or deleted with its hint, `previewPipeline('p1', {})` opening the run dialog on Result in the editor and following the run, a reused preview's toast and its status as the request answered it while the cached runs still list it as waiting, or while a runs fetch left in flight by the closed dialog answers late with it waiting, a `422`'s Run-tab link, any other failure's toast) and its header's narrow rules, `@container` rules on the header (icon only at 720px, tighter at 280px) (`editorHeaderStyle.spec.ts`, read from the view's styles), the editor's check of its unsaved changes (fake timers: 600 ms after the last graph edit, none for a node move, a stale answer ignored, back to the saved status after a save or an undo, a failed check's "Not checked" tag and reason) (Vitest + jsdom) |
 
 ## Conventions

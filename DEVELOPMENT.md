@@ -3,9 +3,9 @@
 ## Overview
 
 The Go code lives in three tiers: `app/` (CLI, servers, handlers, wiring), `internal/` (business modules: `jobs`,
-`profiles` and `pipelines`, plus the media packages `ffmpegtranscode`, `ffprobe` and `tmpl` kept from the old CLI and
-not wired in yet) and `libs/` (agnostic foundation: the Go API client, the `flowgraph` pipeline engine and the
-`fsbrowse` folder browser). The Vue web UI lives in `webui/`, packaging, sample config and
+`profiles` and `pipelines`, plus the media packages `ffmpegtranscode` and `tmpl` kept from the old CLI and not wired
+in yet) and `libs/` (agnostic foundation: the Go API client, the `flowgraph` pipeline engine, the `fsbrowse` folder
+browser and the `ffprobe` runner). The Vue web UI lives in `webui/`, packaging, sample config and
 conversion templates in `zarf/`, and the OpenAPI contract and docs in `docs/`.
 [docs/agents/architecture.md](docs/agents/architecture.md) explains each folder, the rules between them, and links to
 every topic doc.
@@ -18,6 +18,7 @@ every topic doc.
 - [go-licence-detector](https://github.com/elastic/go-licence-detector) (CI uses v0.10.0)
 - [goreleaser](https://goreleaser.com), for `make build`
 - docker, only for `make test-alldbs`
+- ffmpeg (for `ffprobe`), only for `libs/ffprobe`'s test on real files, which skips without it
 
 Dependencies are vendored in `vendor/`; after changing `go.mod`, run `go mod tidy && go mod vendor`.
 

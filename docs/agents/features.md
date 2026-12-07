@@ -10,7 +10,8 @@ already catalogued with a direction in `TODO.md`. Layering and decisions: [archi
 | CLI: `start`, `version` | Implemented | `app/cmd/root.go`, `app/cmd/server.go` — cobra |
 | Old CLI commands `run`, `init`, `probe` | Removed | the web app replaces them; the media packages they used are kept |
 | Video conversion | Not implemented yet | the transcode job will replace the placeholder `example` job |
-| Media packages: `ffprobe`, `ffmpegtranscode`, `tmpl` | Kept from the CLI, not wired yet | `internal/ffprobe`, `internal/ffmpegtranscode`, `internal/tmpl`; sample templates in `zarf/templates/`; temporarily outside the test, coverage and lint gates (`TODO.md` → "Fix the media libraries") |
+| Media packages: `ffmpegtranscode`, `tmpl` | Kept from the CLI, not wired yet | `internal/ffmpegtranscode`, `internal/tmpl`; sample templates in `zarf/templates/`; temporarily outside the test, coverage and lint gates (`TODO.md` → "Fix the media libraries") |
+| Probing a file with ffprobe | Library only, not wired yet | `libs/ffprobe` (2026-12-07, replaces the CLI's `internal/ffprobe`): runs the ffprobe binary on a file and parses its format and streams; inside every gate |
 | Layered config (defaults → `.env` → file → `VIDEOCONV_*` env) | Implemented | `app/cmd/config.go` — [server-lifecycle.md](server-lifecycle.md) |
 | Structured logging | Implemented | `app/logger` — console handler on a TTY, JSON otherwise |
 | Main HTTP server + graceful shutdown | Implemented | `app/cmd/serve.go` |
