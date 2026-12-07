@@ -178,6 +178,8 @@ type GraphEdge struct {
 // PortRef names a port of a node.
 type PortRef struct {
 	Node string `json:"node"`
+	// Port is the name of a port of the node's type; for a repeatable input
+	// (NodePort.Repeat), the name of one of its instances, <name>_<n>.
 	Port string `json:"port"`
 }
 
@@ -211,8 +213,8 @@ type NodeType struct {
 type NodePort struct {
 	Name  string `json:"name"`
 	Label string `json:"label"`
-	// Type is file for a stream, or text, number, bool, path or list (a list
-	// of strings) for a value.
+	// Type is file, video, audio or subtitle for a stream, or text, number,
+	// bool, path or list (a list of strings) for a value.
 	Type   string `json:"type"`
 	Stream bool   `json:"stream"`
 	// Optional is only set on an optional input. On a value input it shadows

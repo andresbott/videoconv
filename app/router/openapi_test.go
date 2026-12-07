@@ -1469,9 +1469,19 @@ func TestNodeTypesSettingRules(t *testing.T) {
 	}
 }
 
-// TestNodeTypesErrorOutput checks the catalogue sends error on every port:
-// true only on load folder's failed output, which follows its files output.
-func TestNodeTypesErrorOutput(t *testing.T) {
+// nodeTypePorts is a catalogue entry with its ports as raw maps, so a test can
+// tell an absent field from a false one.
+type nodeTypePorts struct {
+	ID      string           `json:"id"`
+	Inputs  []map[string]any `json:"inputs"`
+	Outputs []map[string]any `json:"outputs"`
+}
+
+// fetchNodeTypePorts gets the catalogue through the router, checks the answer
+// against the spec and returns the ports of each node type; an empty catalogue
+// fails the test.
+func fetchNodeTypePorts(t *testing.T) []nodeTypePorts {
+	t.Helper()
 	doc := loadSpec(t)
 	r := newTestRouter(t, newDeps(t), false)
 	rec := serve(r, http.MethodGet, "/pipeline-node-types", "")
@@ -1480,16 +1490,21 @@ func TestNodeTypesErrorOutput(t *testing.T) {
 	}
 	validateResponse(t, doc, http.MethodGet, "/pipeline-node-types", rec)
 	var cat struct {
-		Items []struct {
-			ID      string           `json:"id"`
-			Inputs  []map[string]any `json:"inputs"`
-			Outputs []map[string]any `json:"outputs"`
-		} `json:"items"`
+		Items []nodeTypePorts `json:"items"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil {
 		t.Fatal(err)
 	}
-	for _, nt := range cat.Items {
+	if len(cat.Items) == 0 {
+		t.Fatal("node types: empty catalogue")
+	}
+	return cat.Items
+}
+
+// TestNodeTypesErrorOutput checks the catalogue sends error on every port:
+// true only on load folder's failed output, which follows its files output.
+func TestNodeTypesErrorOutput(t *testing.T) {
+	for _, nt := range fetchNodeTypePorts(t) {
 		if nt.ID == "mock.load_folder" {
 			var got []string
 			for _, p := range nt.Outputs {
@@ -1518,28 +1533,8 @@ func TestNodeTypesRepeatableInputs(t *testing.T) {
 	repeatable := map[string]bool{
 		"mock.container.video": true, "mock.container.audio": true, "mock.container.subtitle": true,
 	}
-	doc := loadSpec(t)
-	r := newTestRouter(t, newDeps(t), false)
-	rec := serve(r, http.MethodGet, "/pipeline-node-types", "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("node types: got %d %s", rec.Code, rec.Body.String())
-	}
-	validateResponse(t, doc, http.MethodGet, "/pipeline-node-types", rec)
-	var cat struct {
-		Items []struct {
-			ID      string           `json:"id"`
-			Inputs  []map[string]any `json:"inputs"`
-			Outputs []map[string]any `json:"outputs"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil {
-		t.Fatal(err)
-	}
-	if len(cat.Items) == 0 {
-		t.Fatal("node types: empty catalogue")
-	}
 	found := 0
-	for _, nt := range cat.Items {
+	for _, nt := range fetchNodeTypePorts(t) {
 		for _, p := range nt.Inputs {
 			want := repeatable[fmt.Sprintf("%s.%v", nt.ID, p["name"])]
 			if want {

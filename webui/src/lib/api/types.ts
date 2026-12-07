@@ -68,6 +68,8 @@ export interface JobRun {
 
 export interface PortRef {
     node: string
+    // The name of a port of the node's type; for a repeatable input
+    // (NodePort.repeat), the name of one of its instances, `<name>_<n>`.
     port: string
 }
 

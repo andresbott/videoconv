@@ -21,7 +21,7 @@ const pipelineJSON = `{"id":"pl1","name":"Main","description":"d","valid":false,
 	`"lastRun":{"id":"r1","status":"failed","endedAt":"2026-01-02T03:05:00Z"}}`
 
 const nodeTypesJSON = `{"items":[{"id":"mock.reencode","label":"Re-encode","category":"Video","role":"transform",` +
-	`"inputs":[{"name":"in","label":"In","type":"file","stream":true,"repeat":true}],` +
+	`"inputs":[{"name":"in","label":"In","type":"file","stream":true}],` +
 	`"outputs":[{"name":"out","label":"Out","type":"file","stream":true}],` +
 	`"settings":[{"name":"quality","label":"Quality","kind":"select","options":["high","low"],` +
 	`"optionLabels":{"high":"High","low":"Low"},"help":"How hard to try.","default":"high","required":false},` +
@@ -31,7 +31,11 @@ const nodeTypesJSON = `{"items":[{"id":"mock.reencode","label":"Re-encode","cate
 	`"inputs":[{"name":"extensions","label":"Extensions","type":"list","stream":false,"optional":true},` +
 	`{"name":"folder","label":"Folder","type":"path","stream":false}],` +
 	`"outputs":[{"name":"files","label":"Files","type":"file","stream":true}],` +
-	`"settings":[{"name":"extensions","label":"Extensions","kind":"multiSelect","options":["mkv","mp4"],"default":["mkv","mp4"],"required":true}]}]}`
+	`"settings":[{"name":"extensions","label":"Extensions","kind":"multiSelect","options":["mkv","mp4"],"default":["mkv","mp4"],"required":true}]},` +
+	`{"id":"mock.container","label":"Container","category":"Video","role":"transform",` +
+	`"inputs":[{"name":"video","label":"Video","type":"video","stream":true,"repeat":true},` +
+	`{"name":"audio","label":"Audio","type":"audio","stream":true,"repeat":true,"optional":true}],` +
+	`"outputs":[{"name":"out","label":"Out","type":"file","stream":true}],"settings":[]}]}`
 
 // pipelinesServer answers the pipelines paths with canned responses and
 // records the last request body.
@@ -193,15 +197,20 @@ func TestPipelines(t *testing.T) {
 	}
 
 	types, err := c.PipelineNodeTypes(ctx)
-	if err != nil || len(types) != 2 || types[0].Role != "transform" || !types[0].Inputs[0].Stream ||
+	if err != nil || len(types) != 3 || types[0].Role != "transform" || !types[0].Inputs[0].Stream ||
 		types[0].Inputs[0].Optional || types[0].Settings[0].Options[1] != "low" || types[0].Settings[0].Default != "high" {
 		t.Errorf("node types: got %+v, %v", types, err)
 	}
 	if in := types[1].Inputs; len(in) != 2 || !in[0].Optional || in[0].Type != "list" || in[1].Optional {
 		t.Errorf("load folder inputs: got %+v, want extensions optional and folder not", in)
 	}
-	if !types[0].Inputs[0].Repeat || types[0].Outputs[0].Repeat || types[1].Inputs[0].Repeat {
-		t.Errorf("repeat: got %+v and %+v, want only the first type's input repeatable", types[0], types[1].Inputs)
+	if types[0].Inputs[0].Repeat || types[1].Inputs[0].Repeat {
+		t.Errorf("repeat: got %+v and %+v, want the re-encode and load folder inputs not repeatable",
+			types[0].Inputs, types[1].Inputs)
+	}
+	if in := types[2].Inputs; len(in) != 2 || !in[0].Repeat || in[0].Optional || in[0].Type != "video" ||
+		!in[1].Repeat || !in[1].Optional || in[1].Type != "audio" || types[2].Outputs[0].Repeat {
+		t.Errorf("container ports: got %+v, want video and audio repeatable, audio optional, the output not", types[2])
 	}
 	if q := types[0].Settings[0]; q.Min != nil || q.Max != nil || q.Integer || q.ShowWhen != nil {
 		t.Errorf("a setting without rules: got %+v", q)

@@ -1320,7 +1320,10 @@ components:
           type: string
         type:
           type: string
-          description: Socket type, e.g. `file` for a stream or `text`, `number`, `bool`, `path`, `list` (a list of strings) for a value.
+          description: >
+            Socket type: `file`, `video`, `audio` or `subtitle` for a stream,
+            or `text`, `number`, `bool`, `path`, `list` (a list of strings) for
+            a value.
         stream:
           type: boolean
           description: True for a stream of items, false for a single value.
