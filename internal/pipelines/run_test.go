@@ -516,6 +516,8 @@ func TestReencodedProfile(t *testing.T) {
 		{"main10 from 8-bit", "yuv420p", withProfile(defaultEncodeSettings(), "main10"), "hevc", "Main 10", "yuv420p10le"},
 		{"auto from 8-bit", "yuv420p", defaultEncodeSettings(), "hevc", "Main", "yuv420p"},
 		{"auto from 10-bit", "yuv420p10le", defaultEncodeSettings(), "hevc", "Main 10", "yuv420p10le"},
+		{"auto from 10-bit p010", "p010le", defaultEncodeSettings(), "hevc", "Main 10", "p010le"},
+		{"auto from 8-bit with 10 in its name", "yuv410p", defaultEncodeSettings(), "hevc", "Main", "yuv410p"},
 		{"copied keeps its own", "yuv420p", encodeSettings{Mode: modeFixedBitrate, Bitrate: 9000, H265Profile: "main10"},
 			"h264", "High", "yuv420p"},
 	}

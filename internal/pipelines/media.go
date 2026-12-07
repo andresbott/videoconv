@@ -226,10 +226,17 @@ func (e encodeSettings) hevcProfile(src string) (profile, pixFmt string) {
 		return "Main", "yuv420p"
 	case e.H265Profile == "main10":
 		return "Main 10", "yuv420p10le"
-	case strings.Contains(src, "10"): // yuv420p10le, p010le and the like
+	case isTenBit(src):
 		return "Main 10", src
 	}
 	return "Main", src
+}
+
+// isTenBit tells whether ffmpeg's pixel format pixFmt is 10-bit: its 10-bit
+// names end in 10le or 10be (yuv420p10le) or start with p010 (p010le). A plain
+// "10" anywhere is not enough, as the 8-bit yuv410p shows.
+func isTenBit(pixFmt string) bool {
+	return strings.HasSuffix(pixFmt, "10le") || strings.HasSuffix(pixFmt, "10be") || strings.HasPrefix(pixFmt, "p010")
 }
 
 // reencodedTrack predicts the video track t after a re-encode with e. In a
