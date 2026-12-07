@@ -10,7 +10,7 @@ import NodeSettingsForm from '@/components/pipelines/NodeSettingsForm.vue'
 import type { NodeType } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
 import { mountWithApp } from './helpers'
-import { nodeTypes } from './pipelineFixtures'
+import { nodeTypes, reencodeLike } from './pipelineFixtures'
 
 vi.mock('@/lib/api/api')
 
@@ -251,6 +251,35 @@ describe('NodeSettingsForm multi select', () => {
             ['extensions', options],
             ['extensions', []]
         ])
+    })
+})
+
+describe('NodeSettingsForm show-when rules', () => {
+    const numberOf = (w: ReturnType<typeof form>, name: string) =>
+        w.findAllComponents(InputNumber).find((c) => c.props('inputId') === `setting-${name}`)
+
+    it("shows only the active mode's fields", async () => {
+        const w = form({ mode: 'a', x: 3, y: 7 }, reencodeLike)
+        expect(numberOf(w, 'x')).toBeDefined()
+        expect(numberOf(w, 'y')).toBeUndefined()
+
+        await w.setProps({ settings: { mode: 'b', x: 3, y: 7 } })
+        expect(numberOf(w, 'x')).toBeUndefined()
+        expect(numberOf(w, 'y')).toBeDefined()
+    })
+
+    it('number fields get min, max and whole-number input', () => {
+        const w = form({ mode: 'a', x: 3 }, reencodeLike)
+        const x = numberOf(w, 'x')!
+        expect(x.props('min')).toBe(1)
+        expect(x.props('max')).toBe(10)
+        expect(x.props('maxFractionDigits')).toBe(0)
+
+        // A number with no rules keeps the input's own defaults: no bounds.
+        const y = numberOf(form({ mode: 'b' }, reencodeLike), 'y')!
+        expect(y.props('min')).toBeNull()
+        expect(y.props('max')).toBeNull()
+        expect(y.props('maxFractionDigits')).toBeUndefined()
     })
 })
 

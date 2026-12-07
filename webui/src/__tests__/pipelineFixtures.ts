@@ -119,6 +119,48 @@ export const nodeTypes: NodeType[] = [
     }
 ]
 
+/**
+ * A node type with show-when rules, shaped like Re-encode's quality modes: x
+ * belongs to mode a, y to mode b. Not in the catalogue above.
+ */
+export const reencodeLike: NodeType = {
+    id: 'mock.reencode_like',
+    label: 'Re-encode like',
+    category: 'Video',
+    role: 'transform',
+    inputs: [fileIn],
+    outputs: [fileOut],
+    settings: [
+        {
+            name: 'mode',
+            label: 'Mode',
+            kind: 'select',
+            options: ['a', 'b'],
+            default: 'a',
+            required: false
+        },
+        {
+            name: 'x',
+            label: 'X',
+            kind: 'number',
+            default: 5,
+            required: true,
+            min: 1,
+            max: 10,
+            integer: true,
+            showWhen: { setting: 'mode', values: ['a'] }
+        },
+        {
+            name: 'y',
+            label: 'Y',
+            kind: 'number',
+            default: 7,
+            required: true,
+            showWhen: { setting: 'mode', values: ['b'] }
+        }
+    ]
+}
+
 function node(
     id: string,
     type: string,

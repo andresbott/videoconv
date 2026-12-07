@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
     acceptsValue,
+    activeSettings,
     canConnect,
+    controlsVisibility,
     copyName,
     displayValue,
     fittingEdges,
@@ -20,10 +22,12 @@ import {
     propertyType,
     runErrorsByProperty,
     sameValue,
-    toFlow
+    settingActive,
+    toFlow,
+    withActiveDefaults
 } from '@/lib/pipelines'
-import type { NodeType } from '@/lib/api/types'
-import { nodeTypes, userExample } from './pipelineFixtures'
+import type { NodeSetting, NodeType } from '@/lib/api/types'
+import { nodeTypes, reencodeLike, userExample } from './pipelineFixtures'
 
 function typeOf(id: string): NodeType {
     const t = nodeTypes.find((x) => x.id === id)
@@ -243,6 +247,65 @@ describe('newNode', () => {
         const f3 = newNode(typeOf('property'), { x: 0, y: 0 }, [f1, f2])
         expect(f3.data.settings.name).toBe('property3')
         expect(f2.id).not.toBe(f1.id)
+    })
+
+    it('newNode stores only active defaults', () => {
+        expect(newNode(reencodeLike, { x: 0, y: 0 }).data.settings).toEqual({ mode: 'a', x: 5 })
+    })
+})
+
+describe('show-when rules', () => {
+    const setting = (name: string) => reencodeLike.settings.find((s) => s.name === name)!
+    const x: NodeSetting = setting('x')
+    const y: NodeSetting = setting('y')
+
+    it('settingActive follows the controller value, then its default, and hides on an unknown value', () => {
+        expect(settingActive(reencodeLike, { mode: 'a' }, x)).toBe(true)
+        expect(settingActive(reencodeLike, { mode: 'a' }, y)).toBe(false)
+        expect(settingActive(reencodeLike, { mode: 'b' }, x)).toBe(false)
+        expect(settingActive(reencodeLike, { mode: 'b' }, y)).toBe(true)
+        // No stored mode: its default, a.
+        expect(settingActive(reencodeLike, {}, x)).toBe(true)
+        expect(settingActive(reencodeLike, {}, y)).toBe(false)
+        // A mode that is not an option hides both.
+        expect(settingActive(reencodeLike, { mode: 'zzz' }, x)).toBe(false)
+        expect(settingActive(reencodeLike, { mode: 'zzz' }, y)).toBe(false)
+        // A setting with no rule is always active.
+        expect(settingActive(reencodeLike, { mode: 'zzz' }, setting('mode'))).toBe(true)
+    })
+
+    it('activeSettings drops inactive and unknown keys', () => {
+        expect(activeSettings(reencodeLike, { mode: 'b', x: 3, y: 7, quality: 'high' })).toEqual({
+            mode: 'b',
+            y: 7
+        })
+    })
+
+    it('withActiveDefaults fills only active missing settings', () => {
+        expect(withActiveDefaults(reencodeLike, { mode: 'b' })).toEqual({ mode: 'b', y: 7 })
+        expect(withActiveDefaults(reencodeLike, { mode: 'a', x: 2 })).toEqual({ mode: 'a', x: 2 })
+        // An inactive value is kept, and the controller's default is filled too.
+        expect(withActiveDefaults(reencodeLike, { y: 9 })).toEqual({ mode: 'a', x: 5, y: 9 })
+    })
+
+    it('withActiveDefaults copies a default rather than sharing it', () => {
+        const load = typeOf('mock.load_folder')
+        const filled = withActiveDefaults(load, {})
+        ;(filled.extensions as string[]).push('avi')
+        expect(load.settings[0]!.default).toEqual(['mkv', 'mp4'])
+    })
+
+    it('controlsVisibility names the settings others show by', () => {
+        expect(controlsVisibility(reencodeLike, 'mode')).toBe(true)
+        expect(controlsVisibility(reencodeLike, 'x')).toBe(false)
+    })
+
+    it('nodeFields hides inactive settings', () => {
+        const data = { nodeType: reencodeLike.id, settings: { mode: 'b', x: 3, y: 8 }, inputs: {} }
+        expect(nodeFields(reencodeLike, data)).toEqual([
+            { label: 'Mode', value: 'b' },
+            { label: 'Y', value: '8' }
+        ])
     })
 })
 

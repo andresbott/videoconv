@@ -28,7 +28,9 @@ import {
 // default) takes the kind of the property's type; a list property also shows
 // its options, and its default is a pick of them. An emptied optional field
 // drops the setting (undefined). An optional input has no field: its value is
-// the setting of the same name, which is hidden while the input is wired.
+// the setting of the same name, which is hidden while the input is wired. An
+// inactive setting (its showWhen unmet) is hidden; the form fills no defaults,
+// so a cleared field stays empty (the host dialog fills them when one shows).
 const props = defineProps<{
     nodeId: string
     nodeType: NodeType
@@ -270,6 +272,9 @@ function pickFolder(path: string) {
                     v-else-if="kindOf(f.setting) === 'number'"
                     :input-id="`setting-${f.setting.name}`"
                     :model-value="num(f.setting)"
+                    :min="f.setting.min"
+                    :max="f.setting.max"
+                    :max-fraction-digits="f.setting.integer ? 0 : undefined"
                     :input-props="{ 'data-test': `setting-${f.setting.name}` }"
                     fluid
                     @update:model-value="emit('update', f.setting.name, $event ?? undefined)"

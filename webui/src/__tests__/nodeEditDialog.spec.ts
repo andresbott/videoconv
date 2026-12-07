@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import PrimeVue from 'primevue/config'
+import InputNumber from 'primevue/inputnumber'
+import Select from 'primevue/select'
 import NodeEditDialog from '@/components/pipelines/NodeEditDialog.vue'
 import type { NodeType } from '@/lib/api/types'
 import { toFlow } from '@/lib/pipelines'
 import * as api from '@/lib/api/api'
-import { nodeTypes, userExample } from './pipelineFixtures'
+import { nodeTypes, reencodeLike, userExample } from './pipelineFixtures'
 
 vi.mock('@/lib/api/api')
 
@@ -57,6 +59,83 @@ describe('NodeEditDialog', () => {
         escape()
         await flushPromises()
         expect(w.emitted('update:visible')).toBeUndefined()
+    })
+
+    describe('show-when rules', () => {
+        function mountReencodeLike(settings: Record<string, unknown>) {
+            const node = toFlow({
+                version: 1,
+                nodes: [
+                    {
+                        id: 'r',
+                        type: reencodeLike.id,
+                        position: { x: 0, y: 0 },
+                        settings,
+                        inputs: {}
+                    }
+                ],
+                edges: []
+            }).nodes[0]!
+            return mount(NodeEditDialog, {
+                props: { visible: true, node, nodeType: reencodeLike, title: 'R', wired: [] },
+                global: { plugins: [PrimeVue], stubs: { transition: false } }
+            })
+        }
+
+        type Dialog = ReturnType<typeof mountReencodeLike>
+
+        function setMode(w: Dialog, mode: string) {
+            w.findAllComponents(Select)
+                .find((c) => c.props('inputId') === 'setting-mode')!
+                .vm.$emit('update:modelValue', mode)
+            return flushPromises()
+        }
+
+        function numberField(w: Dialog, name: string) {
+            return w
+                .findAllComponents(InputNumber)
+                .find((c) => c.props('inputId') === `setting-${name}`)
+        }
+
+        function apply() {
+            document.body.querySelector<HTMLElement>('[data-test="node-edit-apply"]')!.click()
+        }
+
+        it("switching the mode fills the new mode's defaults and keeps the old values while open", async () => {
+            const w = mountReencodeLike({ mode: 'a', x: 3 })
+            await flushPromises()
+            expect(numberField(w, 'x')!.props('modelValue')).toBe(3)
+            await setMode(w, 'b')
+            expect(numberField(w, 'x')).toBeUndefined()
+            expect(numberField(w, 'y')!.props('modelValue')).toBe(7)
+            await setMode(w, 'a')
+            expect(numberField(w, 'x')!.props('modelValue')).toBe(3)
+        })
+
+        it('clearing an active number keeps it empty', async () => {
+            const w = mountReencodeLike({ mode: 'a', x: 3 })
+            await flushPromises()
+            numberField(w, 'x')!.vm.$emit('update:modelValue', null)
+            await flushPromises()
+            expect(numberField(w, 'x')!.props('modelValue')).toBeNull()
+            apply()
+            expect(w.emitted('apply')).toEqual([[{ mode: 'a' }, {}]])
+        })
+
+        it('Apply drops inactive settings', async () => {
+            const w = mountReencodeLike({ mode: 'a', x: 3 })
+            await flushPromises()
+            await setMode(w, 'b')
+            apply()
+            expect(w.emitted('apply')).toEqual([[{ mode: 'b', y: 7 }, {}]])
+        })
+
+        it('opening an old node fills the active defaults and Apply drops stale keys', async () => {
+            const w = mountReencodeLike({ quality: 'high' })
+            await flushPromises()
+            apply()
+            expect(w.emitted('apply')).toEqual([[{ mode: 'a', x: 5 }, {}]])
+        })
     })
 
     it('applies a list default trimmed when the options field blurs before Apply', async () => {

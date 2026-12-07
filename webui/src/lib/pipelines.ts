@@ -229,14 +229,12 @@ function copy<T>(v: T): T {
 }
 
 /**
- * A new node of type t at position, with the setting defaults. A property gets
+ * A new node of type t at position, with the defaults of its active settings
+ * (an inactive setting is stored only once it shows). A property gets
  * a name unique among the property names of `existing`: folder, folder2, …
  */
 export function newNode(t: NodeType, position: XY, existing: FlowNode[] = []): FlowNode {
-    const settings: Record<string, unknown> = {}
-    for (const s of t.settings) {
-        if (s.default !== undefined) settings[s.name] = copy(s.default)
-    }
+    const settings = withActiveDefaults(t, {})
     if (t.role === 'property') {
         const taken = new Set(
             existing.map((n) => n.data.settings.name).filter((v) => typeof v === 'string')
@@ -552,9 +550,68 @@ export function showsSetting(
     s: NodeSetting,
     wired: string[]
 ): boolean {
+    if (!settingActive(t, settings, s)) return false
     if (t.role === 'property' && s.name === PROPERTY_OPTIONS_SETTING)
         return propertyType(t, settings) === 'list'
     return !t.inputs.some((p) => p.optional && p.name === s.name && wired.includes(p.name))
+}
+
+/**
+ * Whether setting s of type t is active, the rule of the server's
+ * flowgraph.SettingActive: a setting with no showWhen always is; one with a
+ * showWhen only while its controlling select's value (its stored value, else
+ * its default) is one of showWhen.values and one of the select's options. An
+ * inactive setting is not required, not checked, not passed to the node, and
+ * hidden by the editor.
+ */
+export function settingActive(
+    t: NodeType,
+    settings: Record<string, unknown>,
+    s: NodeSetting
+): boolean {
+    if (!s.showWhen) return true
+    const { setting, values } = s.showWhen
+    const c = t.settings.find((x) => x.name === setting)
+    if (!c) return false
+    const v = settings[c.name] ?? c.default
+    return typeof v === 'string' && values.includes(v) && (c.options ?? []).includes(v)
+}
+
+/**
+ * The settings to store for a node of type t: those of its active settings.
+ * Inactive settings and keys that are no setting of t (left by an older
+ * version of the type) are dropped.
+ */
+export function activeSettings(
+    t: NodeType,
+    settings: Record<string, unknown>
+): Record<string, unknown> {
+    const out: Record<string, unknown> = {}
+    for (const s of t.settings) {
+        if (s.name in settings && settingActive(t, settings, s)) out[s.name] = settings[s.name]
+    }
+    return out
+}
+
+/**
+ * settings with the default (a copy) of each active setting that has no
+ * value; every other key is kept as it is, inactive ones too.
+ */
+export function withActiveDefaults(
+    t: NodeType,
+    settings: Record<string, unknown>
+): Record<string, unknown> {
+    const out = { ...settings }
+    for (const s of t.settings) {
+        if (out[s.name] === undefined && s.default !== undefined && settingActive(t, out, s))
+            out[s.name] = copy(s.default)
+    }
+    return out
+}
+
+/** Whether another setting of t shows by the value of setting `name`. */
+export function controlsVisibility(t: NodeType, name: string): boolean {
+    return t.settings.some((s) => s.showWhen?.setting === name)
 }
 
 /**

@@ -4,10 +4,19 @@ import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
 import NodeSettingsForm from '@/components/pipelines/NodeSettingsForm.vue'
 import type { NodeType } from '@/lib/api/types'
-import type { FlowNode } from '@/lib/pipelines'
+import {
+    activeSettings,
+    controlsVisibility,
+    type FlowNode,
+    withActiveDefaults
+} from '@/lib/pipelines'
 
 // Edits one node in a dialog: its settings and its unwired value inputs. The
 // form works on a copy; Apply hands it back, Cancel (or closing) drops it.
+// A setting that shows (on opening, or when the setting it shows by changes)
+// with no value gets its default. Values of hidden settings are kept while the
+// dialog is open, so switching back loses nothing, and dropped on Apply, with
+// any key that is no setting of the type.
 const props = defineProps<{
     node?: FlowNode
     nodeType?: NodeType
@@ -35,7 +44,8 @@ watch(
     ([open]) => {
         if (!open || !props.node) return
         picking.value = false
-        settings.value = copy(props.node.data.settings)
+        const stored = copy(props.node.data.settings)
+        settings.value = props.nodeType ? withActiveDefaults(props.nodeType, stored) : stored
         inputs.value = copy(props.node.data.inputs)
     },
     { immediate: true }
@@ -48,8 +58,15 @@ function withValue(m: Record<string, unknown>, key: string, value: unknown) {
     return out
 }
 
+function updateSetting(key: string, value: unknown) {
+    const next = withValue(settings.value, key, value)
+    const t = props.nodeType
+    settings.value = t && controlsVisibility(t, key) ? withActiveDefaults(t, next) : next
+}
+
 function apply() {
-    emit('apply', settings.value, inputs.value)
+    if (!props.nodeType) return
+    emit('apply', activeSettings(props.nodeType, settings.value), inputs.value)
     visible.value = false
 }
 </script>
@@ -71,7 +88,7 @@ function apply() {
             :settings="settings"
             :inputs="inputs"
             :wired="wired"
-            @update="(k, v) => (settings = withValue(settings, k, v))"
+            @update="updateSetting"
             @input="(k, v) => (inputs = withValue(inputs, k, v))"
             @picking="picking = $event"
         />
