@@ -337,8 +337,9 @@ func (m Media) onlyKind(kind string) Media {
 
 // composed predicts a file in container c holding the tracks of parts, in
 // order, renumbered from 0: its duration is the longest part's, its bit rate
-// and size are recomputed from the tracks, and it is remuxed to c, so parts
-// with no tracks (failed files) make unknown media.
+// and size are recomputed from the tracks, and it is remuxed to c. When no
+// part has tracks (all are failed files), the media is unknown and stays so;
+// parts with no tracks beside ones with tracks only add nothing.
 func composed(c string, parts []Media) Media {
 	var m Media
 	for _, p := range parts {
