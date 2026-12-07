@@ -361,6 +361,15 @@ describe('newNode', () => {
             h264Profile: 'auto',
             tag: ''
         })
+        expect(newNode(typeOf('mock.reencode_av1'), { x: 0, y: 0 }).data.settings).toEqual({
+            encoder: 'vaapi',
+            qualityMode: 'bitrate_by_height',
+            bitrateSmall: 1000,
+            bitrateMedium: 1300,
+            bitrateHigh: 1500,
+            bitDepth: 'auto',
+            tag: ''
+        })
 
         const f1 = newNode(typeOf('property'), { x: 0, y: 0 })
         expect(f1.data.settings).toEqual({ name: 'property', type: 'text' })
@@ -466,6 +475,9 @@ describe('nodeTitle', () => {
         expect(nodeTitle(typeOf('mock.reencode_h264'), { encoder: 'software' })).toBe(
             'Re-encode H.264 · Software (libx264)'
         )
+        expect(nodeTitle(typeOf('mock.reencode_av1'), { encoder: 'nvenc' })).toBe(
+            'Re-encode AV1 · NVENC (RTX 40 and newer)'
+        )
         expect(nodeTitle(typeOf('mock.container'), { container: 'mkv' })).toBe('Container · MKV')
         expect(nodeTitle(typeOf('property'), { name: 'in' })).toBe('Property · in')
         expect(nodeTitle(typeOf('mock.save_folder'), {})).toBe('Save to folder')
@@ -533,7 +545,10 @@ describe('groupByCategory', () => {
         ).toEqual([
             ['Properties', ['property']],
             ['Sources', ['mock.load_folder']],
-            ['Video', ['mock.reencode', 'mock.reencode_h264', 'mock.container']],
+            [
+                'Video',
+                ['mock.reencode', 'mock.reencode_h264', 'mock.reencode_av1', 'mock.container']
+            ],
             ['Outputs', ['mock.save_folder']]
         ])
     })

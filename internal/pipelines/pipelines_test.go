@@ -256,7 +256,7 @@ func TestUpdateKeepsOwnName(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Description != "new" || len(got.Graph.Nodes) != 9 || !got.Valid {
+		if got.Description != "new" || len(got.Graph.Nodes) != 11 || !got.Valid {
 			t.Errorf("got %+v", got)
 		}
 		if !got.CreatedAt.Equal(p.CreatedAt) || !got.UpdatedAt.Equal(c.t.UTC().Truncate(time.Microsecond)) {
@@ -390,7 +390,7 @@ func TestExecute(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, want := range []string{`running pipeline \"Example\"`, "wrote /out/movie.high.mp4", "wrote /out/show.low.mkv",
-			"done: 8 output(s)"} {
+			"wrote /out/show.av1.mkv", "done: 10 output(s)"} {
 			if !strings.Contains(buf.String(), want) {
 				t.Errorf("log lacks %q:\n%s", want, buf.String())
 			}

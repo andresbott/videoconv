@@ -186,7 +186,8 @@ const (
 // needs it: the codec name ffprobe gives its tracks, the highest quality
 // level (CRF/QP) of its encoders, and Profile, which returns the profile and
 // pixel format, as ffprobe names them, of a video in pixel format src
-// re-encoded with the node's profile setting (empty is auto).
+// re-encoded with the node's profile setting (bit depth for AV1; empty is
+// auto).
 type videoCodec struct {
 	Name     string
 	MaxLevel int
@@ -197,6 +198,7 @@ type videoCodec struct {
 var (
 	codecHEVC = videoCodec{Name: "hevc", MaxLevel: 51, Profile: hevcProfile}
 	codecH264 = videoCodec{Name: "h264", MaxLevel: 51, Profile: h264Profile}
+	codecAV1  = videoCodec{Name: "av1", MaxLevel: 63, Profile: av1Profile}
 )
 
 // encodeSettings are the settings of a Re-encode node that shape its output's
@@ -262,6 +264,21 @@ func h264Profile(setting, _ string) (profile, pixFmt string) {
 		return "Main", "yuv420p"
 	}
 	return "High", "yuv420p"
+}
+
+// av1Profile is the profile and pixel format, as ffprobe names them for av1,
+// of a video in pixel format src re-encoded with the AV1 bit depth setting:
+// always Main, which is 4:2:0 only, in yuv420p for 8bit, yuv420p10le for
+// 10bit, and for auto yuv420p10le when src is 10-bit, else yuv420p, so a 4:2:2
+// source is not kept as it is.
+func av1Profile(setting, src string) (profile, pixFmt string) {
+	switch {
+	case setting == "8bit":
+		return "Main", "yuv420p"
+	case setting == "10bit", isTenBit(src):
+		return "Main", "yuv420p10le"
+	}
+	return "Main", "yuv420p"
 }
 
 // isTenBit tells whether ffmpeg's pixel format pixFmt is 10-bit: its 10-bit

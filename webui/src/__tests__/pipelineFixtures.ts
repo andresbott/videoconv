@@ -76,8 +76,10 @@ interface Reencoder {
     label: string
     codec: string
     software: string
+    nvenc: string
     byHeight: [number, number, number]
     fixed: number
+    maxLevel: number
     qualityLevel: number
     profile: NodeSetting
 }
@@ -102,7 +104,7 @@ function reencode(r: Reencoder): NodeType {
                 optionLabels: {
                     software: `Software (${r.software})`,
                     vaapi: 'VAAPI',
-                    nvenc: 'NVENC'
+                    nvenc: r.nvenc
                 },
                 default: 'vaapi',
                 required: false
@@ -160,10 +162,10 @@ function reencode(r: Reencoder): NodeType {
                 'qualityLevel',
                 'Quality level',
                 0,
-                51,
+                r.maxLevel,
                 r.qualityLevel,
                 'quality_level',
-                'CRF/QP, 0–51. Lower is better quality and bigger files.'
+                `CRF/QP, 0–${r.maxLevel}. Lower is better quality and bigger files.`
             ),
             {
                 name: 'maxHeight',
@@ -242,8 +244,10 @@ export const nodeTypes: NodeType[] = [
         label: 'Re-encode H.265',
         codec: 'H.265',
         software: 'libx265',
+        nvenc: 'NVENC',
         byHeight: [1500, 1900, 2200],
         fixed: 2000,
+        maxLevel: 51,
         qualityLevel: 28,
         profile: {
             name: 'h265Profile',
@@ -260,8 +264,10 @@ export const nodeTypes: NodeType[] = [
         label: 'Re-encode H.264',
         codec: 'H.264',
         software: 'libx264',
+        nvenc: 'NVENC',
         byHeight: [2200, 2800, 3300],
         fixed: 3000,
+        maxLevel: 51,
         qualityLevel: 23,
         profile: {
             name: 'h264Profile',
@@ -274,6 +280,26 @@ export const nodeTypes: NodeType[] = [
                 main: 'Main (8-bit)',
                 high: 'High (8-bit)'
             },
+            default: 'auto',
+            required: false
+        }
+    }),
+    reencode({
+        id: 'mock.reencode_av1',
+        label: 'Re-encode AV1',
+        codec: 'AV1',
+        software: 'SVT-AV1',
+        nvenc: 'NVENC (RTX 40 and newer)',
+        byHeight: [1000, 1300, 1500],
+        fixed: 1400,
+        maxLevel: 63,
+        qualityLevel: 35,
+        profile: {
+            name: 'bitDepth',
+            label: 'Bit depth',
+            kind: 'select',
+            options: ['auto', '8bit', '10bit'],
+            optionLabels: { auto: 'Auto', '8bit': '8-bit', '10bit': '10-bit' },
             default: 'auto',
             required: false
         }

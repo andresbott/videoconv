@@ -281,9 +281,10 @@ describe('Pipeline editor', () => {
         expect(groups[1]!.text()).toContain('Load videos from folder')
         expect(groups[2]!.text()).toContain('Re-encode H.265')
         expect(groups[2]!.text()).toContain('Re-encode H.264')
+        expect(groups[2]!.text()).toContain('Re-encode AV1')
         expect(groups[2]!.text()).toContain('Container')
         expect(groups[3]!.text()).toContain('Save to folder')
-        expect(w.findAll('[data-test^="palette-item-"]')).toHaveLength(6)
+        expect(w.findAll('[data-test^="palette-item-"]')).toHaveLength(7)
     })
 
     it('loads the pipeline into the header and the canvas', async () => {

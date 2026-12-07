@@ -40,7 +40,7 @@ func TestPreviewStoresResult(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, want := range []string{`previewing pipeline \"Example\"`, "input " + movie, "would write /out/movie.high.mp4",
-			"done: 2 input(s), 8 planned output(s)"} {
+			"done: 2 input(s), 10 planned output(s)"} {
 			if !strings.Contains(buf.String(), want) {
 				t.Errorf("log lacks %q:\n%s", want, buf.String())
 			}
@@ -54,7 +54,7 @@ func TestPreviewStoresResult(t *testing.T) {
 			!pv.CreatedAt.Equal(dbTime(t0)) || pv.CreatedAt.Location() != time.UTC {
 			t.Errorf("preview = %+v", pv)
 		}
-		if len(pv.Inputs) != 2 || pv.InputsTotal != 2 || len(pv.Outputs) != 8 || pv.OutputsTotal != 8 ||
+		if len(pv.Inputs) != 2 || pv.InputsTotal != 2 || len(pv.Outputs) != 10 || pv.OutputsTotal != 10 ||
 			len(pv.Errors) != 0 || pv.Truncated {
 			t.Fatalf("lists: %d/%d inputs, %d/%d outputs, %d errors, truncated %v",
 				len(pv.Inputs), pv.InputsTotal, len(pv.Outputs), pv.OutputsTotal, len(pv.Errors), pv.Truncated)
@@ -106,7 +106,7 @@ func TestPreviewFailures(t *testing.T) {
 			{"missing property", p.ID, nil, "properties/in: a value is required", 0, 0, "", ""},
 			{"wrong-typed property", p.ID, map[string]any{"in": 5}, "properties/in", 0, 0, "", ""},
 			{"invalid pipeline", draftP.ID, nil, "pipeline is not valid", 0, 0, "", ""},
-			{"failed items keep the partial result", p.ID, map[string]any{"in": dupDir}, "4 item(s) failed", 4, 4,
+			{"failed items keep the partial result", p.ID, map[string]any{"in": dupDir}, "5 item(s) failed", 5, 5,
 				"save", "already written"},
 			{"a missing folder", p.ID, map[string]any{"in": filepath.Join(dupDir, "missing")}, "1 item(s) failed", 0, 1,
 				"load", "load folder: "},

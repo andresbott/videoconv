@@ -3,6 +3,7 @@ package pipelines
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -48,8 +49,9 @@ func exampleDir(t *testing.T) string { return videoDir(t, "movie.mkv", "show.mp4
 
 // userExample loads the mkv and mp4 files of the folder in its property "in",
 // re-encodes each to H.265 at 5 000 kbps tagged high and to H.264 at 3 000
-// kbps tagged low, puts each video into an mp4 and an mkv Container, and saves
-// all four files into /out.
+// kbps tagged low, puts each video into an mp4 and an mkv Container, also
+// re-encodes each to AV1 at 1 400 kbps tagged av1 into an mkv Container, and
+// saves all five files into /out.
 func userExample() Document {
 	return Document{
 		Version: DocVersion,
@@ -62,6 +64,8 @@ func userExample() Document {
 			node("hik", "mock.container", map[string]any{"container": "mkv"}, nil),
 			node("lo4", "mock.container", map[string]any{"container": "mp4"}, nil),
 			node("lok", "mock.container", map[string]any{"container": "mkv"}, nil),
+			node("av", "mock.reencode_av1", fixedBitrate(1400, "av1"), nil),
+			node("avk", "mock.container", map[string]any{"container": "mkv"}, nil),
 			node("save", "mock.save_folder", nil, map[string]any{"folder": "/out"}),
 		},
 		Edges: []DocEdge{
@@ -76,6 +80,9 @@ func userExample() Document {
 			edge("e8", "hik", "out", "save", "in"),
 			edge("e9", "lo4", "out", "save", "in"),
 			edge("e10", "lok", "out", "save", "in"),
+			edge("e11", "load", "files", "av", "in"),
+			edge("e12", "av", "out", "avk", "video_1"),
+			edge("e13", "avk", "out", "save", "in"),
 		},
 	}
 }
@@ -108,8 +115,8 @@ func TestRunUserExample(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"/out/movie.high.mp4", "/out/movie.high.mkv", "/out/movie.low.mp4", "/out/movie.low.mkv",
-		"/out/show.high.mp4", "/out/show.high.mkv", "/out/show.low.mp4", "/out/show.low.mkv",
+		"/out/movie.high.mp4", "/out/movie.high.mkv", "/out/movie.low.mp4", "/out/movie.low.mkv", "/out/movie.av1.mkv",
+		"/out/show.high.mp4", "/out/show.high.mkv", "/out/show.low.mp4", "/out/show.low.mkv", "/out/show.av1.mkv",
 	}
 	if strings.Join(res.Outputs, ",") != strings.Join(want, ",") {
 		t.Errorf("outputs = %v, want %v", res.Outputs, want)
@@ -152,7 +159,7 @@ func reencodeIntoContainer(tag, c string) []DocNode {
 }
 
 func TestReencodeAndContainerPorts(t *testing.T) {
-	for _, re := range []NodeType{reencode(reencodeH265()), reencode(reencodeH264())} {
+	for _, re := range []NodeType{reencode(reencodeH265()), reencode(reencodeH264()), reencode(reencodeAV1())} {
 		wantRe := []flowgraph.Port{{Name: "out", Label: "Video", Type: "video", Stream: true}}
 		if !reflect.DeepEqual(re.Outputs, wantRe) || !reflect.DeepEqual(re.Inputs, []flowgraph.Port{fileIn}) {
 			t.Errorf("%s ports: inputs %+v, outputs %+v", re.ID, re.Inputs, re.Outputs)
@@ -430,7 +437,7 @@ func TestProblemsArePrefixed(t *testing.T) {
 func TestCatalogueOrderAndIDs(t *testing.T) {
 	want := []string{
 		"property",
-		"mock.load_folder", "mock.reencode", "mock.reencode_h264", "mock.container", "mock.save_folder",
+		"mock.load_folder", "mock.reencode", "mock.reencode_h264", "mock.reencode_av1", "mock.container", "mock.save_folder",
 	}
 	var got []string
 	for _, nt := range Catalogue() {
@@ -793,6 +800,78 @@ func TestReencodedH264(t *testing.T) {
 	}
 }
 
+// TestReencodedAV1 predicts the fake 1920×1080, 8 000 kbps movie through a
+// Re-encode AV1 node: av1 Main at the node's bitrates, or a share of the
+// source rate by quality level, 0–63, in the 4:2:0 pixel format of the bit
+// depth setting, auto being 10-bit for a 10-bit source, 8-bit else, a 4:2:2
+// one too, on any encoder; an HEVC source under the target is re-encoded, an
+// AV1 one is copied, keeping its own.
+func TestReencodedAV1(t *testing.T) {
+	// with is the settings of a node by height, at its defaults, holding
+	// setting k at v when k is not empty.
+	with := func(k string, v any) map[string]any {
+		s := map[string]any{"bitrateSmall": 1000, "bitrateMedium": 1300, "bitrateHigh": 1500}
+		if k != "" {
+			s[k] = v
+		}
+		return s
+	}
+	tests := []struct {
+		name                         string
+		settings                     map[string]any
+		codec, profile, pixFmt       string // the source's
+		height                       int    // the source's; 0 is 1080
+		srcRate                      int64  // the source's; 0 is 8 000 kbps
+		wantCodec, wantProfile, want string // want is the pixel format
+		rate                         int64
+	}{
+		{"8-bit from 10-bit", with("bitDepth", "8bit"), "hevc", "Main 10", "yuv420p10le", 0, 0, "av1", "Main", "yuv420p", 1_500_000},
+		{"10-bit from 8-bit", with("bitDepth", "10bit"), "h264", "High", "yuv420p", 0, 0, "av1", "Main", "yuv420p10le", 1_500_000},
+		{"auto from 8-bit", with("bitDepth", "auto"), "h264", "High", "yuv420p", 0, 0, "av1", "Main", "yuv420p", 1_500_000},
+		{"auto from 10-bit", with("", nil), "hevc", "Main 10", "yuv420p10le", 0, 0, "av1", "Main", "yuv420p10le", 1_500_000},
+		{"auto from 10-bit p010", with("", nil), "hevc", "Main 10", "p010le", 0, 0, "av1", "Main", "yuv420p10le", 1_500_000},
+		{"auto from 10-bit 4:2:2", with("", nil), "h264", "High 4:2:2", "yuv422p10le", 0, 0, "av1", "Main", "yuv420p10le", 1_500_000},
+		{"auto from 8-bit 4:2:2", with("", nil), "h264", "High 4:2:2", "yuv422p", 0, 0, "av1", "Main", "yuv420p", 1_500_000},
+		{"10-bit, software encoder", with("encoder", "software"), "hevc", "Main 10", "yuv420p10le", 0, 0, "av1", "Main", "yuv420p10le", 1_500_000},
+		{"10-bit, vaapi encoder", with("encoder", "vaapi"), "hevc", "Main 10", "yuv420p10le", 0, 0, "av1", "Main", "yuv420p10le", 1_500_000},
+		{"10-bit, nvenc encoder", with("encoder", "nvenc"), "hevc", "Main 10", "yuv420p10le", 0, 0, "av1", "Main", "yuv420p10le", 1_500_000},
+		{"by height, 720 tier", with("", nil), "hevc", "Main", "yuv420p", 720, 0, "av1", "Main", "yuv420p", 1_300_000},
+		{"by height, below 720", with("", nil), "hevc", "Main", "yuv420p", 480, 0, "av1", "Main", "yuv420p", 1_000_000},
+		{"fixed", map[string]any{"qualityMode": "fixed_bitrate", "bitrate": 1400}, "hevc", "Main", "yuv420p", 0, 0,
+			"av1", "Main", "yuv420p", 1_400_000},
+		{"quality 35", map[string]any{"qualityMode": "quality_level", "qualityLevel": 35}, "hevc", "Main", "yuv420p", 0, 0,
+			"av1", "Main", "yuv420p", 3_882_352}, // 8 000 kbps × (1 − 35/68)
+		{"quality 63", map[string]any{"qualityMode": "quality_level", "qualityLevel": 63}, "hevc", "Main", "yuv420p", 0, 0,
+			"av1", "Main", "yuv420p", 588_235}, // 8 000 kbps × (1 − 63/68)
+		{"hevc under the target is re-encoded", with("", nil), "hevc", "Main", "yuv420p", 0, 1_200_000,
+			"av1", "Main", "yuv420p", 1_500_000},
+		{"av1 under the target is copied, keeping its own", with("bitDepth", "8bit"), "av1", "Main", "yuv420p10le", 0, 1_200_000,
+			"av1", "Main", "yuv420p10le", 1_200_000},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := withCodec(fakeMedia("movie.mkv"), tc.codec)
+			m.Tracks[0].Profile, m.Tracks[0].PixelFormat = tc.profile, tc.pixFmt
+			if tc.height != 0 {
+				m.Tracks[0].Height = tc.height
+			}
+			if tc.srcRate != 0 {
+				m.Tracks[0].BitRate = tc.srcRate
+			}
+			got, _, err := reencode(reencodeAV1()).Process(context.Background(),
+				flowgraph.NodeContext{Settings: tc.settings}, video{Name: "movie", Media: m})
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := got.Media.Tracks[0]
+			if v.Codec != tc.wantCodec || v.Profile != tc.wantProfile || v.PixelFormat != tc.want || v.BitRate != tc.rate {
+				t.Errorf("video = %s %q %s %d, want %s %q %s %d", v.Codec, v.Profile, v.PixelFormat, v.BitRate,
+					tc.wantCodec, tc.wantProfile, tc.want, tc.rate)
+			}
+		})
+	}
+}
+
 // TestReencodeCopiesOnlyItsCodec: in a bitrate mode, a track at or below the
 // target is copied only when it already has the node's codec; any other is
 // re-encoded at the target, and scaled to the max height rather than failing.
@@ -818,6 +897,11 @@ func TestReencodeCopiesOnlyItsCodec(t *testing.T) {
 		{name: "hevc through H.264 is scaled, no conflict", c: codecH264, e: capped, source: "hevc", codec: "h264", h: 720},
 		{name: "hevc through H.265 above the max height fails", c: codecHEVC, e: capped, source: "hevc", wantErr: true},
 		{name: "h264 through H.264 above the max height fails", c: codecH264, e: capped, source: "h264", wantErr: true},
+		{name: "av1 through AV1 is copied", c: codecAV1, e: fixed, source: "av1", codec: "av1", copied: true, h: 1080},
+		{name: "hevc through AV1 is re-encoded", c: codecAV1, e: fixed, source: "hevc", codec: "av1", h: 1080},
+		{name: "h264 through AV1 is re-encoded", c: codecAV1, e: fixed, source: "h264", codec: "av1", h: 1080},
+		{name: "hevc through AV1 is scaled, no conflict", c: codecAV1, e: capped, source: "hevc", codec: "av1", h: 720},
+		{name: "av1 through AV1 above the max height fails", c: codecAV1, e: capped, source: "av1", wantErr: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -926,6 +1010,8 @@ func TestReencodeReadsDefaultsAndJSONNumbers(t *testing.T) {
 			Bitrate: 2000, QualityLevel: 28, Profile: "auto"}},
 		{reencodeH264(), encodeSettings{Mode: modeBitrateByHeight, BitrateSmall: 2200, BitrateMedium: 2800, BitrateHigh: 3300,
 			Bitrate: 3000, QualityLevel: 23, Profile: "auto"}},
+		{reencodeAV1(), encodeSettings{Mode: modeBitrateByHeight, BitrateSmall: 1000, BitrateMedium: 1300, BitrateHigh: 1500,
+			Bitrate: 1400, QualityLevel: 35, Profile: "auto"}},
 	}
 	for _, tc := range tests {
 		if got := defaultEncodeSettings(tc.r); got != tc.want {
@@ -1043,10 +1129,10 @@ func TestReencodeNodeSavedWithCodecStaysValid(t *testing.T) {
 	}
 }
 
-// TestReencodeNodeTypes checks what the two Re-encode nodes show: their
-// labels, their settings in order (no Codec select), the software encoder,
-// the copy help naming the codec, the quality level range and default, and
-// the profile setting.
+// TestReencodeNodeTypes checks what the three Re-encode nodes show: their
+// labels, their settings in order (no Codec select), the encoder labels, the
+// copy help naming the codec, the quality level range, help and default, and
+// the profile setting (bit depth for AV1).
 func TestReencodeNodeTypes(t *testing.T) {
 	setting := func(nt NodeType, name string) flowgraph.Setting {
 		i := slices.IndexFunc(nt.Settings, func(s flowgraph.Setting) bool { return s.Name == name })
@@ -1056,25 +1142,31 @@ func TestReencodeNodeTypes(t *testing.T) {
 		return nt.Settings[i]
 	}
 	tests := []struct {
-		r                   reencoder
-		id, label, software string
-		copied              string
-		level               int
-		profile             flowgraph.Setting
+		r                          reencoder
+		id, label, software, nvenc string
+		copied                     string
+		level, maxLevel            int
+		profile                    flowgraph.Setting
 	}{
-		{reencodeH265(), "mock.reencode", "Re-encode H.265", "Software (libx265)",
-			"An H.265 source already at or below this bitrate is copied, not re-encoded.", 28,
+		{reencodeH265(), "mock.reencode", "Re-encode H.265", "Software (libx265)", "NVENC",
+			"An H.265 source already at or below this bitrate is copied, not re-encoded.", 28, 51,
 			flowgraph.Setting{Name: "h265Profile", Label: "H.265 profile", Kind: flowgraph.KindSelect,
 				Options:      []string{"auto", "main", "main10"},
 				OptionLabels: map[string]string{"auto": "Auto", "main": "Main (8-bit)", "main10": "Main 10 (10-bit)"},
 				Default:      "auto"}},
-		{reencodeH264(), "mock.reencode_h264", "Re-encode H.264", "Software (libx264)",
-			"An H.264 source already at or below this bitrate is copied, not re-encoded.", 23,
+		{reencodeH264(), "mock.reencode_h264", "Re-encode H.264", "Software (libx264)", "NVENC",
+			"An H.264 source already at or below this bitrate is copied, not re-encoded.", 23, 51,
 			flowgraph.Setting{Name: "h264Profile", Label: "H.264 profile", Kind: flowgraph.KindSelect,
 				Options: []string{"auto", "baseline", "main", "high"},
 				OptionLabels: map[string]string{"auto": "Auto", "baseline": "Baseline (8-bit)", "main": "Main (8-bit)",
 					"high": "High (8-bit)"},
 				Default: "auto"}},
+		{reencodeAV1(), "mock.reencode_av1", "Re-encode AV1", "Software (SVT-AV1)", "NVENC (RTX 40 and newer)",
+			"An AV1 source already at or below this bitrate is copied, not re-encoded.", 35, 63,
+			flowgraph.Setting{Name: "bitDepth", Label: "Bit depth", Kind: flowgraph.KindSelect,
+				Options:      []string{"auto", "8bit", "10bit"},
+				OptionLabels: map[string]string{"auto": "Auto", "8bit": "8-bit", "10bit": "10-bit"},
+				Default:      "auto"}},
 	}
 	for _, tc := range tests {
 		nt := reencode(tc.r)
@@ -1091,8 +1183,13 @@ func TestReencodeNodeTypes(t *testing.T) {
 			if !slices.Equal(names, want) {
 				t.Errorf("settings = %v, want %v", names, want)
 			}
-			if got := setting(nt, "encoder").OptionLabels["software"]; got != tc.software {
-				t.Errorf("software encoder = %q, want %q", got, tc.software)
+			encoder := setting(nt, "encoder")
+			if !slices.Equal(encoder.Options, []string{"software", "vaapi", "nvenc"}) || encoder.Default != "vaapi" {
+				t.Errorf("encoder options %v, default %v", encoder.Options, encoder.Default)
+			}
+			wantEncoders := map[string]string{"software": tc.software, "vaapi": "VAAPI", "nvenc": tc.nvenc}
+			if !reflect.DeepEqual(encoder.OptionLabels, wantEncoders) {
+				t.Errorf("encoder labels = %v, want %v", encoder.OptionLabels, wantEncoders)
 			}
 			for _, name := range []string{"bitrateSmall", "bitrateMedium", "bitrateHigh", "bitrate"} {
 				if got := setting(nt, name).Help; got != tc.copied {
@@ -1100,8 +1197,8 @@ func TestReencodeNodeTypes(t *testing.T) {
 				}
 			}
 			level := setting(nt, "qualityLevel")
-			if *level.Min != 0 || *level.Max != 51 || level.Default != tc.level ||
-				level.Help != "CRF/QP, 0–51. Lower is better quality and bigger files." {
+			if *level.Min != 0 || *level.Max != float64(tc.maxLevel) || level.Default != tc.level ||
+				level.Help != fmt.Sprintf("CRF/QP, 0–%d. Lower is better quality and bigger files.", tc.maxLevel) {
 				t.Errorf("quality level: %v–%v, default %v, help %q", *level.Min, *level.Max, level.Default, level.Help)
 			}
 			if got := setting(nt, tc.profile.Name); !reflect.DeepEqual(got, tc.profile) {
@@ -1111,15 +1208,21 @@ func TestReencodeNodeTypes(t *testing.T) {
 	}
 }
 
-// TestReencodeH264QualityLevelRange validates the quality level of a
-// Re-encode H.264 node: 0 to 51.
-func TestReencodeH264QualityLevelRange(t *testing.T) {
+// TestReencodeQualityLevelRange validates the quality level of a Re-encode
+// H.264 node, 0 to 51, and of a Re-encode AV1 node, 0 to 63.
+func TestReencodeQualityLevelRange(t *testing.T) {
 	for _, tc := range []struct {
+		typ   string
 		level float64
 		valid bool
-	}{{0, true}, {51, true}, {-1, false}, {52, false}} {
+	}{
+		{"mock.reencode_h264", 0, true}, {"mock.reencode_h264", 51, true},
+		{"mock.reencode_h264", -1, false}, {"mock.reencode_h264", 52, false},
+		{"mock.reencode_av1", 0, true}, {"mock.reencode_av1", 63, true},
+		{"mock.reencode_av1", -1, false}, {"mock.reencode_av1", 64, false},
+	} {
 		doc := simpleChain("/in", []DocNode{
-			node("re", "mock.reencode_h264", map[string]any{"qualityMode": "quality_level", "qualityLevel": tc.level}, nil),
+			node("re", tc.typ, map[string]any{"qualityMode": "quality_level", "qualityLevel": tc.level}, nil),
 			containerNode("mkv"),
 		}, nil)
 		var got []string
@@ -1131,7 +1234,7 @@ func TestReencodeH264QualityLevelRange(t *testing.T) {
 			want = nil
 		}
 		if !slices.Equal(got, want) {
-			t.Errorf("level %v: problems = %v, want %v", tc.level, got, want)
+			t.Errorf("%s level %v: problems = %v, want %v", tc.typ, tc.level, got, want)
 		}
 	}
 }
@@ -1216,7 +1319,7 @@ func TestPreviewWritesNothing(t *testing.T) {
 	if w := env.written.outputs(); len(w) != 0 {
 		t.Errorf("a preview recorded writes: %v", w)
 	}
-	if len(env.inputs.list()) != 2 || len(env.planned.list()) != 8 {
+	if len(env.inputs.list()) != 2 || len(env.planned.list()) != 10 {
 		t.Errorf("inputs %d, planned %d", len(env.inputs.list()), len(env.planned.list()))
 	}
 }
