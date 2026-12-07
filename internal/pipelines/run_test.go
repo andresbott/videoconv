@@ -506,24 +506,42 @@ func TestReencodeReadsDefaultsAndJSONNumbers(t *testing.T) {
 	}
 }
 
-// TestReencodeConflictIsAnItemError previews a movie taller than the max
-// height whose bit rate is already below the target: the item fails at the
-// Re-encode node, and nothing is planned.
+// TestReencodeConflictIsAnItemError previews and runs a movie taller than the
+// max height whose bit rate is already below the target: the item fails at
+// the Re-encode node, and nothing is planned or written.
 func TestReencodeConflictIsAnItemError(t *testing.T) {
 	doc := simpleChain(videoDir(t, "movie.mkv"), []DocNode{
 		node("re", "mock.reencode", map[string]any{"qualityMode": "fixed_bitrate", "bitrate": float64(9000), "maxHeight": float64(720)}, nil),
 	}, nil)
-	res, err := PreviewDocument(context.Background(), doc, nil, fakeProber{})
-	if err != nil {
-		t.Fatal(err)
+	// Each mode returns the item errors and the number of outputs.
+	modes := []struct {
+		name string
+		run  func() ([]ItemError, int, error)
+	}{
+		{"preview", func() ([]ItemError, int, error) {
+			res, err := PreviewDocument(context.Background(), doc, nil, fakeProber{})
+			return res.Errors, len(res.Outputs), err
+		}},
+		{"run", func() ([]ItemError, int, error) {
+			res, err := RunDocument(context.Background(), doc, nil, fakeProber{})
+			return res.Errors, len(res.Outputs), err
+		}},
 	}
 	msg := "the video is 1080 px high, above the max height of 720, but its bit rate of 8000 kbps is already at or " +
 		"below the target of 9000 kbps, so it would be copied and cannot be scaled; raise the max height or lower the target"
-	if len(res.Errors) != 1 || res.Errors[0].NodeID != "re" || res.Errors[0].Msg != msg || res.Errors[0].Handled {
-		t.Errorf("errors = %+v", res.Errors)
-	}
-	if len(res.Outputs) != 0 {
-		t.Errorf("outputs = %+v, want none", res.Outputs)
+	for _, m := range modes {
+		t.Run(m.name, func(t *testing.T) {
+			errs, outputs, err := m.run()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(errs) != 1 || errs[0].NodeID != "re" || errs[0].Msg != msg || errs[0].Handled {
+				t.Errorf("errors = %+v", errs)
+			}
+			if outputs != 0 {
+				t.Errorf("%d outputs, want none", outputs)
+			}
+		})
 	}
 }
 
