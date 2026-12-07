@@ -446,6 +446,8 @@ func TestReencodedPrediction(t *testing.T) {
 			codec: "hevc", rate: 1_900_000, w: 1280, h: 720, total: 1_900_000},
 		{name: "unknown video rate, estimate already small", in: unknown(2_000_000, 128_000), e: defaultEncodeSettings(),
 			codec: "h264", rate: 1_872_000, w: 1280, h: 720, total: 2_000_000},
+		{name: "unknown video rate, conflict names the estimate", in: unknown(2_000_000, 128_000), e: withMax(defaultEncodeSettings(), 480),
+			wantErr: []string{"its estimated bit rate of 1872 kbps", "target of 1900 kbps"}},
 		{name: "unknown rates, no file rate or size", in: unknown(0, 0), e: withMax(defaultEncodeSettings(), 480),
 			codec: "hevc", rate: 1_900_000, w: 854, h: 480, total: 1_900_000},
 		{name: "quality level, unknown rate", in: unknown(4_000_000, 0), e: encodeSettings{Mode: modeQualityLevel, QualityLevel: 28},

@@ -219,16 +219,21 @@ func qualityFactor(level int) float64 {
 // bitrate mode, a track already at or below the target is copied unchanged,
 // so it fails when it is also taller than the max height, as a copy cannot be
 // scaled. A track of unknown bit rate (0) is never copied: it is re-encoded
-// at the target.
-func (e encodeSettings) reencodedTrack(t Track) (Track, error) {
+// at the target. estimated tells that t's bit rate is an estimate, which the
+// error then says.
+func (e encodeSettings) reencodedTrack(t Track, estimated bool) (Track, error) {
 	taller := e.MaxHeight > 0 && t.Height > e.MaxHeight
 	target, bitrateMode := e.targetKbps(t.Height)
 	switch {
 	case bitrateMode && t.BitRate > 0 && t.BitRate <= target*1000:
 		if taller {
-			return t, fmt.Errorf("the video is %d px high, above the max height of %d, but its bit rate of %d kbps is already "+
+			rate := "bit rate"
+			if estimated {
+				rate = "estimated bit rate"
+			}
+			return t, fmt.Errorf("the video is %d px high, above the max height of %d, but its %s of %d kbps is already "+
 				"at or below the target of %d kbps, so it would be copied and cannot be scaled; raise the max height or "+
-				"lower the target", t.Height, e.MaxHeight, t.BitRate/1000, target)
+				"lower the target", t.Height, e.MaxHeight, rate, t.BitRate/1000, target)
 		}
 		return t, nil
 	case bitrateMode:
@@ -255,10 +260,11 @@ func (m Media) reencoded(e encodeSettings) (Media, error) {
 		if t.Kind != TrackVideo || t.AttachedPic {
 			continue
 		}
-		if t.BitRate == 0 {
+		estimated := t.BitRate == 0
+		if estimated {
 			t.BitRate = estimate
 		}
-		r, err := e.reencodedTrack(t)
+		r, err := e.reencodedTrack(t, estimated)
 		if err != nil {
 			return Media{}, err
 		}
