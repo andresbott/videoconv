@@ -1476,6 +1476,47 @@ func TestNodeTypesOptionalInput(t *testing.T) {
 	}
 }
 
+// TestNodeTypesErrorOutput checks the catalogue sends error on every port:
+// true only on load folder's failed output, which follows its files output.
+func TestNodeTypesErrorOutput(t *testing.T) {
+	doc := loadSpec(t)
+	r := newTestRouter(t, newDeps(t), false)
+	rec := serve(r, http.MethodGet, "/pipeline-node-types", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("node types: got %d %s", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodGet, "/pipeline-node-types", rec)
+	var cat struct {
+		Items []struct {
+			ID      string           `json:"id"`
+			Inputs  []map[string]any `json:"inputs"`
+			Outputs []map[string]any `json:"outputs"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil {
+		t.Fatal(err)
+	}
+	for _, nt := range cat.Items {
+		if nt.ID == "mock.load_folder" {
+			var got []string
+			for _, p := range nt.Outputs {
+				got = append(got, fmt.Sprintf("%v:%v", p["name"], p["error"]))
+			}
+			if want := []string{"files:false", "failed:true"}; !slices.Equal(got, want) {
+				t.Errorf("load folder outputs: got %v, want %v", got, want)
+			}
+		}
+		for _, p := range append(slices.Clone(nt.Inputs), nt.Outputs...) {
+			if nt.ID == "mock.load_folder" && p["name"] == "failed" {
+				continue
+			}
+			if v, ok := p["error"]; !ok || v != false {
+				t.Errorf("%s port %v: got error %v (present %v), want false", nt.ID, p["name"], v, ok)
+			}
+		}
+	}
+}
+
 // heldPreviews holds every preview until release is closed or its run is
 // stopped, then hands it to the pipelines module, so a stopped preview is
 // stored as canceled.
@@ -1667,6 +1708,67 @@ func TestPreviewPipeline(t *testing.T) {
 	rec = serve(r, http.MethodGet, "/job-runs/"+run.ID, "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"job":"pipeline-preview"`) {
 		t.Errorf("job run: got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// failedWiredPipeline loads the folder of the property "in" and saves its files
+// into /out and the files that fail the mock probe into /failed, through
+// load folder's error output failed.
+var failedWiredPipeline = `{"name":"Failed wired","graph":{"version":1,"nodes":[` +
+	`{"id":"in","type":"property","position":{"x":0,"y":0},"settings":{"name":"in","type":"path"},"inputs":{}},` +
+	`{"id":"load","type":"mock.load_folder","position":{"x":0,"y":0},"settings":{"extensions":["mkv","mp4"]},"inputs":{}},` +
+	`{"id":"save","type":"mock.save_folder","position":{"x":0,"y":0},"settings":{},"inputs":{"folder":"/out"}},` +
+	`{"id":"aside","type":"mock.save_folder","position":{"x":0,"y":0},"settings":{},"inputs":{"folder":"/failed"}}],` +
+	`"edges":[` +
+	`{"id":"e1","from":{"node":"in","port":"value"},"to":{"node":"load","port":"folder"}},` +
+	`{"id":"e2","from":{"node":"load","port":"files"},"to":{"node":"save","port":"in"}},` +
+	`{"id":"e3","from":{"node":"load","port":"failed"},"to":{"node":"aside","port":"in"}}]}}`
+
+// TestPreviewHandledError previews a pipeline whose failed output is wired
+// over a folder holding a file the mock probe fails: the preview completes,
+// matches the spec, and its error is handled and names the probe.
+func TestPreviewHandledError(t *testing.T) {
+	doc := loadSpec(t)
+	deps := newDeps(t)
+	r := newTestRouter(t, deps, false)
+	id := createPipeline(t, r, failedWiredPipeline)
+	folder := t.TempDir()
+	for _, name := range []string{"broken.mkv", "movie.mkv"} {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rec := serve(r, http.MethodPost, "/pipelines/"+id+"/previews", inBody(t, folder))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("preview: %d %s", rec.Code, rec.Body.String())
+	}
+	var run struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &run); err != nil {
+		t.Fatal(err)
+	}
+	waitRunStatus(t, deps.jobs, run.ID, "complete")
+
+	rec = serve(r, http.MethodGet, "/pipelines/"+id+"/previews/"+run.ID, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get: %d %s", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodGet, "/pipelines/{pipelineId}/previews/{runId}", rec)
+	var got struct {
+		Status string           `json:"status"`
+		Errors []map[string]any `json:"errors"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "complete" || len(got.Errors) != 1 {
+		t.Fatalf("preview: got %s, want complete with one error", rec.Body.String())
+	}
+	e := got.Errors[0]
+	if msg, _ := e["message"].(string); e["handled"] != true || !strings.HasPrefix(msg, "ffprobe ") {
+		t.Errorf("error: got %v, want handled with an ffprobe message", e)
 	}
 }
 

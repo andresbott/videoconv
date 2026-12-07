@@ -1563,7 +1563,7 @@ components:
     NodePort:
       type: object
       additionalProperties: false
-      required: [name, label, type, stream]
+      required: [name, label, type, stream, error]
       properties:
         name:
           type: string
@@ -1575,6 +1575,12 @@ components:
         stream:
           type: boolean
           description: True for a stream of items, false for a single value.
+        error:
+          type: boolean
+          description: >
+            True only on an error output: a stream output where a node sends
+            the items it fails. Wired, such a failure is handled and does not
+            fail the run; unwired, it fails the run. False on every other port.
         optional:
           type: boolean
           description: >
@@ -1776,7 +1782,7 @@ components:
       type: object
       additionalProperties: false
       description: A node failure on one item.
-      required: [source, item, node, message]
+      required: [source, item, node, message, handled]
       properties:
         source:
           type: string
@@ -1790,6 +1796,11 @@ components:
           description: The node that failed.
         message:
           type: string
+        handled:
+          type: boolean
+          description: >
+            True when the item continued on a wired error output, so this
+            failure does not fail the run.
 
     NodeTypeList:
       type: object

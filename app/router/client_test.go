@@ -2,9 +2,13 @@ package router
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +36,7 @@ func TestClientAgainstRouter(t *testing.T) {
 	testProfilesClient(ctx, t, c)
 	testPipelinesClient(ctx, t, c, videoFolder(t))
 	testListPropertyClient(ctx, t, c)
+	testErrorOutputClient(ctx, t, c)
 	testFoldersClient(ctx, t, c, deps.filesRoot)
 }
 
@@ -84,6 +89,72 @@ func testListPropertyClient(ctx context.Context, t *testing.T, c *client.Client)
 	}
 	if err := c.DeletePipeline(ctx, p.ID); err != nil {
 		t.Errorf("delete: %v", err)
+	}
+}
+
+// testErrorOutputClient reads load folder's error output failed from the
+// catalogue, then previews a pipeline that wires it over a folder holding a file
+// the mock probe fails, and reads that failure as handled, through the client.
+func testErrorOutputClient(ctx context.Context, t *testing.T, c *client.Client) {
+	t.Helper()
+	types, err := c.PipelineNodeTypes(ctx)
+	if err != nil {
+		t.Fatalf("node types: %v", err)
+	}
+	var outputs []string
+	for _, nt := range types {
+		if nt.ID == "mock.load_folder" {
+			for _, p := range nt.Outputs {
+				outputs = append(outputs, fmt.Sprintf("%s:%v", p.Name, p.Error))
+			}
+		}
+	}
+	if want := []string{"files:false", "failed:true"}; !slices.Equal(outputs, want) {
+		t.Errorf("load folder outputs: got %v, want %v", outputs, want)
+	}
+
+	var in client.PipelineInput
+	if err := json.Unmarshal([]byte(failedWiredPipeline), &in); err != nil {
+		t.Fatal(err)
+	}
+	p, err := c.CreatePipeline(ctx, in)
+	if err != nil || !p.Valid {
+		t.Fatalf("create: got %+v, %v; want a valid pipeline", p, err)
+	}
+	folder := t.TempDir()
+	if err := os.WriteFile(filepath.Join(folder, "broken.mkv"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := c.PreviewPipeline(ctx, p.ID, map[string]any{"in": folder})
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	waitClientRun(ctx, t, c, run.ID, "complete")
+	pv, err := c.PipelinePreview(ctx, p.ID, run.ID)
+	if err != nil || len(pv.Errors) != 1 || !pv.Errors[0].Handled {
+		t.Errorf("preview errors: got %+v, %v; want one handled failure", pv.Errors, err)
+	}
+	if err := c.DeletePipeline(ctx, p.ID); err != nil {
+		t.Errorf("delete: %v", err)
+	}
+}
+
+// waitClientRun polls the run through the client until it has the status.
+func waitClientRun(ctx context.Context, t *testing.T, c *client.Client, id, status string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got, err := c.JobRun(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status == status {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("run did not end %s: %+v", status, got)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

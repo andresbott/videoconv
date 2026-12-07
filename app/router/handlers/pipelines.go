@@ -176,6 +176,8 @@ type nodePortResponse struct {
 	Stream bool   `json:"stream"`
 	// Optional is sent only when true, so the ports of older catalogues read the same.
 	Optional bool `json:"optional,omitempty"`
+	// Error is required, so it is sent on every port, false included.
+	Error bool `json:"error"`
 }
 
 type nodeSettingResponse struct {
@@ -287,7 +289,7 @@ func toNodePorts(ports []fg.Port) []nodePortResponse {
 	out := make([]nodePortResponse, 0, len(ports))
 	for _, p := range ports {
 		out = append(out, nodePortResponse{Name: p.Name, Label: p.Label, Type: p.Type, Stream: p.Stream,
-			Optional: p.Optional})
+			Optional: p.Optional, Error: p.Error})
 	}
 	return out
 }

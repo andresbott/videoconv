@@ -115,6 +115,9 @@ type PreviewItemError struct {
 	Item    int    `json:"item"`
 	Node    string `json:"node"`
 	Message string `json:"message"`
+	// Handled is true when the item continued on a wired error output, so
+	// this failure does not fail the run.
+	Handled bool `json:"handled"`
 }
 
 // Graph is the pipeline document; Version must be 1.
@@ -216,6 +219,10 @@ type NodePort struct {
 	// the same name: unwired, the setting applies; wired, the wired value
 	// replaces it for the run. It takes no inline value.
 	Optional bool `json:"optional,omitempty"`
+	// Error is true only on an error output: a stream output where the node
+	// sends the items it fails. Wired, such a failure is handled and does not
+	// fail the run; unwired, it fails the run.
+	Error bool `json:"error"`
 }
 
 // NodeSetting describes a setting of a node type.

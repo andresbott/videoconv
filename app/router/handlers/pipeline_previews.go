@@ -59,12 +59,14 @@ type previewItemError struct {
 	Item    int    `json:"item"`
 	Node    string `json:"node"`
 	Message string `json:"message"`
+	Handled bool   `json:"handled"`
 }
 
 func toPreviewResponse(pv pipelines.Preview) pipelinePreviewResponse {
 	errs := make([]previewItemError, 0, len(pv.Errors))
 	for _, e := range pv.Errors {
-		errs = append(errs, previewItemError{Source: e.Source, Item: e.Item, Node: e.NodeID, Message: e.Msg})
+		errs = append(errs, previewItemError{Source: e.Source, Item: e.Item, Node: e.NodeID, Message: e.Msg,
+			Handled: e.Handled})
 	}
 	return pipelinePreviewResponse{
 		RunID: pv.RunID, PipelineID: pv.PipelineID, Status: string(pv.Status), Error: pv.Error,
