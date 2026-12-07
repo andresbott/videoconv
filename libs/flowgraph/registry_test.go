@@ -337,6 +337,8 @@ func TestRegistryRejectsBadSettingRules(t *testing.T) {
 			OptionLabels: map[string]string{"x": " "}}}, nil, `option "x" has a blank label`},
 		"two labels alike": {[]Setting{{Name: "a", Kind: KindSelect, Options: []string{"x", "y"},
 			OptionLabels: map[string]string{"x": "Same", "y": "Same"}}}, nil, `options "x" and "y" both show as "Same"`},
+		"two labels alike but for spaces": {[]Setting{{Name: "a", Kind: KindSelect, Options: []string{"x", "y"},
+			OptionLabels: map[string]string{"x": "Same", "y": " Same "}}}, nil, `options "x" and "y" both show as "Same"`},
 		"label like an unlabelled option": {[]Setting{{Name: "a", Kind: KindSelect, Options: []string{"x", "y"},
 			OptionLabels: map[string]string{"x": "y"}}}, nil, `options "x" and "y" both show as "y"`},
 	}

@@ -214,7 +214,8 @@ func checkSettings[T any](t NodeType[T]) error {
 
 // checkOptionLabels refuses labels on a setting that is not a select, a label
 // for a value that is not an option, a blank label, and two options that
-// would show the same text (an option without a label shows as itself).
+// would show the same text (an option without a label shows as itself; text
+// that differs only in surrounding spaces looks the same in a dropdown).
 func checkOptionLabels(s Setting) error {
 	if len(s.OptionLabels) == 0 {
 		return nil
@@ -236,6 +237,7 @@ func checkOptionLabels(s Setting) error {
 		if l, ok := s.OptionLabels[o]; ok {
 			shown = l
 		}
+		shown = strings.TrimSpace(shown)
 		if prev, ok := shownBy[shown]; ok {
 			return fmt.Errorf("options %q and %q both show as %q", prev, o, shown)
 		}
