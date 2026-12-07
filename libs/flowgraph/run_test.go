@@ -872,7 +872,6 @@ func TestJoinDuplicateItems(t *testing.T) {
 }
 
 func TestNestedJoins(t *testing.T) {
-	r := &joinRig{}
 	// box2 comes first in node order, so only the topological order runs
 	// box1 first.
 	g := Graph{
@@ -880,20 +879,42 @@ func TestNestedJoins(t *testing.T) {
 		Edges: []Edge{sw("e1", "src", "re"), e("e2", "re", "x", "box1", "v_1"), e("e3", "box1", "x", "box2", "v_1"),
 			e("e4", "re", "x", "box2", "v_2"), sw("e5", "box2", "sink")},
 	}
-	rep, err := r.registry(t).Run(context.Background(), g, nil, nil)
-	if err != nil || rep.Failed() {
-		t.Fatalf("rep = %+v, err = %v", rep, err)
-	}
-	want := []string{"re:a", "box1:a", "box2:a", "sink:a", "re:b", "box1:b", "box2:b", "sink:b"}
-	if !slices.Equal(r.called, want) {
-		t.Fatalf("called = %v, want %v", r.called, want)
-	}
-	if want := []string{"box1:a:v_1", "box2:a:v_1,v_2", "box1:b:v_1", "box2:b:v_1,v_2"}; !slices.Equal(r.combined, want) {
-		t.Fatalf("combined = %v, want %v", r.combined, want)
-	}
-	if want := []string{"a.re.box1.box2", "b.re.box1.box2"}; !slices.Equal(r.sunk["sink"], want) {
-		t.Fatalf("sunk = %v, want %v", r.sunk, want)
-	}
+	t.Run("both joins run", func(t *testing.T) {
+		r := &joinRig{}
+		rep, err := r.registry(t).Run(context.Background(), g, nil, nil)
+		if err != nil || rep.Failed() {
+			t.Fatalf("rep = %+v, err = %v", rep, err)
+		}
+		want := []string{"re:a", "box1:a", "box2:a", "sink:a", "re:b", "box1:b", "box2:b", "sink:b"}
+		if !slices.Equal(r.called, want) {
+			t.Fatalf("called = %v, want %v", r.called, want)
+		}
+		want = []string{"box1:a:v_1", "box2:a:v_1,v_2", "box1:b:v_1", "box2:b:v_1,v_2"}
+		if !slices.Equal(r.combined, want) {
+			t.Fatalf("combined = %v, want %v", r.combined, want)
+		}
+		if want := []string{"a.re.box1.box2", "b.re.box1.box2"}; !slices.Equal(r.sunk["sink"], want) {
+			t.Fatalf("sunk = %v, want %v", r.sunk, want)
+		}
+	})
+	// box2's v_1 gets no item while v_2 got one, but the source item already
+	// failed at box1, so box2 stays silent and is not called.
+	t.Run("silent after the upstream join fails", func(t *testing.T) {
+		r := &joinRig{failJoin: "box1"}
+		rep, err := r.registry(t).Run(context.Background(), g, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"box1:0:!cannot join", "box1:1:!cannot join"}; !slices.Equal(errorTexts(rep), want) {
+			t.Fatalf("errors = %v, want %v", errorTexts(rep), want)
+		}
+		if want := []string{"box1:a:v_1", "box1:b:v_1"}; !slices.Equal(r.combined, want) {
+			t.Fatalf("combined = %v, want %v", r.combined, want)
+		}
+		if len(r.sunk["sink"]) != 0 {
+			t.Fatalf("sunk = %v", r.sunk)
+		}
+	})
 }
 
 func TestNestedJoinsMissingItems(t *testing.T) {
