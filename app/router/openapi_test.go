@@ -986,8 +986,8 @@ func TestPipelineContractDetails(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil {
 		t.Fatal(err)
 	}
-	if len(cat.Items) != 9 {
-		t.Errorf("catalogue: got %d node types, want 9", len(cat.Items))
+	if len(cat.Items) != 15 {
+		t.Errorf("catalogue: got %d node types, want 15", len(cat.Items))
 	}
 }
 

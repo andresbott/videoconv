@@ -240,8 +240,8 @@ func testJobsClient(ctx context.Context, t *testing.T, c *client.Client) {
 func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client, folder string) {
 	t.Helper()
 	types, err := c.PipelineNodeTypes(ctx)
-	if err != nil || len(types) != 9 {
-		t.Fatalf("node types: got %d, %v; want 9", len(types), err)
+	if err != nil || len(types) != 15 {
+		t.Fatalf("node types: got %d, %v; want 15", len(types), err)
 	}
 	for _, nt := range types {
 		if nt.ID == "mock.merge" && (nt.Inputs[0].TypeFrom != "type" || nt.Outputs[0].TypeFrom != "type") {

@@ -1,6 +1,11 @@
 package pipelines
 
-import "slices"
+import (
+	"context"
+	"slices"
+
+	fg "github.com/AndresBott/videoconv/libs/flowgraph"
+)
 
 // The options of an audio encoder node's channels setting.
 const (
@@ -169,4 +174,69 @@ func (m Media) audioEncoded(a audioEncoder, s audioSettings) Media {
 	}
 	m.recompute()
 	return m
+}
+
+// audioOut is the output of the audio nodes: an audio stream, for a
+// Container's audio input.
+var audioOut = fg.Port{Name: "out", Label: "Audio", Type: streamAudio, Stream: true}
+
+// audioSettingsFor are the settings of a's node: the channels option (no
+// stereo for a format of at most 2 channels, as keep already is), then, unless
+// a is lossless, the bitrate for mono, stereo and, when a has one, surround.
+func audioSettingsFor(a audioEncoder) []fg.Setting {
+	options := []string{channelsKeep, channelsStereo, channelsMono}
+	labels := map[string]string{channelsKeep: a.keepLabel, channelsStereo: "Stereo", channelsMono: "Mono"}
+	if a.maxChannels <= 2 {
+		options = []string{channelsKeep, channelsMono}
+		delete(labels, channelsStereo)
+	}
+	settings := []fg.Setting{{Name: "channels", Label: "Channels", Kind: fg.KindSelect, Options: options,
+		OptionLabels: labels, Default: channelsKeep}}
+	if a.lossless() {
+		return settings
+	}
+	bitrate := func(name, label string, def int) fg.Setting {
+		lo, hi := a.minKbps, a.maxKbps
+		return fg.Setting{Name: name, Label: label, Kind: fg.KindNumber, Default: def, Required: true,
+			Min: &lo, Max: &hi, Integer: true}
+	}
+	settings = append(settings,
+		bitrate("bitrateMono", "Bitrate mono (kbps)", a.bitrates[0]),
+		bitrate("bitrateStereo", "Bitrate stereo (kbps)", a.bitrates[1]))
+	if a.bitrates[2] > 0 {
+		s := bitrate("bitrateSurround", "Bitrate surround (kbps)", a.bitrates[2])
+		s.Help = "Used for more than 2 channels."
+		settings = append(settings, s)
+	}
+	return settings
+}
+
+// encodeAudio encodes every audio track of its item to a's format
+// (Media.audioEncoded). It takes a file and outputs an audio stream: its item
+// keeps only the audio tracks, for a Container node to put into a file. A file
+// with no audio track gives a stream with none. It has no tag, as the
+// Container names its file after its video input.
+func encodeAudio(a audioEncoder) NodeType {
+	return NodeType{
+		ID: a.id, Label: a.label, Category: "Audio", Role: fg.RoleTransform,
+		Inputs: []fg.Port{fileIn}, Outputs: []fg.Port{audioOut},
+		Settings: audioSettingsFor(a),
+		Process: func(_ context.Context, nc fg.NodeContext, v video) (video, string, error) {
+			v.Media = v.Media.audioEncoded(a, audioSettingsOf(nc.Settings)).onlyKind(TrackAudio)
+			return v, "", nil
+		},
+	}
+}
+
+// copyAudio passes the audio tracks of its item on unchanged, as an audio
+// stream.
+func copyAudio() NodeType {
+	return NodeType{
+		ID: "mock.audio_copy", Label: "Copy audio", Category: "Audio", Role: fg.RoleTransform,
+		Inputs: []fg.Port{fileIn}, Outputs: []fg.Port{audioOut},
+		Process: func(_ context.Context, _ fg.NodeContext, v video) (video, string, error) {
+			v.Media = v.Media.onlyKind(TrackAudio)
+			return v, "", nil
+		},
+	}
 }

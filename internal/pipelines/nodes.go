@@ -530,8 +530,9 @@ func saveFolder(env *execEnv) NodeType {
 func catalogue(env *execEnv) []NodeType {
 	return []NodeType{
 		fg.PropertyNodeType[video](PropertyType, "Property", fg.Text),
-		loadFolder(env), reencode(reencodeH265()), reencode(reencodeH264()), reencode(reencodeAV1()), container(), ifNode(),
-		mergeNode(), saveFolder(env),
+		loadFolder(env), reencode(reencodeH265()), reencode(reencodeH264()), reencode(reencodeAV1()),
+		encodeAudio(audioAAC()), encodeAudio(audioOpus()), encodeAudio(audioAC3()), encodeAudio(audioMP3()),
+		encodeAudio(audioFLAC()), copyAudio(), container(), ifNode(), mergeNode(), saveFolder(env),
 	}
 }
 

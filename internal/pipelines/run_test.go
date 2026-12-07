@@ -53,7 +53,10 @@ func exampleDir(t *testing.T) string { return videoDir(t, "movie.mkv", "show.mp4
 // re-encodes each to AV1 at 1 400 kbps tagged av1 into an mkv Container, and
 // saves all five files into /out. The AV1 branch starts at an If (height at
 // least 0) whose Then every file takes; its Else goes straight to the save.
-// The AV1 video passes a Merge before its Container.
+// The AV1 video passes a Merge before its Container. Each Container also
+// takes the audio of one audio node: AAC into the high mp4, Opus and Copy
+// audio into the high mkv, AC3 into the low mp4, MP3 into the low mkv, and
+// FLAC, fed by the If's Then, into the AV1 mkv.
 func userExample() Document {
 	return Document{
 		Version: DocVersion,
@@ -71,6 +74,12 @@ func userExample() Document {
 			node("save", "mock.save_folder", nil, map[string]any{"folder": "/out"}),
 			node("if", "mock.if", map[string]any{"measure": "height", "operator": "ge", "value": float64(0)}, nil),
 			node("merge", "mock.merge", map[string]any{"type": "video"}, nil),
+			node("aac", "mock.audio_aac", audioDefaults(96, 160, 384), nil),
+			node("opus", "mock.audio_opus", audioDefaults(64, 128, 256), nil),
+			node("ac3", "mock.audio_ac3", audioDefaults(96, 192, 448), nil),
+			node("mp3", "mock.audio_mp3", map[string]any{"channels": "keep", "bitrateMono": float64(96), "bitrateStereo": float64(192)}, nil),
+			node("flac", "mock.audio_flac", map[string]any{"channels": "keep"}, nil),
+			node("copy", "mock.audio_copy", nil, nil),
 		},
 		Edges: []DocEdge{
 			edge("e0", "in", "value", "load", "folder"),
@@ -90,6 +99,18 @@ func userExample() Document {
 			edge("e14", "if", "then", "av", "in"),
 			edge("e15", "if", "else", "save", "in"),
 			edge("e16", "merge", "out", "avk", "video_1"),
+			edge("e17", "load", "files", "aac", "in"),
+			edge("e18", "aac", "out", "hi4", "audio_1"),
+			edge("e19", "load", "files", "opus", "in"),
+			edge("e20", "opus", "out", "hik", "audio_1"),
+			edge("e21", "load", "files", "copy", "in"),
+			edge("e22", "copy", "out", "hik", "audio_2"),
+			edge("e23", "load", "files", "ac3", "in"),
+			edge("e24", "ac3", "out", "lo4", "audio_1"),
+			edge("e25", "load", "files", "mp3", "in"),
+			edge("e26", "mp3", "out", "lok", "audio_1"),
+			edge("e27", "if", "then", "flac", "in"),
+			edge("e28", "flac", "out", "avk", "audio_1"),
 		},
 	}
 }
@@ -98,6 +119,13 @@ func userExample() Document {
 // kbps, as JSON numbers, with tag.
 func fixedBitrate(kbps float64, tag string) map[string]any {
 	return map[string]any{"qualityMode": "fixed_bitrate", "bitrate": kbps, "tag": tag}
+}
+
+// audioDefaults is the settings of an audio encoder node keeping the
+// channels, with the bitrates mono, stereo and surround in kbps, as JSON
+// numbers.
+func audioDefaults(mono, stereo, surround float64) map[string]any {
+	return map[string]any{"channels": "keep", "bitrateMono": mono, "bitrateStereo": stereo, "bitrateSurround": surround}
 }
 
 // byHeight is the settings of a Re-encode node in bitrate_by_height mode
@@ -466,7 +494,8 @@ func TestProblemsArePrefixed(t *testing.T) {
 func TestCatalogueOrderAndIDs(t *testing.T) {
 	want := []string{
 		"property",
-		"mock.load_folder", "mock.reencode", "mock.reencode_h264", "mock.reencode_av1", "mock.container", "mock.if",
+		"mock.load_folder", "mock.reencode", "mock.reencode_h264", "mock.reencode_av1", "mock.audio_aac", "mock.audio_opus",
+		"mock.audio_ac3", "mock.audio_mp3", "mock.audio_flac", "mock.audio_copy", "mock.container", "mock.if",
 		"mock.merge", "mock.save_folder",
 	}
 	var got []string
