@@ -1426,7 +1426,7 @@ func TestNodeTypesSettingRules(t *testing.T) {
 	want := map[string]string{
 		"bitrateSmall": `{"name":"bitrateSmall","label":"Bitrate below 720p (kbps)","kind":"number","default":1500,` +
 			`"required":true,"min":1,"max":1000000,"integer":true,"showWhen":{"setting":"qualityMode","values":["bitrate_by_height"]}}`,
-		"maxHeight": `{"name":"maxHeight","label":"Max height","kind":"number","required":false,"min":144,"max":4320,"integer":true}`,
+		"maxHeight": `{"name":"maxHeight","label":"Max height (px)","kind":"number","required":false,"min":144,"max":4320,"integer":true}`,
 	}
 	for name, w := range want {
 		if settings[name] != w {

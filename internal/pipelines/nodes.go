@@ -327,7 +327,7 @@ func reencode() NodeType {
 			wholeNumber("bitrateHigh", "Bitrate 1080p and up (kbps)", 1, 1_000_000, 2200, modeBitrateByHeight),
 			wholeNumber("bitrate", "Bitrate (kbps)", 1, 1_000_000, 2000, modeFixedBitrate),
 			wholeNumber("qualityLevel", "Quality level", 0, 51, 28, modeQualityLevel),
-			{Name: "maxHeight", Label: "Max height", Kind: fg.KindNumber, Min: &maxHeightMin, Max: &maxHeightMax, Integer: true},
+			{Name: "maxHeight", Label: "Max height (px)", Kind: fg.KindNumber, Min: &maxHeightMin, Max: &maxHeightMax, Integer: true},
 			{Name: "h265Profile", Label: "H.265 profile", Kind: fg.KindSelect, Options: []string{"auto", "main", "main10"}, Default: "auto"},
 			{Name: "tag", Label: "Tag", Kind: fg.KindText, Default: ""},
 		},
