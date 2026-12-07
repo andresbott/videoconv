@@ -355,6 +355,29 @@ func TestMediaPrediction(t *testing.T) {
 	}
 }
 
+// TestRemuxedUnknownMedia checks that remuxing media with no container and no
+// tracks, as a file that failed the probe has, invents nothing, while media
+// with either still takes the new container.
+func TestRemuxedUnknownMedia(t *testing.T) {
+	sub := []Track{{Kind: TrackSubtitle, Codec: "subrip"}}
+	tests := []struct {
+		name string
+		in   Media
+		want Media
+	}{
+		{"unknown media stays unknown", Media{}, Media{}},
+		{"a container alone", Media{Container: "mkv"}, Media{Container: "mp4"}},
+		{"tracks alone", Media{Tracks: sub}, Media{Container: "mp4", Tracks: []Track{{Kind: TrackSubtitle, Codec: "mov_text"}}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.in.remuxed("mp4"); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("remuxed = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPreviewDocument(t *testing.T) {
 	dir := videoDir(t, "movie.mkv")
 	doc := simpleChain(dir, []DocNode{
@@ -682,6 +705,28 @@ func TestPreviewFailedFile(t *testing.T) {
 	}
 	if len(res.Outputs) != 2 || !reflect.DeepEqual(res.Outputs[0], PreviewFile{Path: "/failed/broken.mkv", Source: broken}) {
 		t.Errorf("outputs = %+v", res.Outputs)
+	}
+	if len(res.Errors) != 1 || !res.Errors[0].Handled {
+		t.Errorf("errors = %+v", res.Errors)
+	}
+}
+
+// TestPreviewFailedFileRemuxed sends a failed file, with no media, through a
+// container change: its planned output keeps the unknown media, with no
+// container made up for it.
+func TestPreviewFailedFileRemuxed(t *testing.T) {
+	dir := videoDir(t, "broken.mkv")
+	doc := failedChain(dir, true)
+	doc.Nodes = append(doc.Nodes, node("c", "mock.container", map[string]any{"container": "mp4"}, nil))
+	doc.Edges[len(doc.Edges)-1] = edge("ef", "load", "failed", "c", "in")
+	doc.Edges = append(doc.Edges, edge("ec", "c", "out", "aside", "in"))
+	res, err := PreviewDocument(context.Background(), doc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []PreviewFile{{Path: "/failed/broken.mp4", Source: filepath.Join(dir, "broken.mkv")}}
+	if !reflect.DeepEqual(res.Outputs, want) {
+		t.Errorf("outputs = %+v, want %+v", res.Outputs, want)
 	}
 	if len(res.Errors) != 1 || !res.Errors[0].Handled {
 		t.Errorf("errors = %+v", res.Errors)

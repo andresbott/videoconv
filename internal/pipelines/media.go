@@ -93,8 +93,12 @@ func (m Media) reencoded(quality string) Media {
 var subtitleCodec = map[string]string{"mp4": "mov_text", "mkv": "subrip"}
 
 // remuxed predicts m in container c: text subtitles take the codec c takes.
-// m is not changed.
+// Unknown media, with no container and no tracks (a file that failed the
+// probe), stays unknown. m is not changed.
 func (m Media) remuxed(c string) Media {
+	if m.Container == "" && len(m.Tracks) == 0 {
+		return m
+	}
 	m.Container = c
 	m.Tracks = slices.Clone(m.Tracks)
 	codec, ok := subtitleCodec[c]
