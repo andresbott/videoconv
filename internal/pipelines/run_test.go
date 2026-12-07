@@ -313,6 +313,28 @@ func TestRunThroughContainer(t *testing.T) {
 	}
 }
 
+// TestPreviewThroughReencodeAV1 previews Load folder → Re-encode AV1 at 10-bit
+// (a fixed bitrate, as the bitrate settings are required) → mkv Container →
+// Save to folder: the output's video track is AV1 Main in 10-bit 4:2:0.
+func TestPreviewThroughReencodeAV1(t *testing.T) {
+	settings := fixedBitrate(1400, "")
+	settings["bitDepth"] = "10bit"
+	doc := simpleChain(videoDir(t, "movie.mkv"), []DocNode{
+		node("re", "mock.reencode_av1", settings, nil), containerNode("mkv"),
+	}, nil)
+	pv, err := PreviewDocument(context.Background(), doc, nil, fakeProber{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pv.Outputs) != 1 || len(pv.Outputs[0].Media.Tracks) == 0 {
+		t.Fatalf("preview outputs = %+v, want one file with a track", pv.Outputs)
+	}
+	got := pv.Outputs[0].Media.Tracks[0]
+	if got.Codec != "av1" || got.Profile != "Main" || got.PixelFormat != "yuv420p10le" {
+		t.Errorf("track 0 = %s %s %s, want av1 Main yuv420p10le", got.Codec, got.Profile, got.PixelFormat)
+	}
+}
+
 // TestFailedFileBesideContainer loads a broken and a good file into
 // Re-encode → Container → Save, the broken one going to its wired Failed
 // output: it is a handled failure only, the Container adds none, and the good
