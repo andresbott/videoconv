@@ -15,9 +15,10 @@
 // A failed item on a wired error output continues there as a handled
 // failure, which does not make the report fail (see NodeType and Report).
 // A transform may join several stream inputs, or a repeatable input whose
-// instances "p_1", "p_2", … each take one wire (see Port.Repeat and IsJoin):
-// the runner parks the items that reach it and, after each source item's
-// traversal, calls its Combine once with one item per wired input. A join
+// instances are "p_1", "p_2", … (see Port.Repeat and IsJoin); each input of
+// a join, plain or instance, takes one wire. The runner parks the items that
+// reach it and, after each source item's traversal, calls its Combine once
+// with one item per wired input. A join
 // none of whose inputs got the item is skipped: the item went another way. A
 // wired input with no item while another got one fails the source item at the
 // join, unless the item already failed (a handled failure included); one with

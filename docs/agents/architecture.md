@@ -150,9 +150,12 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   `flowgraph.IsJoin`, `NodeType.Combine`): a repeatable stream input `p` stands for the inputs `p_1`, `p_2`, … (a
   whole number ≥ 1 without a leading zero, `flowgraph.InstanceGroup`), each of the group's type and taking one wire;
   the group needs a wired instance unless it is `Optional`. A transform with a repeatable input, or more than one
-  stream input, is a join and sets `Combine` instead of `Process`; the registry refuses anything else. Every source
-  that reaches one of a join's wired inputs must reach all of them (else `inputs come from different sources`), so
-  several sources may feed one join and each source item is joined on its own. The runner stays depth first: an
+  stream input, is a join and sets `Combine` instead of `Process`; the registry refuses anything else. A join's plain
+  stream input takes one wire too (each further wire is a problem, `input "p" has more than one wire`); any other
+  node's stream input takes several (a fan-in). Every source that reaches one of a join's wired inputs must reach
+  all of them (else `inputs come from different sources`), so several sources may feed one join and each source item
+  is joined on its own; a wired input no source reaches does not count, as the unwired input upstream of it is
+  reported already. The runner stays depth first: an
   item that reaches a join is parked there, and after the source item's traversal the joins that source reaches
   run in topological order (computed once per run), so a join downstream of another runs after it.
   `Combine` gets one item per wired input, keyed by instance name, and its result is routed like `Process`'s;

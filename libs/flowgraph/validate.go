@@ -452,8 +452,8 @@ func (v *validator[T]) checkStreamWiring() {
 			case !p.Stream:
 			case p.Repeat:
 				v.checkGroup(i, p)
-			case len(v.incoming(i, p.Name)) == 0:
-				v.add(nodePtr(i), "stream input %q is not connected", p.Name)
+			default:
+				v.checkStreamInput(i, p, IsJoin(t))
 			}
 		}
 		for _, p := range t.Outputs {
@@ -461,6 +461,24 @@ func (v *validator[T]) checkStreamWiring() {
 				v.add(nodePtr(i), "stream output %q is not connected", p.Name)
 			}
 		}
+	}
+}
+
+// checkStreamInput reports a plain stream input p of node i without a wire
+// and, when the node is a join, each wire after the first, on that wire: a
+// join takes one item per input for each source item, while any other node
+// takes every item that arrives (a fan-in).
+func (v *validator[T]) checkStreamInput(i int, p Port, join bool) {
+	in := v.incoming(i, p.Name)
+	if len(in) == 0 {
+		v.add(nodePtr(i), "stream input %q is not connected", p.Name)
+		return
+	}
+	if !join {
+		return
+	}
+	for _, w := range in[1:] {
+		v.add(fmt.Sprintf("/edges/%d", w.idx), "input %q has more than one wire", p.Name)
 	}
 }
 
@@ -489,6 +507,8 @@ func (v *validator[T]) checkGroup(i int, p Port) {
 // wires, on one of its wired stream inputs but not on another. The runner
 // joins the items of one source item, so each source that reaches a join must
 // reach all of its wired inputs; several sources may feed one join that way.
+// A wired input that no source reaches does not count: the unwired stream
+// input upstream of it is reported already.
 func (v *validator[T]) checkJoinSources() {
 	for i := range v.g.Nodes {
 		if v.known[i] && IsJoin(v.types[i]) && !v.sameSources(i) {
@@ -498,7 +518,7 @@ func (v *validator[T]) checkJoinSources() {
 }
 
 // sameSources reports whether the same sources reach each wired stream input
-// of node i.
+// of node i that some source reaches.
 func (v *validator[T]) sameSources(i int) bool {
 	feeds := map[string][]int{} // wired stream input -> the nodes wired into it
 	for _, w := range v.wires {
@@ -509,6 +529,9 @@ func (v *validator[T]) sameSources(i int) bool {
 	var first map[int]bool
 	for _, from := range feeds {
 		sources := v.sourcesReaching(from)
+		if len(sources) == 0 {
+			continue
+		}
 		if first == nil {
 			first = sources
 		} else if !maps.Equal(first, sources) {

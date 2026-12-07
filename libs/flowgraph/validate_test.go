@@ -713,7 +713,9 @@ func TestShowWhenInvalidControllerHidesDependents(t *testing.T) {
 
 // joinRegistry returns a registry with a source "src" (out x), transforms
 // "re" (x to v) and "lo" (x to a), a join "box" with the repeatable inputs v
-// (required) and a (optional) and the output f, and a sink "sink" (in f).
+// (required) and a (optional) and the output f, a join "pair" with the plain
+// stream inputs v and a and the output f, a join "vbox" with the repeatable
+// input v and the output v, and a sink "sink" (in f).
 func joinRegistry(t *testing.T) *Registry[items] {
 	t.Helper()
 	optional := repeat("a", "a")
@@ -726,6 +728,10 @@ func joinRegistry(t *testing.T) *Registry[items] {
 			Outputs: []Port{stream("a", "a")}},
 		NodeType[items]{ID: "box", Role: RoleTransform, Combine: combine, Inputs: []Port{repeat("v", "v"), optional},
 			Outputs: []Port{stream("f", "f")}},
+		NodeType[items]{ID: "pair", Role: RoleTransform, Combine: combine, Inputs: []Port{stream("v", "v"), stream("a", "a")},
+			Outputs: []Port{stream("f", "f")}},
+		NodeType[items]{ID: "vbox", Role: RoleTransform, Combine: combine, Inputs: []Port{repeat("v", "v")},
+			Outputs: []Port{stream("v", "v")}},
 		NodeType[items]{ID: "sink", Role: RoleSink, Consume: consume, Inputs: []Port{stream("f", "f")}},
 	)
 	if err != nil {
@@ -785,18 +791,21 @@ func TestValidateInstanceOneWire(t *testing.T) {
 	}
 }
 
+// nodesOf returns the nodes of all that one of edges names, in the order of all.
+func nodesOf(all []Node, edges []Edge) []Node {
+	var out []Node
+	for _, nd := range all {
+		if slices.ContainsFunc(edges, func(ed Edge) bool { return ed.From.Node == nd.ID || ed.To.Node == nd.ID }) {
+			out = append(out, nd)
+		}
+	}
+	return out
+}
+
 func TestValidateJoinSources(t *testing.T) {
 	// The graph of a case has the nodes its edges name, b always first.
-	all := []Node{n("b", "box"), n("k", "sink"), n("s1", "src"), n("s2", "src"), n("r1", "re"), n("r2", "re"), n("l", "lo")}
-	nodesOf := func(edges []Edge) []Node {
-		var out []Node
-		for _, nd := range all {
-			if slices.ContainsFunc(edges, func(ed Edge) bool { return ed.From.Node == nd.ID || ed.To.Node == nd.ID }) {
-				out = append(out, nd)
-			}
-		}
-		return out
-	}
+	all := []Node{n("b", "box"), n("k", "sink"), n("s1", "src"), n("s2", "src"), n("r1", "re"), n("r2", "re"), n("l", "lo"),
+		n("vb", "vbox")}
 	out := e("eo", "b", "f", "k", "f")
 	different := []Problem{{Pointer: "/nodes/0", Msg: "inputs come from different sources"}}
 	cases := []struct {
@@ -818,16 +827,66 @@ func TestValidateJoinSources(t *testing.T) {
 		{"a source missing two of three instances", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "s1", "x", "r2", "x"),
 			e("e2", "s2", "x", "l", "x"), e("e3", "s1", "x", "l", "x"),
 			e("e4", "r1", "v", "b", "v_1"), e("e5", "r2", "v", "b", "v_2"), e("e6", "l", "a", "b", "a_1")}, different},
+		{"nested joins", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "r1", "v", "vb", "v_1"),
+			e("e2", "vb", "v", "b", "v_1"), e("e3", "r1", "v", "b", "v_2")}, nil},
+		{"a nested join of another source", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "s2", "x", "r2", "x"),
+			e("e2", "r1", "v", "vb", "v_1"), e("e3", "vb", "v", "b", "v_1"), e("e4", "r2", "v", "b", "v_2")}, different},
 	}
 	r := joinRegistry(t)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			edges := slices.Concat(tc.edges, []Edge{out})
-			g := Graph{Nodes: nodesOf(edges), Edges: edges}
+			g := Graph{Nodes: nodesOf(all, edges), Edges: edges}
 			if ps := r.Validate(g); !reflect.DeepEqual(ps, tc.want) {
 				t.Fatalf("got %v, want %v", ps, tc.want)
 			}
 		})
+	}
+}
+
+func TestValidatePlainJoinInputs(t *testing.T) {
+	// The graph of a case has the nodes its edges name, p always first.
+	all := []Node{n("p", "pair"), n("k", "sink"), n("s1", "src"), n("s2", "src"), n("r1", "re"), n("r2", "re"), n("l", "lo")}
+	out := e("eo", "p", "f", "k", "f")
+	cases := []struct {
+		name  string
+		edges []Edge
+		want  []Problem
+	}{
+		{"one source", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "s1", "x", "l", "x"),
+			e("e2", "r1", "v", "p", "v"), e("e3", "l", "a", "p", "a")}, nil},
+		{"different sources", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "s2", "x", "l", "x"),
+			e("e2", "r1", "v", "p", "v"), e("e3", "l", "a", "p", "a")},
+			[]Problem{{Pointer: "/nodes/0", Msg: "inputs come from different sources"}}},
+		{"a second wire into a plain input", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "s1", "x", "r2", "x"),
+			e("e2", "s1", "x", "l", "x"), e("e3", "r1", "v", "p", "v"), e("e4", "r2", "v", "p", "v"),
+			e("e5", "l", "a", "p", "a")},
+			[]Problem{{Pointer: "/edges/4", Msg: `input "v" has more than one wire`}}},
+		{"fan-in into a non-join input", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "s2", "x", "r1", "x"),
+			e("e2", "s1", "x", "l", "x"), e("e3", "s2", "x", "l", "x"),
+			e("e4", "r1", "v", "p", "v"), e("e5", "l", "a", "p", "a")}, nil},
+	}
+	r := joinRegistry(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			edges := slices.Concat(tc.edges, []Edge{out})
+			g := Graph{Nodes: nodesOf(all, edges), Edges: edges}
+			if ps := r.Validate(g); !reflect.DeepEqual(ps, tc.want) {
+				t.Fatalf("got %v, want %v", ps, tc.want)
+			}
+		})
+	}
+}
+
+// A join behind a node with an unwired stream input gets the "not connected"
+// problem of that node only: no source reaches the input it feeds, so that
+// input does not count in the same-source rule.
+func TestValidateJoinBehindUnwiredInput(t *testing.T) {
+	g := joinChain(e("e3", "r2", "v", "b", "v_2"))
+	g.Nodes = append(g.Nodes, n("r2", "re"))
+	want := []Problem{{Pointer: "/nodes/4", Msg: `stream input "x" is not connected`}}
+	if ps := joinRegistry(t).Validate(g); !reflect.DeepEqual(ps, want) {
+		t.Fatalf("got %v, want %v", ps, want)
 	}
 }
 
