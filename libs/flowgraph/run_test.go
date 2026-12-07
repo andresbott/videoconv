@@ -761,7 +761,23 @@ func TestJoinMissingInputFails(t *testing.T) {
 			t.Fatalf("combined = %v, want %v", r.combined, want)
 		}
 	})
-	t.Run("fails an item that took another way", func(t *testing.T) {
+	t.Run("silent after a handled failure", func(t *testing.T) {
+		r := &joinRig{failOn: [2]string{"lo", "b"}}
+		g := hiLoBox()
+		g.Nodes = append(g.Nodes, n("failed", "sink"))
+		g.Edges = append(g.Edges, e("e6", "lo", "bad", "failed", "x"))
+		rep, err := r.registry(t).Run(context.Background(), g, nil, nil)
+		if err != nil || rep.Failed() {
+			t.Fatalf("errors = %v, err = %v", errorTexts(rep), err)
+		}
+		if want := []string{"lo:1:boom"}; !slices.Equal(errorTexts(rep), want) {
+			t.Fatalf("errors = %v, want %v", errorTexts(rep), want)
+		}
+		if want := []string{"box:a:a_1,v_1"}; !slices.Equal(r.combined, want) {
+			t.Fatalf("combined = %v, want %v", r.combined, want)
+		}
+	})
+	t.Run("fails an item that reached only some inputs", func(t *testing.T) {
 		r := &joinRig{toY: [2]string{"lo", "b"}}
 		g := hiLoBox()
 		g.Nodes[2] = n("lo", "fork")
@@ -781,6 +797,37 @@ func TestJoinMissingInputFails(t *testing.T) {
 			t.Fatalf("other sunk = %v, want %v", r.sunk["other"], want)
 		}
 	})
+}
+
+// A fork ahead of all of a join's inputs routes an item away from the join:
+// that is routing, not a failure, so the join stays silent.
+func TestJoinSilentWhenNoInputGotAnItem(t *testing.T) {
+	r := &joinRig{toY: [2]string{"fk", "b"}}
+	g := Graph{
+		Nodes: []Node{n("src", "src"), n("fk", "fork"), n("hi", "step"), n("lo", "step"), n("box", "box"),
+			n("sink", "sink"), n("other", "sink")},
+		Edges: []Edge{sw("e1", "src", "fk"), sw("e2", "fk", "hi"), sw("e3", "fk", "lo"),
+			e("e4", "hi", "x", "box", "v_1"), e("e5", "lo", "x", "box", "a_1"), sw("e6", "box", "sink"),
+			e("e7", "fk", "y", "other", "x")},
+	}
+	var finished []int
+	rep, err := r.registry(t).Run(context.Background(), g, nil, func(ev Event) {
+		if ev.Kind == ItemFinished {
+			finished = append(finished, ev.Item)
+		}
+	})
+	if err != nil || len(rep.Errors) != 0 {
+		t.Fatalf("errors = %v, err = %v", errorTexts(rep), err)
+	}
+	if want := []string{"box:a:a_1,v_1"}; !slices.Equal(r.combined, want) {
+		t.Fatalf("combined = %v, want %v", r.combined, want)
+	}
+	if !slices.Equal(r.sunk["sink"], []string{"a.fk.lo.box"}) || !slices.Equal(r.sunk["other"], []string{"b.fk"}) {
+		t.Fatalf("sunk = %v", r.sunk)
+	}
+	if want := []int{0, 1}; !slices.Equal(finished, want) {
+		t.Fatalf("finished = %v, want %v", finished, want)
+	}
 }
 
 func TestJoinSilentAfterHandledFailure(t *testing.T) {
@@ -846,6 +893,50 @@ func TestNestedJoins(t *testing.T) {
 	}
 	if want := []string{"a.re.box1.box2", "b.re.box1.box2"}; !slices.Equal(r.sunk["sink"], want) {
 		t.Fatalf("sunk = %v, want %v", r.sunk, want)
+	}
+}
+
+func TestNestedJoinsMissingItems(t *testing.T) {
+	// fk sends item b to other; box1 is fed only through fk, box2 through
+	// box1 and, in the partial case, straight from src.
+	graph := func(partial bool) Graph {
+		g := Graph{
+			Nodes: []Node{n("src", "src"), n("fk", "fork"), n("box1", "box"), n("box2", "box"), n("sink", "sink"),
+				n("other", "sink")},
+			Edges: []Edge{sw("e1", "src", "fk"), e("e2", "fk", "x", "box1", "v_1"),
+				e("e3", "box1", "x", "box2", "v_1"), e("e4", "fk", "x", "box2", "v_2"), sw("e5", "box2", "sink"),
+				e("e6", "fk", "y", "other", "x")},
+		}
+		if partial {
+			g.Edges[3] = e("e4", "src", "x", "box2", "v_2")
+		}
+		return g
+	}
+	cases := []struct {
+		name    string
+		partial bool
+		errors  []string
+	}{
+		{"both empty stay silent", false, nil},
+		{"downstream partial fails", true, []string{`box2:1:!input "v_1" got no item`}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &joinRig{toY: [2]string{"fk", "b"}}
+			rep, err := r.registry(t).Run(context.Background(), graph(tc.partial), nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(errorTexts(rep), tc.errors) {
+				t.Fatalf("errors = %v, want %v", errorTexts(rep), tc.errors)
+			}
+			if want := []string{"box1:a:v_1", "box2:a:v_1,v_2"}; !slices.Equal(r.combined, want) {
+				t.Fatalf("combined = %v, want %v", r.combined, want)
+			}
+			if !slices.Equal(r.sunk["other"], []string{"b.fk"}) {
+				t.Fatalf("other sunk = %v", r.sunk["other"])
+			}
+		})
 	}
 }
 

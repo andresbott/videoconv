@@ -157,10 +157,11 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   run in topological order (computed once per run), so a join downstream of another runs after it.
   `Combine` gets one item per wired input, keyed by instance name, and its result is routed like `Process`'s;
   `ItemFinished` follows the joins. A wired input with more than one item (an upstream fan-in) is an unhandled
-  failure on the join (`input "p_1" got 2 items for one source item`); one with no item is too (`input "p_1" got
-  no item`), unless the source item already failed, handled or not, so a file sent to a wired error output that
-  does not lead to the join stays a handled failure and fails neither the run nor the preview. A done context stops
-  the joins before the next call.
+  failure on the join (`input "p_1" got 2 items for one source item`). A join none of whose inputs got the source
+  item is skipped silently: which way an item takes is routing, not failure, so a folder may send good files to a
+  save node and broken ones through a join. A wired input with no item while another input got one is an unhandled
+  failure (`input "p_1" got no item`), unless the source item already failed, handled or not (the earlier failure
+  explains it). A done context stops the joins before the next call.
 - **Load folder probes through `pipelines.Prober`** (2026-12-07): the interface is declared in `internal/pipelines`
   and returns the module's own `Media`; `FFProber` maps `libs/ffprobe`'s output onto it (`media.go`: which streams
   are tracks, what "has video" means), and `app/cmd` passes it in through `pipelines.Cfg.Prober`, so pipeline tests

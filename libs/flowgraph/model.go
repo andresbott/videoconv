@@ -193,9 +193,11 @@ type Emitted[T any] struct {
 // inputs must reach all of them, so the items of a call come from the same
 // source item. The runner parks the items that reach a join and calls Combine
 // after the source item's traversal, joins in topological order (see
-// Registry.Run). It is not called when a wired input got no item or more than
-// one; that is a failure on the join, except a missing item after an earlier
-// failure of the source item. Its result is routed like Process's.
+// Registry.Run). It is not called when no input got the item, which is not a
+// failure (the item went another way), nor when a wired input got more than
+// one item, or none while another input got one; that is a failure on the
+// join, except a missing item after an earlier failure of the source item.
+// Its result is routed like Process's.
 type NodeType[T any] struct {
 	ID, Label, Category string
 	Role                Role

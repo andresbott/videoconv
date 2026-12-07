@@ -96,11 +96,12 @@ func (r Report) Handled() int {
 // traversal is done, the joins the source reaches run in topological order (a
 // join after the joins upstream of it), each on the items parked for it, and
 // their results are pushed on like any node's; ItemFinished follows them.
-// A join whose every wired input got exactly one item is called. An input
-// with more than one item is an unhandled failure on the join. An input with
-// no item is one too, unless the source item already failed, handled or not:
-// the earlier failure explains it, so an item sent to a wired error output
-// that does not lead to the join stays a handled failure.
+// A join whose every wired input got exactly one item is called. A join
+// whose inputs got no item at all is skipped silently: which way an item
+// takes is routing, not failure. An input with more than one item is an
+// unhandled failure on the join. An input with no item while another input
+// got one is one too, unless the source item already failed, handled or not:
+// the earlier failure explains it.
 //
 // When ctx is done the run stops before the next node call, or after a node
 // call that failed with ctx done, handled or not, and returns ctx.Err() with
@@ -462,11 +463,16 @@ func (rn *runner[T]) runJoins(ctx context.Context, i int) error {
 }
 
 // join calls join node j with one parked item per wired input and forwards
-// its result. An input with more than one item, or with none while the source
-// item has no failure yet, is recorded as an unhandled failure instead.
+// its result. A join with no parked item is skipped: the source item went
+// another way. An input with more than one item, or with none while another
+// input got one and the source item has no failure yet, is recorded as an
+// unhandled failure instead.
 func (rn *runner[T]) join(ctx context.Context, j int) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if len(rn.pending[j]) == 0 {
+		return nil // routing, not failure: no input got the item
 	}
 	in, missing, failure := rn.parked(j)
 	id := rn.g.Nodes[j].ID

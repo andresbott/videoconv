@@ -269,6 +269,19 @@ func TestReencodeToSaveIsInvalid(t *testing.T) {
 	}
 }
 
+// TestLoadFolderToContainerIsInvalid: a file is not a video stream, so Load
+// folder cannot feed a Container without a Re-encode between them.
+func TestLoadFolderToContainerIsInvalid(t *testing.T) {
+	doc := simpleChain("/in", []DocNode{containerNode("mp4")}, nil)
+	var got []string
+	for _, p := range problems(doc) {
+		got = append(got, p.Pointer+" "+p.Msg)
+	}
+	if want := "/graph/edges/0 cannot connect file to video"; !slices.Contains(got, want) {
+		t.Errorf("problems = %v, want %q among them", got, want)
+	}
+}
+
 // TestRunThroughContainer runs and previews Load folder → Re-encode →
 // Container → Save to folder: the file takes the Container's extension, and
 // its planned media holds only the video, as nothing feeds audio.
@@ -1170,9 +1183,9 @@ func TestPreviewFailedFile(t *testing.T) {
 
 // failedThroughContainer is failedChain(folder, true) with load folder's
 // failed output going through a Re-encode tagged tag and a Container in
-// container c before the save node "aside". Fill folder with broken files
-// only: a good one takes the files output, never reaches the Container, and
-// fails there (input "video_1" got no item).
+// container c before the save node "aside". A good file takes the files
+// output straight to the save node "save"; it never reaches the Container,
+// which stays silent for it.
 func failedThroughContainer(folder, tag, c string) Document {
 	doc := failedChain(folder, true)
 	doc.Nodes = append(doc.Nodes, node("re", "mock.reencode", byHeight(tag), nil), containerNode(c))
@@ -1213,6 +1226,76 @@ func TestFailedFileThroughTransform(t *testing.T) {
 	}
 	if len(res.Errors) != 1 || !res.Errors[0].Handled {
 		t.Errorf("errors = %+v", res.Errors)
+	}
+}
+
+// TestMixedFolderThroughContainer runs and previews a folder of one good and
+// one broken file: the good file takes the files output to /out, the broken
+// one the failed output through a Re-encode and a Container to /failed. The
+// Container never sees the good file, so it is no failure: one handled
+// failure, nothing unhandled.
+func TestMixedFolderThroughContainer(t *testing.T) {
+	dir := videoDir(t, "broken.mkv", "movie.mkv")
+	doc := failedThroughContainer(dir, "high", "mkv")
+	assertHandledOnly := func(t *testing.T, errs []ItemError) {
+		t.Helper()
+		if len(errs) != 1 || !errs[0].Handled || errs[0].NodeID != "load" {
+			t.Errorf("errors = %+v", errs)
+		}
+	}
+	t.Run("run", func(t *testing.T) {
+		res, err := RunDocument(context.Background(), doc, nil, brokenProber())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"/failed/broken.high.mkv", "/out/movie.mkv"}; !slices.Equal(res.Outputs, want) {
+			t.Errorf("outputs = %v, want %v", res.Outputs, want)
+		}
+		assertHandledOnly(t, res.Errors)
+	})
+	t.Run("preview", func(t *testing.T) {
+		res, err := PreviewDocument(context.Background(), doc, nil, brokenProber())
+		if err != nil {
+			t.Fatal(err)
+		}
+		movie := filepath.Join(dir, "movie.mkv")
+		want := []PreviewFile{
+			{Path: "/failed/broken.high.mkv", Source: filepath.Join(dir, "broken.mkv")},
+			{Path: "/out/movie.mkv", Source: movie, Media: fakeMedia("movie.mkv")},
+		}
+		if !reflect.DeepEqual(res.Outputs, want) {
+			t.Errorf("outputs = %+v, want %+v", res.Outputs, want)
+		}
+		assertHandledOnly(t, res.Errors)
+	})
+}
+
+// TestFilesAndFailedIntoOneContainer feeds a Container from both load folder
+// outputs, each through a Re-encode: a good file reaches only video_1, which
+// fails it at the Container; a broken file reaches only video_2 after its
+// handled failure, which explains the missing video_1, so the Container skips
+// it silently. Nothing is saved.
+func TestFilesAndFailedIntoOneContainer(t *testing.T) {
+	doc := failedChain(videoDir(t, "broken.mkv", "movie.mkv"), false)
+	doc.Nodes = slices.Insert(doc.Nodes, 1, node("good", "mock.reencode", byHeight(""), nil),
+		node("bad", "mock.reencode", byHeight(""), nil), containerNode("mkv"))
+	doc.Edges = []DocEdge{
+		edge("e1", "load", "files", "good", "in"), edge("e2", "load", "failed", "bad", "in"),
+		edge("e3", "good", "out", "c", "video_1"), edge("e4", "bad", "out", "c", "video_2"),
+		edge("e5", "c", "out", "save", "in"),
+	}
+	res, err := RunDocument(context.Background(), doc, nil, brokenProber())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Outputs) != 0 {
+		t.Errorf("outputs = %v, want none", res.Outputs)
+	}
+	if len(res.Errors) != 2|| !res.Errors[0].Handled || res.Errors[0].Item != 0 {
+		t.Fatalf("errors = %+v", res.Errors)
+	}
+	if e := res.Errors[1]; e.Handled || e.Item != 1 || e.NodeID != "c" || e.Msg != `input "video_2" got no item` {
+		t.Errorf("error = %+v", e)
 	}
 }
 
