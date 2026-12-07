@@ -53,6 +53,7 @@ func exampleDir(t *testing.T) string { return videoDir(t, "movie.mkv", "show.mp4
 // re-encodes each to AV1 at 1 400 kbps tagged av1 into an mkv Container, and
 // saves all five files into /out. The AV1 branch starts at an If (height at
 // least 0) whose Then every file takes; its Else goes straight to the save.
+// The AV1 video passes a Merge before its Container.
 func userExample() Document {
 	return Document{
 		Version: DocVersion,
@@ -69,6 +70,7 @@ func userExample() Document {
 			node("avk", "mock.container", map[string]any{"container": "mkv"}, nil),
 			node("save", "mock.save_folder", nil, map[string]any{"folder": "/out"}),
 			node("if", "mock.if", map[string]any{"measure": "height", "operator": "ge", "value": float64(0)}, nil),
+			node("merge", "mock.merge", map[string]any{"type": "video"}, nil),
 		},
 		Edges: []DocEdge{
 			edge("e0", "in", "value", "load", "folder"),
@@ -83,10 +85,11 @@ func userExample() Document {
 			edge("e9", "lo4", "out", "save", "in"),
 			edge("e10", "lok", "out", "save", "in"),
 			edge("e11", "load", "files", "if", "in"),
-			edge("e12", "av", "out", "avk", "video_1"),
+			edge("e12", "av", "out", "merge", "in"),
 			edge("e13", "avk", "out", "save", "in"),
 			edge("e14", "if", "then", "av", "in"),
 			edge("e15", "if", "else", "save", "in"),
+			edge("e16", "merge", "out", "avk", "video_1"),
 		},
 	}
 }
@@ -464,7 +467,7 @@ func TestCatalogueOrderAndIDs(t *testing.T) {
 	want := []string{
 		"property",
 		"mock.load_folder", "mock.reencode", "mock.reencode_h264", "mock.reencode_av1", "mock.container", "mock.if",
-		"mock.save_folder",
+		"mock.merge", "mock.save_folder",
 	}
 	var got []string
 	for _, nt := range Catalogue() {

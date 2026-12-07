@@ -195,3 +195,94 @@ func TestCompare(t *testing.T) {
 		}
 	}
 }
+
+// mergeDoc is ifDoc(folder, "files") with both Re-encodes feeding one video
+// Merge whose output goes into one mp4 Container.
+func mergeDoc(folder string) Document {
+	doc := ifDoc(folder, "files")
+	doc.Nodes = slices.DeleteFunc(doc.Nodes, func(n DocNode) bool { return n.ID == "cd" || n.ID == "ck" })
+	doc.Nodes = append(doc.Nodes, videoMerge(), containerNode("mp4"))
+	doc.Edges = append(doc.Edges[:3],
+		edge("e3", "down", "out", "m", "in"), edge("e4", "keep", "out", "m", "in"),
+		edge("e5", "m", "out", "c", "video_1"), edge("e6", "c", "out", "save", "in"))
+	return doc
+}
+
+// videoMerge is a Merge node "m" of type video, the default, which a new node
+// stores as the setting is required.
+func videoMerge() DocNode { return node("m", "mock.merge", map[string]any{"type": "video"}, nil) }
+
+func TestMergeJoinsIfBranches(t *testing.T) {
+	doc := mergeDoc(videoDir(t, "big.mkv", "small.mkv"))
+	if ps := problems(doc); len(ps) != 0 {
+		t.Fatalf("problems = %v", ps)
+	}
+	assertRoutes(t, doc, []string{"/out/big.down.mp4", "/out/small.keep.mp4"})
+}
+
+// TestMergeTwoItemsFailAtContainer: a file that reaches a Merge on two wires
+// gives it two items, which fails the file at the Container after it.
+func TestMergeTwoItemsFailAtContainer(t *testing.T) {
+	doc := simpleChain(videoDir(t, "movie.mkv", "show.mkv"), nil, nil)
+	doc.Nodes = append(doc.Nodes, node("a", "mock.reencode", fixedBitrate(3000, "a"), nil),
+		node("b", "mock.reencode", fixedBitrate(3000, "b"), nil), videoMerge(), containerNode("mp4"))
+	doc.Edges = []DocEdge{
+		edge("e0", "load", "files", "a", "in"), edge("e1", "load", "files", "b", "in"),
+		edge("e2", "a", "out", "m", "in"), edge("e3", "b", "out", "m", "in"),
+		edge("e4", "m", "out", "c", "video_1"), edge("e5", "c", "out", "save", "in"),
+	}
+	res, err := RunDocument(context.Background(), doc, nil, fakeProber{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Outputs) != 0 {
+		t.Errorf("outputs = %v, want none", res.Outputs)
+	}
+	if len(res.Errors) != 2 {
+		t.Fatalf("errors = %+v, want one per file", res.Errors)
+	}
+	for _, e := range res.Errors {
+		if e.Handled || e.NodeID != "c" || !strings.Contains(e.Msg, "got 2 items for one source item") {
+			t.Errorf("error = %+v", e)
+		}
+	}
+}
+
+func TestMergeTypeSetsPorts(t *testing.T) {
+	audio := mergeDoc("/in")
+	for i, n := range audio.Nodes {
+		if n.ID == "m" {
+			audio.Nodes[i].Settings = map[string]any{"type": "audio"}
+		}
+	}
+	intoAudio := mergeDoc("/in")
+	for i, e := range intoAudio.Edges {
+		if e.From.Node == "m" {
+			intoAudio.Edges[i].To.Port = "audio_1"
+		}
+	}
+	for name, doc := range map[string]Document{"audio merge fed by video": audio, "video merge into audio": intoAudio} {
+		t.Run(name, func(t *testing.T) {
+			ps := problems(doc)
+			if !slices.ContainsFunc(ps, func(p Problem) bool { return p.Msg == "cannot connect video to audio" }) {
+				t.Errorf("problems = %v, want cannot connect video to audio", ps)
+			}
+		})
+	}
+}
+
+// TestMergeStoredFileTypeUsesVideo: a Merge saved with a Type that is not an
+// option has the select's setting problem, and its ports take the default
+// type, video, so its wires still fit.
+func TestMergeStoredFileTypeUsesVideo(t *testing.T) {
+	doc := mergeDoc("/in")
+	for i, n := range doc.Nodes {
+		if n.ID == "m" {
+			doc.Nodes[i].Settings = map[string]any{"type": "file"}
+		}
+	}
+	ps := problems(doc)
+	if len(ps) != 1 || !strings.HasSuffix(ps[0].Pointer, "/settings/type") {
+		t.Errorf("problems = %v, want only the Type setting's", ps)
+	}
+}
