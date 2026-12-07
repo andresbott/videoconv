@@ -51,7 +51,7 @@ type Preview struct {
 // Preview dry-runs a stored pipeline with the given property values: nothing
 // is written, and the inputs found and the outputs planned are logged and
 // stored as the preview of run runID, read back with GetPreview. It checks
-// and fails like Execute; the preview is stored whether it completes, fails
+// and fails like Execute, so handled failures alone do not fail it; the preview is stored whether it completes, fails
 // or is canceled, unless the pipeline is gone. A pipeline keeps its last
 // MaxPreviewsPerPipeline previews.
 func (s *Service) Preview(ctx context.Context, runID, pipelineID string, props map[string]any, log *slog.Logger) (err error) {
@@ -84,13 +84,16 @@ func (s *Service) Preview(ctx context.Context, runID, pipelineID string, props m
 		log.Info("would write " + f.Path)
 	}
 	logItemErrors(log, res.Errors)
-	switch {
-	case err != nil:
+	if err != nil {
 		return err
-	case len(res.Errors) > 0:
-		return fmt.Errorf("%d item(s) failed", len(res.Errors))
 	}
-	log.Info(fmt.Sprintf("done: %d input(s), %d planned output(s)", len(res.Inputs), len(res.Outputs)))
+	unhandled := unhandledCount(res.Errors)
+	if unhandled > 0 {
+		return fmt.Errorf("%d item(s) failed", unhandled)
+	}
+	// Every failure left is a handled one.
+	log.Info(fmt.Sprintf("done: %d input(s), %d planned output(s), %d handled failure(s)",
+		len(res.Inputs), len(res.Outputs), len(res.Errors)))
 	return nil
 }
 

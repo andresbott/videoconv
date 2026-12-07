@@ -469,3 +469,45 @@ func TestExecuteLogsFailedItems(t *testing.T) {
 		}
 	})
 }
+
+func TestExecuteHandledFailures(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		p, err := s.Create(ctx, Input{Name: "Aside", Graph: failedChain(videoDir(t, "broken.mkv", "movie.mkv"), true)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := s.Execute(ctx, p.ID, nil, slog.New(slog.NewTextHandler(&buf, nil))); err != nil {
+			t.Fatalf("err = %v, log:\n%s", err, buf.String())
+		}
+		for _, want := range []string{"level=WARN", "item 0 of load failed in node load: ffprobe ",
+			"sent to the error output", "done: 2 output(s), 1 handled failure(s)"} {
+			if !strings.Contains(buf.String(), want) {
+				t.Errorf("log lacks %q:\n%s", want, buf.String())
+			}
+		}
+	})
+}
+
+func TestExecuteUnwiredFailedFailsTheRun(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		p, err := s.Create(ctx, Input{Name: "Plain", Graph: failedChain(videoDir(t, "broken.mkv", "movie.mkv"), false)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		err = s.Execute(ctx, p.ID, nil, slog.New(slog.NewTextHandler(&buf, nil)))
+		if err == nil || !strings.Contains(err.Error(), "1 item(s) failed") {
+			t.Errorf("err = %v, want 1 item(s) failed", err)
+		}
+		for _, want := range []string{"level=ERROR", "item 0 of load failed in node load"} {
+			if !strings.Contains(buf.String(), want) {
+				t.Errorf("log lacks %q:\n%s", want, buf.String())
+			}
+		}
+	})
+}

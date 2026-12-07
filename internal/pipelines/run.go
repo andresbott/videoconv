@@ -8,12 +8,15 @@ import (
 	fg "github.com/AndresBott/videoconv/libs/flowgraph"
 )
 
-// ItemError is a node failure for one item of a run.
+// ItemError is a node failure for one item of a run. Handled is true when
+// the item continued on a wired error output: such a failure does not fail a
+// run or a preview.
 type ItemError struct {
-	Source string
-	Item   int
-	NodeID string
-	Msg    string
+	Source  string
+	Item    int
+	NodeID  string
+	Msg     string
+	Handled bool
 }
 
 // RunResult is what a run produced.
@@ -98,7 +101,9 @@ func runEnv(ctx context.Context, env *execEnv, doc Document, props map[string]an
 	rep, err := reg.Run(ctx, toGraph(doc), props, nil)
 	var errs []ItemError
 	for _, e := range rep.Errors {
-		errs = append(errs, ItemError{Source: e.Source, Item: e.Item, NodeID: e.NodeID, Msg: e.Err.Error()})
+		errs = append(errs, ItemError{
+			Source: e.Source, Item: e.Item, NodeID: e.NodeID, Msg: e.Err.Error(), Handled: e.Handled,
+		})
 	}
 	return errs, err
 }

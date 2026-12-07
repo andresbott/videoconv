@@ -574,3 +574,161 @@ func TestLoadFolderOptionsAreItsOwn(t *testing.T) {
 		t.Errorf("videoExtensions = %v, want %v", videoExtensions, want)
 	}
 }
+
+// failedChain loads the mkv and mp4 files of folder and saves them to /out;
+// with wired, load folder's failed output goes to the save folder node
+// "aside", which saves to /failed.
+func failedChain(folder string, wired bool) Document {
+	doc := simpleChain(folder, nil, nil)
+	doc.Nodes[0].Settings["extensions"] = []any{"mkv", "mp4"}
+	if wired {
+		doc.Nodes = append(doc.Nodes, node("aside", "mock.save_folder", nil, map[string]any{"folder": "/failed"}))
+		doc.Edges = append(doc.Edges, edge("ef", "load", "failed", "aside", "in"))
+	}
+	return doc
+}
+
+func TestMockProbe(t *testing.T) {
+	tests := []struct {
+		path string
+		fail bool
+	}{
+		{"/v/broken.mkv", true},
+		{"/v/My Broken Clip.MKV", true},
+		{"/v/movie.broken.mkv", true}, // the name without the extension is movie.broken
+		{"/v/movie.mkv", false},
+		{"/v/brok-en.mkv", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.path, func(t *testing.T) {
+			err := mockProbe(tc.path)
+			if !tc.fail {
+				if err != nil {
+					t.Errorf("err = %v, want nil", err)
+				}
+				return
+			}
+			want := "ffprobe " + tc.path + ": invalid data found when processing input"
+			if err == nil || err.Error() != want {
+				t.Errorf("err = %v, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestLoadFolderOutputs(t *testing.T) {
+	want := []flowgraph.Port{
+		{Name: "files", Label: "Files", Type: "file", Stream: true},
+		{Name: "failed", Label: "Failed", Type: "file", Stream: true, Error: true},
+	}
+	if got := loadFolder(newExecEnv(false)).Outputs; !reflect.DeepEqual(got, want) {
+		t.Errorf("outputs = %+v", got)
+	}
+}
+
+func TestGraphWithoutFailedWireIsValid(t *testing.T) {
+	for name, doc := range map[string]Document{
+		"user example": userExample(), "failed chain": failedChain("/in", false),
+	} {
+		if ps := problems(doc); len(ps) != 0 {
+			t.Errorf("%s: problems = %v", name, ps)
+		}
+	}
+}
+
+func TestLoadFolderFailedWired(t *testing.T) {
+	dir := videoDir(t, "broken.mkv", "movie.mkv")
+	res, err := RunDocument(context.Background(), failedChain(dir, true), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/failed/broken.mkv", "/out/movie.mkv"}; !slices.Equal(res.Outputs, want) {
+		t.Errorf("outputs = %v, want %v", res.Outputs, want)
+	}
+	if len(res.Errors) != 1 {
+		t.Fatalf("errors = %+v", res.Errors)
+	}
+	e := res.Errors[0]
+	if e.Source != "load" || e.Item != 0 || e.NodeID != "load" || !e.Handled ||
+		!strings.Contains(e.Msg, filepath.Join(dir, "broken.mkv")) {
+		t.Errorf("error = %+v", e)
+	}
+}
+
+func TestLoadFolderFailedUnwired(t *testing.T) {
+	dir := videoDir(t, "broken.mkv", "movie.mkv")
+	res, err := RunDocument(context.Background(), failedChain(dir, false), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/out/movie.mkv"}; !slices.Equal(res.Outputs, want) {
+		t.Errorf("outputs = %v, want %v", res.Outputs, want)
+	}
+	if len(res.Errors) != 1 || res.Errors[0].Handled || res.Errors[0].Item != 0 {
+		t.Errorf("errors = %+v", res.Errors)
+	}
+}
+
+func TestPreviewFailedFile(t *testing.T) {
+	dir := videoDir(t, "broken.mkv", "movie.mkv")
+	res, err := PreviewDocument(context.Background(), failedChain(dir, true), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken, movie := filepath.Join(dir, "broken.mkv"), filepath.Join(dir, "movie.mkv")
+	wantIn := []PreviewFile{{Path: broken}, {Path: movie, Media: mockMedia("movie.mkv")}}
+	if !reflect.DeepEqual(res.Inputs, wantIn) {
+		t.Errorf("inputs = %+v, want %+v", res.Inputs, wantIn)
+	}
+	if len(res.Outputs) != 2 || !reflect.DeepEqual(res.Outputs[0], PreviewFile{Path: "/failed/broken.mkv", Source: broken}) {
+		t.Errorf("outputs = %+v", res.Outputs)
+	}
+	if len(res.Errors) != 1 || !res.Errors[0].Handled {
+		t.Errorf("errors = %+v", res.Errors)
+	}
+}
+
+// TestFailedFileThroughTransform sends a failed file, with no media, through
+// a re-encode before saving it.
+func TestFailedFileThroughTransform(t *testing.T) {
+	doc := failedChain(videoDir(t, "broken.mkv"), true)
+	doc.Nodes = append(doc.Nodes, node("re", "mock.reencode", map[string]any{"quality": "high"}, nil))
+	doc.Edges[len(doc.Edges)-1] = edge("ef", "load", "failed", "re", "in")
+	doc.Edges = append(doc.Edges, edge("er", "re", "out", "aside", "in"))
+	res, err := RunDocument(context.Background(), doc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/failed/broken.high.mkv"}; !slices.Equal(res.Outputs, want) {
+		t.Errorf("outputs = %v, want %v", res.Outputs, want)
+	}
+	if len(res.Errors) != 1 || !res.Errors[0].Handled {
+		t.Errorf("errors = %+v", res.Errors)
+	}
+}
+
+// TestSinkFailureOnErrorPathIsUnhandled: a sink failing an item that arrived
+// on the error path is an unhandled failure, though the first one was handled.
+func TestSinkFailureOnErrorPathIsUnhandled(t *testing.T) {
+	doc := failedChain(videoDir(t, "broken.mkv", "broken.mp4"), true)
+	doc.Nodes[len(doc.Nodes)-1].Settings = map[string]any{"pattern": "{name}"}
+	res, err := RunDocument(context.Background(), doc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var handled int
+	var unhandled []ItemError
+	for _, e := range res.Errors {
+		if e.Handled {
+			handled++
+		} else {
+			unhandled = append(unhandled, e)
+		}
+	}
+	if handled != 2 || len(unhandled) != 1 {
+		t.Fatalf("errors = %+v", res.Errors)
+	}
+	if e := unhandled[0]; e.NodeID != "aside" || !strings.Contains(e.Msg, "already written") {
+		t.Errorf("unhandled error = %+v", e)
+	}
+}

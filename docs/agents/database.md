@@ -79,7 +79,8 @@ A second table, `pipeline_previews` (row type `previewRow`, `preview_store.go`),
 run, `Service.Preview`), keyed by the id of the job run that made it (`run_id`): `pipeline_id`, `status`
 (`complete`, `failed` or `canceled`), `error` (at most `MaxPreviewErrorLen`, 1000, characters) and `result`, one JSON
 text column written through private wire-shaped structs (`previewJSON`) holding the inputs found, the outputs
-planned (each with its media and tracks), the failed items, `inputsTotal`, `outputsTotal` and `truncated`: each
+planned (each with its media and tracks), the failed items (each with `handled`, added 2026-12-07; a row written
+before reads as `false`, correctly, as it had no handled failures), `inputsTotal`, `outputsTotal` and `truncated`: each
 list keeps at most `MaxPreviewItems` (1000). A preview is stored whether it completes, fails or is canceled (on a
 context without the run's cancel), in one transaction that locks the pipeline row, skips the write when the pipeline
 is gone, replaces a row of the same run and keeps the last `MaxPreviewsPerPipeline` (5) of the pipeline

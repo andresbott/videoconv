@@ -293,3 +293,40 @@ func TestPreviewRowLimits(t *testing.T) {
 		}
 	})
 }
+
+func TestPreviewHandledFailureCompletes(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		p, err := s.Create(ctx, Input{Name: "Aside", Graph: failedChain(videoDir(t, "broken.mkv", "movie.mkv"), true)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := s.Preview(ctx, "run-1", p.ID, nil, slog.New(slog.NewTextHandler(&buf, nil))); err != nil {
+			t.Fatalf("err = %v, log:\n%s", err, buf.String())
+		}
+		if want := "done: 2 input(s), 2 planned output(s), 1 handled failure(s)"; !strings.Contains(buf.String(), want) {
+			t.Errorf("log lacks %q:\n%s", want, buf.String())
+		}
+		pv, err := s.GetPreview(ctx, p.ID, "run-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pv.Status != PreviewComplete || len(pv.Inputs) != 2 || len(pv.Errors) != 1 || !pv.Errors[0].Handled {
+			t.Errorf("preview = %+v", pv)
+		}
+	})
+}
+
+func TestPreviewOldRowsReadUnhandled(t *testing.T) {
+	r := previewRow{RunID: "run-1", PipelineID: "p", Status: string(PreviewFailed),
+		Result: `{"inputs":[],"outputs":[],"errors":[{"source":"load","item":0,"node":"save","message":"boom"}]}`}
+	pv, err := r.toPreview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pv.Errors) != 1 || pv.Errors[0].Handled || pv.Errors[0].Msg != "boom" {
+		t.Errorf("errors = %+v", pv.Errors)
+	}
+}

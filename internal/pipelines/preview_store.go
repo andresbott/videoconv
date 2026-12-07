@@ -59,11 +59,14 @@ type trackJSON struct {
 	SampleRate int     `json:"sampleRate,omitempty"`
 }
 
+// itemErrorJSON is one failed item. A row stored before handled failures
+// existed has no "handled" key, which reads as false: it had none.
 type itemErrorJSON struct {
 	Source  string `json:"source"`
 	Item    int    `json:"item"`
 	Node    string `json:"node"`
 	Message string `json:"message"`
+	Handled bool   `json:"handled"`
 }
 
 // capped returns at most MaxPreviewItems of l and whether it cut any.
@@ -120,7 +123,7 @@ func toPreviewRow(pv Preview, created time.Time) (previewRow, error) {
 		Truncated: cutIn || cutOut || cutErr,
 	}
 	for i, e := range errs {
-		j.Errors[i] = itemErrorJSON{Source: e.Source, Item: e.Item, Node: e.NodeID, Message: e.Msg}
+		j.Errors[i] = itemErrorJSON{Source: e.Source, Item: e.Item, Node: e.NodeID, Message: e.Msg, Handled: e.Handled}
 	}
 	b, err := json.Marshal(j)
 	if err != nil {
@@ -152,7 +155,7 @@ func (r previewRow) toPreview() (Preview, error) {
 		InputsTotal: j.InputsTotal, OutputsTotal: j.OutputsTotal, Truncated: j.Truncated,
 	}
 	for i, e := range j.Errors {
-		pv.Errors[i] = ItemError{Source: e.Source, Item: e.Item, NodeID: e.Node, Msg: e.Message}
+		pv.Errors[i] = ItemError{Source: e.Source, Item: e.Item, NodeID: e.Node, Msg: e.Message, Handled: e.Handled}
 	}
 	return pv, nil
 }

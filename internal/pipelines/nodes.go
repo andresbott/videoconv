@@ -18,14 +18,15 @@ import (
 const streamFile = "file"
 
 // video is the item flowing through a pipeline: the file it comes from
-// (Source), the name and tags its output gets, and its media as predicted so
-// far.
+// (Source), the name and tags its output gets, its media as predicted so far,
+// and, on an error path, the message of the node that failed it (Err).
 type video struct {
 	Name   string
 	Tags   []string
 	Ext    string
 	Source string
 	Media  Media
+	Err    string
 }
 
 // NodeType is a node type over video items.
@@ -156,8 +157,11 @@ func listVideos(folder string, exts []string) ([]string, error) {
 	return names, nil
 }
 
-// loadFolder lists the files of its folder with the selected extensions; the
-// media of each file is made up from its name (mockMedia). Its optional
+// loadFolder lists the files of its folder with the selected extensions and
+// probes each (loadVideo): a file that probes sends its item, with media made
+// up from its name (mockMedia), to the output files; one that fails the probe
+// goes to the error output failed, where a wire makes it a handled failure
+// and no wire an unhandled one that ends its path. Its optional
 // extensions input shadows the extensions setting: a wired list replaces it
 // for the run, unchecked against the setting's options, and listVideos
 // normalizes it. The web editor lists a node's sockets and its edit dialog's
@@ -169,7 +173,10 @@ func loadFolder(env *execEnv) NodeType {
 			{Name: "extensions", Label: "Extensions", Type: string(fg.List), Optional: true},
 			{Name: "folder", Label: "Folder", Type: string(fg.Path)},
 		},
-		Outputs: []fg.Port{{Name: "files", Label: "Files", Type: streamFile, Stream: true}},
+		Outputs: []fg.Port{
+			{Name: "files", Label: "Files", Type: streamFile, Stream: true},
+			{Name: "failed", Label: "Failed", Type: streamFile, Stream: true, Error: true},
+		},
 		Settings: []fg.Setting{
 			{Name: "extensions", Label: "Extensions", Kind: fg.KindMultiSelect, Options: slices.Clone(videoExtensions),
 				Default: []string{"mkv", "mp4"}, Required: true},
@@ -182,16 +189,33 @@ func loadFolder(env *execEnv) NodeType {
 			}
 			items := make([]fg.Emitted[video], 0, len(files))
 			for _, f := range files {
-				ext := filepath.Ext(f)
-				v := video{Name: strings.TrimSuffix(f, ext), Ext: ext, Source: filepath.Join(folder, f), Media: mockMedia(f)}
-				if env.preview {
-					env.inputs.add(PreviewFile{Path: v.Source, Media: v.Media})
-				}
-				items = append(items, fg.Emitted[video]{Item: v})
+				items = append(items, loadVideo(env, folder, f))
 			}
 			return items, nil
 		},
 	}
+}
+
+// loadVideo probes the file f of folder (mockProbe) and returns its entry:
+// on the default output with the media made up from its name, or, when the
+// probe fails, on the error output "failed" with no media and the probe's
+// message in Err. In a preview it logs the file as an input either way.
+func loadVideo(env *execEnv, folder, f string) fg.Emitted[video] {
+	ext := filepath.Ext(f)
+	v := video{Name: strings.TrimSuffix(f, ext), Ext: ext, Source: filepath.Join(folder, f)}
+	err := mockProbe(v.Source)
+	if err == nil {
+		v.Media = mockMedia(f)
+	} else {
+		v.Err = err.Error()
+	}
+	if env.preview {
+		env.inputs.add(PreviewFile{Path: v.Source, Media: v.Media})
+	}
+	if err != nil {
+		return fg.Emitted[video]{Item: v, Out: "failed", Err: err}
+	}
+	return fg.Emitted[video]{Item: v}
 }
 
 func reencode() NodeType {
@@ -271,3 +295,14 @@ const PropertyType = "property"
 
 // Catalogue returns the node types: the property type, then the mock types.
 func Catalogue() []NodeType { return catalogue(newExecEnv(false)) }
+
+// mockProbe stands in for ffprobe on the file at path: it fails when the
+// file's name, without the extension and in any case, contains "broken". The
+// message names the file, as it is all an item error tells about it.
+func mockProbe(path string) error {
+	base := filepath.Base(path)
+	if strings.Contains(strings.ToLower(strings.TrimSuffix(base, filepath.Ext(base))), "broken") {
+		return fmt.Errorf("ffprobe %s: invalid data found when processing input", path)
+	}
+	return nil
+}
