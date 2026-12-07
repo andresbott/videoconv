@@ -235,8 +235,15 @@ describe('newNode', () => {
         ;(load.data.settings.extensions as string[]).push('avi')
         expect(typeOf('mock.load_folder').settings[0]!.default).toEqual(['mkv', 'mp4'])
 
+        // only the active settings: the bitrates of the default mode, no max height
         expect(newNode(typeOf('mock.reencode'), { x: 0, y: 0 }).data.settings).toEqual({
-            quality: 'high',
+            encoder: 'vaapi',
+            codec: 'h265',
+            qualityMode: 'bitrate_by_height',
+            bitrateSmall: 1500,
+            bitrateMedium: 1900,
+            bitrateHigh: 2200,
+            h265Profile: 'auto',
             tag: ''
         })
 
@@ -338,7 +345,7 @@ describe('problemsByElement', () => {
 
 describe('nodeTitle', () => {
     it('adds the key setting to the label', () => {
-        expect(nodeTitle(typeOf('mock.reencode'), { quality: 'high' })).toBe('Re-encode · high')
+        expect(nodeTitle(typeOf('mock.reencode'), { encoder: 'vaapi' })).toBe('Re-encode · vaapi')
         expect(nodeTitle(typeOf('mock.container'), { container: 'mkv' })).toBe('Container · mkv')
         expect(nodeTitle(typeOf('property'), { name: 'in' })).toBe('Property · in')
         expect(nodeTitle(typeOf('mock.save_folder'), {})).toBe('Save to folder')
@@ -738,8 +745,8 @@ describe('nodeFields', () => {
     it('shows an optional setting with no value as its default', () => {
         const reencode = { nodeType: 'mock.reencode', settings: {}, inputs: {} }
         expect(nodeFields(typeOf('mock.reencode'), reencode)[0]).toEqual({
-            label: 'Quality',
-            value: 'high'
+            label: 'Encoder',
+            value: 'vaapi'
         })
     })
 })
@@ -751,7 +758,19 @@ describe('formFields', () => {
     it('lists the settings with no socket, then the value sockets in socket order', () => {
         expect(names(typeOf('property'))).toEqual(['name', 'type', 'options', 'default'])
         expect(names(typeOf('mock.save_folder'))).toEqual(['pattern', 'input:folder'])
-        expect(names(typeOf('mock.reencode'))).toEqual(['quality', 'tag'])
+        expect(names(typeOf('mock.reencode'))).toEqual([
+            'encoder',
+            'codec',
+            'qualityMode',
+            'bitrateSmall',
+            'bitrateMedium',
+            'bitrateHigh',
+            'bitrate',
+            'qualityLevel',
+            'maxHeight',
+            'h265Profile',
+            'tag'
+        ])
         // An optional input is the setting of the same name, in the socket's place.
         expect(names(typeOf('mock.load_folder'))).toEqual(['extensions', 'input:folder'])
     })

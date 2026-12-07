@@ -289,7 +289,7 @@ describe('Pipeline editor', () => {
         expect(infoButton().textContent?.trim()).toBe('Example')
         expect(infoButton().getAttribute('title')).toBe('Four outputs')
         expect(w.findAll('[data-node]')).toHaveLength(9)
-        expect(w.find('[data-node="high"]').text()).toContain('Re-encode · high')
+        expect(w.find('[data-node="high"]').text()).toContain('Re-encode · vaapi')
         expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
 
         // the dialog it opens starts from the loaded name and description
@@ -411,7 +411,11 @@ describe('Pipeline editor', () => {
         await flushPromises()
         const graph = vi.mocked(api.updatePipeline).mock.calls[0]![1].graph!
         expect(graph.nodes.find((n) => n.id === 'high')!.settings).toEqual({
-            quality: 'high',
+            encoder: 'vaapi',
+            codec: 'h265',
+            qualityMode: 'fixed_bitrate',
+            bitrate: 5000,
+            h265Profile: 'auto',
             tag: 'hq'
         })
     })
@@ -1579,7 +1583,7 @@ describe('Pipeline editor', () => {
             expect(notChecked()).not.toBeNull()
 
             // undone: back to the saved graph, nothing left to check
-            await editTag(w, 'high', '')
+            await editTag(w, 'high', 'high')
             await vi.advanceTimersByTimeAsync(0)
             expect(notChecked()).toBeNull()
 

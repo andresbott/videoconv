@@ -1,4 +1,4 @@
-import type { Graph, MediaInfo, NodeType, PipelinePreview } from '@/lib/api/types'
+import type { Graph, MediaInfo, NodeSetting, NodeType, PipelinePreview } from '@/lib/api/types'
 
 /** The one property type: its "type" setting chooses the type of its value. */
 const property: NodeType = {
@@ -21,6 +21,31 @@ const property: NodeType = {
         { name: 'options', label: 'Options', kind: 'textList', required: false },
         { name: 'default', label: 'Default', kind: 'value', required: false }
     ]
+}
+
+/**
+ * A required whole-number setting from min to max, shown while the quality
+ * mode is mode: Re-encode's wholeNumber in internal/pipelines/nodes.go.
+ */
+function wholeNumber(
+    name: string,
+    label: string,
+    min: number,
+    max: number,
+    def: number,
+    mode: string
+): NodeSetting {
+    return {
+        name,
+        label,
+        kind: 'number',
+        default: def,
+        required: true,
+        min,
+        max,
+        integer: true,
+        showWhen: { setting: 'qualityMode', values: [mode] }
+    }
 }
 
 const fileIn = { name: 'in', label: 'In', type: 'file', stream: true, error: false }
@@ -69,11 +94,70 @@ export const nodeTypes: NodeType[] = [
         outputs: [fileOut],
         settings: [
             {
-                name: 'quality',
-                label: 'Quality',
+                name: 'encoder',
+                label: 'Encoder',
                 kind: 'select',
-                options: ['high', 'low'],
-                default: 'high',
+                options: ['software', 'vaapi', 'nvenc'],
+                default: 'vaapi',
+                required: false
+            },
+            {
+                name: 'codec',
+                label: 'Codec',
+                kind: 'select',
+                options: ['h265'],
+                default: 'h265',
+                required: false
+            },
+            {
+                name: 'qualityMode',
+                label: 'Quality mode',
+                kind: 'select',
+                options: ['bitrate_by_height', 'fixed_bitrate', 'quality_level'],
+                default: 'bitrate_by_height',
+                required: false
+            },
+            wholeNumber(
+                'bitrateSmall',
+                'Bitrate below 720p (kbps)',
+                1,
+                1_000_000,
+                1500,
+                'bitrate_by_height'
+            ),
+            wholeNumber(
+                'bitrateMedium',
+                'Bitrate 720p–1079p (kbps)',
+                1,
+                1_000_000,
+                1900,
+                'bitrate_by_height'
+            ),
+            wholeNumber(
+                'bitrateHigh',
+                'Bitrate 1080p and up (kbps)',
+                1,
+                1_000_000,
+                2200,
+                'bitrate_by_height'
+            ),
+            wholeNumber('bitrate', 'Bitrate (kbps)', 1, 1_000_000, 2000, 'fixed_bitrate'),
+            wholeNumber('qualityLevel', 'Quality level', 0, 51, 28, 'quality_level'),
+            {
+                name: 'maxHeight',
+                label: 'Max height (px)',
+                kind: 'number',
+                required: false,
+                min: 144,
+                max: 4320,
+                integer: true
+            },
+            {
+                name: 'h265Profile',
+                label: 'H.265 profile',
+                kind: 'select',
+                options: ['auto', 'main', 'main10'],
+                default: 'auto',
                 required: false
             },
             { name: 'tag', label: 'Tag', kind: 'text', default: '', required: false }
@@ -177,8 +261,23 @@ function edge(id: string, from: string, fromPort: string, to: string, toPort: st
 }
 
 /**
+ * The settings of a Re-encode node at a fixed bitrate (kbps), as the edit
+ * dialog's Apply stores them: every active setting, and no max height.
+ */
+function reencodeSettings(bitrate: number, tag: string): Record<string, unknown> {
+    return {
+        encoder: 'vaapi',
+        codec: 'h265',
+        qualityMode: 'fixed_bitrate',
+        bitrate,
+        h265Profile: 'auto',
+        tag
+    }
+}
+
+/**
  * The user's example: a folder (path) property `in` into Load, two Re-encodes (high,
- * low), four Containers, one Save. Load's folder carries a stale inline value
+ * low, by tag), four Containers, one Save. Load's folder carries a stale inline value
  * although it is wired; Save's folder is inline.
  */
 export function userExample(): Graph {
@@ -187,8 +286,8 @@ export function userExample(): Graph {
         nodes: [
             node('prop', 'property', 0, 0, { name: 'in', type: 'path' }),
             node('load', 'mock.load_folder', 200, 0, { extensions: ['mkv'] }, { folder: '/old' }),
-            node('high', 'mock.reencode', 400, -100, { quality: 'high', tag: '' }),
-            node('low', 'mock.reencode', 400, 100, { quality: 'low', tag: '' }),
+            node('high', 'mock.reencode', 400, -100, reencodeSettings(5000, 'high')),
+            node('low', 'mock.reencode', 400, 100, reencodeSettings(3000, 'low')),
             node('h-mp4', 'mock.container', 600, -150, { container: 'mp4' }),
             node('h-mkv', 'mock.container', 600, -50, { container: 'mkv' }),
             node('l-mp4', 'mock.container', 600, 50, { container: 'mp4' }),
