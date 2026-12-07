@@ -45,9 +45,10 @@ tiers for [go-deps-view](https://github.com/candy-tools/go-deps-view); nothing e
   Re-encode node.
 - **The media packages are kept, not wired.** `internal/ffmpegtranscode` (builds and runs an `ffmpeg` command) and
   `internal/tmpl` (loads and renders the conversion templates, samples in `zarf/templates/`) come from the old CLI.
-  Nothing in `app/` imports them yet; the transcode job will. Until they are repaired they sit outside the test,
-  coverage and lint gates ([testing.md](testing.md), `TODO.md` → "Fix the media libraries"). The third,
-  `internal/ffprobe`, was replaced by `libs/ffprobe` (2026-12-07).
+  Nothing in `app/` imports them yet; the transcode job will. Until they are repaired they are outside the coverage
+  gate and the linters (`gofmt` still checks both), and `internal/ffmpegtranscode`'s tests are skipped
+  ([testing.md](testing.md), `TODO.md` → "Fix the media libraries"). The third, `internal/ffprobe`, was replaced by
+  `libs/ffprobe` (2026-12-07).
 - **`libs/ffprobe` runs ffprobe and parses its output, nothing more** (2026-12-07): `New(Cfg{Binary})` resolves the
   binary (empty means `ffprobe` on `PATH`), `Probe(ctx, path)` returns the format and every stream with ffprobe's
   own index, numbers parsed (unknown ones are 0). A failed probe is an `*ffprobe.Error` whose message starts with the
@@ -202,9 +203,9 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
 
 - Layer rules are documented and visualized, not enforced: depguard (or go-arch-lint) is planned in `TODO.md`.
 - CI does not call `make verify` — details and the planned fixes in [testing.md](testing.md).
-- The media packages (`internal/ffmpegtranscode`, `internal/tmpl`) are temporarily excluded from
-  the tests, the coverage gate and the linters (still checked by `gofmt`, as golangci-lint's formatters ignore
-  `linters.exclusions.paths`); repairing them and removing the exclusions is `TODO.md` → "Fix the media
-  libraries" — [testing.md](testing.md).
+- The media packages (`internal/ffmpegtranscode`, `internal/tmpl`) are temporarily excluded from the coverage gate
+  and the linters, and `internal/ffmpegtranscode` from the tests too (still checked by `gofmt`, as golangci-lint's
+  formatters ignore `linters.exclusions.paths`); repairing them and removing the exclusions is `TODO.md` → "Fix the
+  media libraries" — [testing.md](testing.md).
 - Schema changes rely on GORM `AutoMigrate` only; there are no versioned migrations — [database.md](database.md).
 - `/health` and `/ready` always answer `OK` — [server-lifecycle.md](server-lifecycle.md).
