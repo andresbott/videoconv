@@ -203,20 +203,49 @@ func TestErrorNamingOrdinaryOutputIsUnhandled(t *testing.T) {
 	}
 }
 
+// TestNamedErrorOutputIsUsed has node two fail its item naming its error
+// output bad2: the item takes bad2 when it is wired, and never falls back to
+// another wired error output (bad1) when it is not.
 func TestNamedErrorOutputIsUsed(t *testing.T) {
-	r := newRouteRig("a")
-	r.pick = func(it thing) (thing, string, error) { return it, "bad2", errors.New("bad") }
-	g := Graph{
-		Nodes: []Node{n("src", "src"), n("two", "two"), n("main", "sink"), n("s1", "sink"), n("s2", "sink")},
-		Edges: []Edge{e("e0", "src", "main", "two", "in"), e("e1", "two", "main", "main", "in"),
-			e("e2", "two", "bad1", "s1", "in"), e("e3", "two", "bad2", "s2", "in")},
+	cases := map[string]struct {
+		wireBad2 bool
+		handled  bool
+		sunk     map[string][]string
+	}{
+		"named output wired":   {wireBad2: true, handled: true, sunk: map[string][]string{"s2": {"a"}}},
+		"named output unwired": {wireBad2: false, handled: false, sunk: map[string][]string{}},
 	}
-	rep, err := r.registry(t).Run(context.Background(), g, nil, nil)
-	if err != nil || rep.Failed() || rep.Handled() != 1 {
-		t.Fatalf("rep = %+v, err = %v", rep, err)
-	}
-	if want := map[string][]string{"s2": {"a"}}; !reflect.DeepEqual(r.sunk, want) {
-		t.Fatalf("sunk = %v, want %v", r.sunk, want)
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRouteRig("a")
+			r.pick = func(it thing) (thing, string, error) { return it, "bad2", errors.New("bad") }
+			g := Graph{
+				Nodes: []Node{n("src", "src"), n("two", "two"), n("main", "sink"), n("s1", "sink")},
+				Edges: []Edge{e("e0", "src", "main", "two", "in"), e("e1", "two", "main", "main", "in"),
+					e("e2", "two", "bad1", "s1", "in")},
+			}
+			if tc.wireBad2 {
+				g.Nodes = append(g.Nodes, n("s2", "sink"))
+				g.Edges = append(g.Edges, e("e3", "two", "bad2", "s2", "in"))
+			}
+			rep, err := r.registry(t).Run(context.Background(), g, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantHandled := 0
+			if tc.handled {
+				wantHandled = 1
+			}
+			if len(rep.Errors) != 1 || rep.Failed() == tc.handled || rep.Handled() != wantHandled {
+				t.Fatalf("report = %+v", rep)
+			}
+			if got := rep.Errors[0]; got.Handled != tc.handled || got.NodeID != "two" {
+				t.Fatalf("error = %+v, want one in two with handled %v", got, tc.handled)
+			}
+			if !reflect.DeepEqual(r.sunk, tc.sunk) {
+				t.Fatalf("sunk = %v, want %v", r.sunk, tc.sunk)
+			}
+		})
 	}
 }
 
