@@ -58,10 +58,10 @@ function problemsDialog() {
     return document.body.querySelector<HTMLElement>('[data-test="problems-dialog"]')
 }
 
-function clickIn(selector: string) {
+function findIn(selector: string) {
     const el = document.body.querySelector<HTMLElement>(selector)
     if (!el) throw new Error(`no element ${selector}`)
-    el.click()
+    return el
 }
 
 describe('a wire into a port its node no longer has', () => {
@@ -83,7 +83,10 @@ describe('a wire into a port its node no longer has', () => {
             {
                 views: { 'pipeline-editor': PipelineEditorView },
                 path: '/pipelines/p1/edit',
-                attachTo: document.body
+                attachTo: document.body,
+                // Real transitions: PrimeVue's dialog takes the focus when it
+                // has entered and gives it back when it leaves.
+                stubs: { transition: false }
             }
         )
         mounted.push(w)
@@ -91,8 +94,14 @@ describe('a wire into a port its node no longer has', () => {
         // Vue Flow keeps the wire, though its node has no handle for it
         expect(canvasEdgeIds(w)).toContain('e5')
 
-        clickIn(`#${APP_HEADER_CONTEXT_ID} [data-test="pipeline-invalid"]`)
-        await flushPromises()
+        // jsdom moves no focus on a click, so the button is focused first, as
+        // a real click or a Tab does.
+        const invalid = findIn(`#${APP_HEADER_CONTEXT_ID} [data-test="pipeline-invalid"]`)
+        invalid.focus()
+        invalid.click()
+        await vi.waitFor(() =>
+            expect(problemsDialog()?.contains(document.activeElement)).toBe(true)
+        )
         const link = Array.from(
             document.body.querySelectorAll<HTMLButtonElement>(
                 '[data-test="problems-dialog"] button.where'
@@ -100,15 +109,19 @@ describe('a wire into a port its node no longer has', () => {
         ).find((b) => b.textContent?.includes('Wire'))
         expect(link).toBeDefined()
         link!.click()
-        await flushPromises()
-        expect(problemsDialog()).toBeNull()
+        await vi.waitFor(() => expect(problemsDialog()).toBeNull())
         expect(selectedEdgeIds(w)).toEqual(['e5'])
+        // the dialog gave the focus back to the button that opened it
+        expect(document.activeElement).toBe(invalid)
 
-        // Vue Flow acts on the key's pressed state in a watcher, so the key is
-        // held for a tick, as a real key press is.
-        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
+        // The key goes where a real one goes, to the focused element, and
+        // bubbles to Vue Flow's listener on the document. Vue Flow acts on the
+        // key's pressed state in a watcher, so the key is held for a tick, as a
+        // real key press is.
+        const focused = document.activeElement!
+        focused.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
         await flushPromises()
-        document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Delete', bubbles: true }))
+        focused.dispatchEvent(new KeyboardEvent('keyup', { key: 'Delete', bubbles: true }))
         await flushPromises()
 
         expect(canvasEdgeIds(w)).not.toContain('e5')

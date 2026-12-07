@@ -17,13 +17,16 @@ export function problem(status: number, body: Record<string, unknown> = {}) {
  * Options of mountWithApp: a route component by route name, the path to start at,
  * the element to attach the mount to (needed when a view teleports into an
  * element the host renders, as Teleport looks its target up in the document),
- * and the query client to use, to mount with data already in its cache.
+ * the query client to use, to mount with data already in its cache, and stubs
+ * for the mount (`{ transition: false }` turns on real transitions, so PrimeVue
+ * runs a dialog's enter and leave hooks).
  */
 export interface MountOptions {
     views?: Record<string, Component>
     path?: string
     attachTo?: Element | string
     queryClient?: QueryClient
+    stubs?: Record<string, boolean | Component>
 }
 
 /** A query client as the tests use it: no retries. */
@@ -84,7 +87,8 @@ export async function mountWithApp(
                 ConfirmationService,
                 router,
                 [VueQueryPlugin, { queryClient }]
-            ]
+            ],
+            stubs: opts.stubs
         }
     })
     await flushPromises()
