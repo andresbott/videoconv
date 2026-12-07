@@ -131,9 +131,9 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   its own, a value that is not an option, or a setting an optional input shadows (on either side). These are
   generic, so every node type gets them with no code of its own. A setting may also carry option labels
   (`OptionLabels`, select only; an option without one shows as itself) and a help text (`Help`); both are
-  presentation only: the validator, the runner and stored graphs use the raw option. The registry refuses labels on
-  another kind, a label for a value that is not an option, a blank label, and two options that would show the same
-  text.
+  presentation only: the validator, the runner and stored graphs use the raw option. The registry refuses a repeated
+  option (select or multiSelect), labels on another kind, a label for a value that is not an option, a blank label,
+  and two options of a select that would show the same text, labelled or not.
 - **A node may have several stream outputs and error outputs** (2026-12-07, `flowgraph.Port.Error`): each item a
   node produces takes exactly one output, chosen by the node (`Process` returns the item, the output and an error;
   `Emit` returns one `flowgraph.Emitted` per item, plus an error for the whole source); the default output, taken

@@ -205,6 +205,9 @@ func checkSettings[T any](t NodeType[T]) error {
 		if err := checkShowWhen(t, s); err != nil {
 			return fmt.Errorf("setting %q: %w", s.Name, err)
 		}
+		if err := checkOptions(s); err != nil {
+			return fmt.Errorf("setting %q: %w", s.Name, err)
+		}
 		if err := checkOptionLabels(s); err != nil {
 			return fmt.Errorf("setting %q: %w", s.Name, err)
 		}
@@ -212,16 +215,33 @@ func checkSettings[T any](t NodeType[T]) error {
 	return nil
 }
 
-// checkOptionLabels refuses labels on a setting that is not a select, a label
-// for a value that is not an option, a blank label, and two options that
-// would show the same text (an option without a label shows as itself; text
-// that differs only in surrounding spaces looks the same in a dropdown).
-func checkOptionLabels(s Setting) error {
-	if len(s.OptionLabels) == 0 {
+// checkOptions refuses an option that a select or multiSelect setting lists
+// twice.
+func checkOptions(s Setting) error {
+	if s.Kind != KindSelect && s.Kind != KindMultiSelect {
 		return nil
 	}
-	if s.Kind != KindSelect {
+	seen := make(map[string]bool, len(s.Options))
+	for _, o := range s.Options {
+		if seen[o] {
+			return fmt.Errorf("option %q is repeated", o)
+		}
+		seen[o] = true
+	}
+	return nil
+}
+
+// checkOptionLabels refuses labels on a setting that is not a select, a label
+// for a value that is not an option, a blank label, and two options of a
+// select, labelled or not, that would show the same text (an option without a
+// label shows as itself; text that differs only in surrounding spaces looks
+// the same in a dropdown).
+func checkOptionLabels(s Setting) error {
+	if len(s.OptionLabels) > 0 && s.Kind != KindSelect {
 		return fmt.Errorf("option labels apply only to a select setting, not %s", s.Kind)
+	}
+	if s.Kind != KindSelect {
+		return nil
 	}
 	for _, o := range slices.Sorted(maps.Keys(s.OptionLabels)) {
 		if !slices.Contains(s.Options, o) {

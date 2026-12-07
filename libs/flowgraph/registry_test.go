@@ -341,6 +341,14 @@ func TestRegistryRejectsBadSettingRules(t *testing.T) {
 			OptionLabels: map[string]string{"x": "Same", "y": " Same "}}}, nil, `options "x" and "y" both show as "Same"`},
 		"label like an unlabelled option": {[]Setting{{Name: "a", Kind: KindSelect, Options: []string{"x", "y"},
 			OptionLabels: map[string]string{"x": "y"}}}, nil, `options "x" and "y" both show as "y"`},
+		"repeated option": {[]Setting{{Name: "a", Kind: KindSelect, Options: []string{"x", "x"}}}, nil,
+			`option "x" is repeated`},
+		"repeated labelled option": {[]Setting{{Name: "a", Kind: KindSelect, Options: []string{"x", "x"},
+			OptionLabels: map[string]string{"x": "X"}}}, nil, `option "x" is repeated`},
+		"repeated multiSelect option": {[]Setting{{Name: "a", Kind: KindMultiSelect, Options: []string{"x", "y", "x"}}},
+			nil, `option "x" is repeated`},
+		"unlabelled options alike but for spaces": {[]Setting{{Name: "a", Kind: KindSelect, Options: []string{"x", " x"}}},
+			nil, `options "x" and " x" both show as "x"`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
