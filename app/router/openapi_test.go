@@ -980,8 +980,9 @@ func (failingPipelines) Validate(pipelines.Document) (pipelines.Validation, erro
 
 func (failingPipelines) Catalogue() []pipelines.NodeType { return nil }
 
-// userExampleGraph is a property feeding a source, which is re-encoded in two
-// qualities, each into two containers, all saved into one folder.
+// userExampleGraph is a property feeding a source, which is re-encoded at two
+// bit rates, tagged high and low, each into two containers, all saved into one
+// folder.
 var userExampleGraph = func() string {
 	node := func(id, typ string, settings, inputs string) string {
 		return `{"id":"` + id + `","type":"` + typ + `","position":{"x":0,"y":0},"settings":` + settings + `,"inputs":` + inputs + `}`
@@ -992,8 +993,8 @@ var userExampleGraph = func() string {
 	nodes := []string{
 		node("in", "property", `{"name":"in","type":"path"}`, `{}`),
 		node("load", "mock.load_folder", `{"extensions":["mkv","mp4"]}`, `{}`),
-		node("hi", "mock.reencode", `{"quality":"high"}`, `{}`),
-		node("lo", "mock.reencode", `{"quality":"low"}`, `{}`),
+		node("hi", "mock.reencode", `{"qualityMode":"fixed_bitrate","bitrate":5000,"tag":"high"}`, `{}`),
+		node("lo", "mock.reencode", `{"qualityMode":"fixed_bitrate","bitrate":3000,"tag":"low"}`, `{}`),
 		node("hi-mp4", "mock.container", `{"container":"mp4"}`, `{}`),
 		node("hi-mkv", "mock.container", `{"container":"mkv"}`, `{}`),
 		node("lo-mp4", "mock.container", `{"container":"mp4"}`, `{}`),
@@ -1124,10 +1125,10 @@ func TestValidatePipelineContractDetails(t *testing.T) {
 		t.Errorf("user example: got %d %s, want 200 valid with no problems", code, body)
 	}
 
-	broken := strings.Replace(userExampleGraph, `{"quality":"high"}`, `{"quality":"nope"}`, 1)
+	broken := strings.Replace(userExampleGraph, `"qualityMode":"fixed_bitrate"`, `"qualityMode":"nope"`, 1)
 	code, v, body = validate(`{"graph":` + broken + `}`)
-	if code != http.StatusOK || v.Valid || len(v.Problems) == 0 || v.Problems[0].Pointer != "/graph/nodes/2/settings/quality" {
-		t.Errorf("broken quality: got %d %s, want 200 with a problem on /graph/nodes/2/settings/quality", code, body)
+	if code != http.StatusOK || v.Valid || len(v.Problems) == 0 || v.Problems[0].Pointer != "/graph/nodes/2/settings/qualityMode" {
+		t.Errorf("broken quality mode: got %d %s, want 200 with a problem on /graph/nodes/2/settings/qualityMode", code, body)
 	}
 
 	code, _, body = validate(`{"graph":` + ghostEdgeGraph + `}`)
@@ -1488,6 +1489,53 @@ func TestNodeTypesOptionalInput(t *testing.T) {
 	}
 	if s := settings["property"]; !strings.Contains(s, `"list"`) || !strings.Contains(s, `"name":"options","label":"Options","kind":"textList"`) {
 		t.Errorf("property settings: got %s, want the list type and the options setting", s)
+	}
+}
+
+// TestNodeTypesSettingRules checks the catalogue sends a setting's range,
+// whole-number flag and show-when rule: Re-encode's bitrateSmall has all four,
+// its maxHeight no default and no show-when.
+func TestNodeTypesSettingRules(t *testing.T) {
+	doc := loadSpec(t)
+	r := newTestRouter(t, newDeps(t), false)
+	rec := serve(r, http.MethodGet, "/pipeline-node-types", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("node types: got %d %s", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodGet, "/pipeline-node-types", rec)
+	var cat struct {
+		Items []struct {
+			ID       string            `json:"id"`
+			Settings []json.RawMessage `json:"settings"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil {
+		t.Fatal(err)
+	}
+	settings := map[string]string{}
+	for _, nt := range cat.Items {
+		if nt.ID != "mock.reencode" {
+			continue
+		}
+		for _, s := range nt.Settings {
+			var named struct {
+				Name string `json:"name"`
+			}
+			if err := json.Unmarshal(s, &named); err != nil {
+				t.Fatal(err)
+			}
+			settings[named.Name] = string(s)
+		}
+	}
+	want := map[string]string{
+		"bitrateSmall": `{"name":"bitrateSmall","label":"Bitrate below 720p (kbps)","kind":"number","default":1500,` +
+			`"required":true,"min":1,"max":1000000,"integer":true,"showWhen":{"setting":"qualityMode","values":["bitrate_by_height"]}}`,
+		"maxHeight": `{"name":"maxHeight","label":"Max height","kind":"number","required":false,"min":144,"max":4320,"integer":true}`,
+	}
+	for name, w := range want {
+		if settings[name] != w {
+			t.Errorf("re-encode %s:\n got %s\nwant %s", name, settings[name], w)
+		}
 	}
 }
 

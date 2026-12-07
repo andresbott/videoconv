@@ -53,8 +53,8 @@ func userExample() Document {
 		Nodes: []DocNode{
 			node("in", "property", map[string]any{"name": "in", "type": "path"}, nil),
 			node("load", "mock.load_folder", map[string]any{"extensions": []any{"mkv", "mp4"}}, nil),
-			node("hi", "mock.reencode", map[string]any{"quality": "high"}, nil),
-			node("lo", "mock.reencode", map[string]any{"quality": "low"}, nil),
+			node("hi", "mock.reencode", fixedBitrate(5000, "high"), nil),
+			node("lo", "mock.reencode", fixedBitrate(3000, "low"), nil),
 			node("hi4", "mock.container", map[string]any{"container": "mp4"}, nil),
 			node("hik", "mock.container", map[string]any{"container": "mkv"}, nil),
 			node("lo4", "mock.container", map[string]any{"container": "mp4"}, nil),
@@ -75,6 +75,28 @@ func userExample() Document {
 			edge("e10", "lok", "out", "save", "in"),
 		},
 	}
+}
+
+// fixedBitrate is the settings of a Re-encode node at a fixed bit rate of
+// kbps, as JSON numbers, with tag.
+func fixedBitrate(kbps float64, tag string) map[string]any {
+	return map[string]any{"qualityMode": "fixed_bitrate", "bitrate": kbps, "tag": tag}
+}
+
+// byHeight is the settings of a Re-encode node in bitrate_by_height mode
+// with the default bitrates, as JSON numbers, and tag.
+func byHeight(tag string) map[string]any {
+	return map[string]any{"bitrateSmall": float64(1500), "bitrateMedium": float64(1900), "bitrateHigh": float64(2200), "tag": tag}
+}
+
+// mustReencode returns m.reencoded(e), failing the test on an error.
+func mustReencode(t *testing.T, m Media, e encodeSettings) Media {
+	t.Helper()
+	got, err := m.reencoded(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
 }
 
 func TestRunUserExample(t *testing.T) {
@@ -113,7 +135,7 @@ func simpleChain(folder string, mid []DocNode, saveSettings map[string]any) Docu
 
 func TestCustomTagAndPattern(t *testing.T) {
 	doc := simpleChain(videoDir(t, "movie.mkv"), []DocNode{
-		node("re", "mock.reencode", map[string]any{"quality": "low", "tag": "hq"}, nil),
+		node("re", "mock.reencode", fixedBitrate(3000, "hq"), nil),
 		node("c", "mock.container", map[string]any{"container": "mp4"}, nil),
 	}, map[string]any{"pattern": "{name}-{tags}.{ext}"})
 	res, err := RunDocument(context.Background(), doc, nil, fakeProber{})
@@ -332,8 +354,6 @@ func TestMediaPrediction(t *testing.T) {
 		videoRate int64
 		subtitle  string
 	}{
-		{"reencode high", in.reencoded("high"), "mkv", "hevc", 4_800_000, "subrip"},
-		{"reencode low", in.reencoded("low"), "mkv", "hevc", 2_800_000, "subrip"},
 		{"to mp4", in.remuxed("mp4"), "mp4", "h264", 8_000_000, "mov_text"},
 		{"to mp4 and back", in.remuxed("mp4").remuxed("mkv"), "mkv", "h264", 8_000_000, "subrip"},
 	}
@@ -354,6 +374,148 @@ func TestMediaPrediction(t *testing.T) {
 	}
 	if in.Tracks[0].Codec != "h264" || in.Tracks[3].Codec != "subrip" || in.Container != "mkv" {
 		t.Errorf("the input media was changed: %+v", in)
+	}
+}
+
+// defaultEncodeSettings is the encodeSettings of a Re-encode node holding its
+// type's defaults, as Go numbers, as the runner passes them.
+func defaultEncodeSettings() encodeSettings {
+	settings := map[string]any{}
+	for _, s := range reencode().Settings {
+		if s.Default != nil {
+			settings[s.Name] = s.Default
+		}
+	}
+	return encodeSettingsOf(settings)
+}
+
+// TestReencodedPrediction predicts the video track of the fake 1920×1080,
+// 8 000 kbps movie after a Re-encode.
+func TestReencodedPrediction(t *testing.T) {
+	in := fakeMedia("movie.mkv")
+	withMax := func(e encodeSettings, h int) encodeSettings { e.MaxHeight = h; return e }
+	// cover adds a cover art taller than 720 px with an unknown bit rate.
+	cover := in
+	cover.Tracks = append(slices.Clone(in.Tracks), Track{Index: 4, Kind: TrackVideo, Codec: "mjpeg", Width: 600, Height: 900, AttachedPic: true})
+	tests := []struct {
+		name    string
+		in      Media
+		e       encodeSettings
+		codec   string
+		rate    int64
+		w, h    int
+		wantErr []string
+	}{
+		{name: "by height, 1080 tier", in: in, e: defaultEncodeSettings(), codec: "hevc", rate: 2_200_000, w: 1920, h: 1080},
+		{name: "fixed", in: in, e: encodeSettings{Mode: modeFixedBitrate, Bitrate: 3000}, codec: "hevc", rate: 3_000_000, w: 1920, h: 1080},
+		{name: "quality 28", in: in, e: encodeSettings{Mode: modeQualityLevel, QualityLevel: 28}, codec: "hevc", rate: 4_000_000, w: 1920, h: 1080},
+		{name: "scaled", in: in, e: withMax(defaultEncodeSettings(), 720), codec: "hevc", rate: 2_200_000, w: 1280, h: 720},
+		{name: "already small", in: in, e: encodeSettings{Mode: modeFixedBitrate, Bitrate: 9000}, codec: "h264", rate: 8_000_000, w: 1920, h: 1080},
+		{name: "conflict", in: in, e: encodeSettings{Mode: modeFixedBitrate, Bitrate: 9000, MaxHeight: 720},
+			wantErr: []string{"above the max height of 720", "8000 kbps", "9000 kbps"}},
+		{name: "cover art kept", in: cover, e: withMax(defaultEncodeSettings(), 720), codec: "hevc", rate: 2_200_000, w: 1280, h: 720},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := tc.in.reencoded(tc.e)
+			if tc.wantErr != nil {
+				if err == nil {
+					t.Fatalf("got %+v, want an error", m)
+				}
+				for _, w := range tc.wantErr {
+					if !strings.Contains(err.Error(), w) {
+						t.Errorf("error %q does not contain %q", err, w)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := m.Tracks[0]
+			if v.Codec != tc.codec || v.BitRate != tc.rate || v.Width != tc.w || v.Height != tc.h {
+				t.Errorf("video = %+v, want %s %d %dx%d", v, tc.codec, tc.rate, tc.w, tc.h)
+			}
+			for i := 1; i < len(m.Tracks); i++ {
+				if m.Tracks[i] != tc.in.Tracks[i] {
+					t.Errorf("track %d changed: %+v", i, m.Tracks[i])
+				}
+			}
+			if m.BitRate != tc.rate+640_000 || m.SizeBytes != int64(float64(m.BitRate)*m.DurationSec/8) {
+				t.Errorf("bit rate %d, size %d", m.BitRate, m.SizeBytes)
+			}
+		})
+	}
+	if in.Tracks[0].Codec != "h264" || in.Tracks[0].BitRate != 8_000_000 || in.Tracks[0].Height != 1080 {
+		t.Errorf("the input media was changed: %+v", in)
+	}
+}
+
+// TestReencodeReadsDefaultsAndJSONNumbers reads the settings as JSON decodes
+// them (float64) and as Go defaults hold them (int).
+func TestReencodeReadsDefaultsAndJSONNumbers(t *testing.T) {
+	for _, n := range []any{float64(3000), 3000} {
+		e := encodeSettingsOf(map[string]any{"qualityMode": "fixed_bitrate", "bitrate": n})
+		if e.Mode != modeFixedBitrate || e.Bitrate != 3000 || e.MaxHeight != 0 {
+			t.Errorf("%T: got %+v", n, e)
+		}
+	}
+	want := encodeSettings{Mode: modeBitrateByHeight, BitrateSmall: 1500, BitrateMedium: 1900, BitrateHigh: 2200,
+		Bitrate: 2000, QualityLevel: 28}
+	if got := defaultEncodeSettings(); got != want {
+		t.Errorf("defaults: got %+v, want %+v", got, want)
+	}
+	if got := encodeSettingsOf(map[string]any{"qualityLevel": float64(18), "maxHeight": float64(1080)}); got.QualityLevel != 18 || got.MaxHeight != 1080 {
+		t.Errorf("quality level and max height: got %+v", got)
+	}
+}
+
+// TestReencodeConflictIsAnItemError previews a movie taller than the max
+// height whose bit rate is already below the target: the item fails at the
+// Re-encode node, and nothing is planned.
+func TestReencodeConflictIsAnItemError(t *testing.T) {
+	doc := simpleChain(videoDir(t, "movie.mkv"), []DocNode{
+		node("re", "mock.reencode", map[string]any{"qualityMode": "fixed_bitrate", "bitrate": float64(9000), "maxHeight": float64(720)}, nil),
+	}, nil)
+	res, err := PreviewDocument(context.Background(), doc, nil, fakeProber{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := "the video is 1080 px high, above the max height of 720, but its bit rate of 8000 kbps is already at or " +
+		"below the target of 9000 kbps, so it would be copied and cannot be scaled; raise the max height or lower the target"
+	if len(res.Errors) != 1 || res.Errors[0].NodeID != "re" || res.Errors[0].Msg != msg || res.Errors[0].Handled {
+		t.Errorf("errors = %+v", res.Errors)
+	}
+	if len(res.Outputs) != 0 {
+		t.Errorf("outputs = %+v, want none", res.Outputs)
+	}
+}
+
+// TestOldReencodeNodeIsInvalid validates a Re-encode node saved before its
+// encoding settings: the bitrates of the default mode are missing, and the
+// stale quality is ignored.
+func TestOldReencodeNodeIsInvalid(t *testing.T) {
+	doc := simpleChain(videoDir(t, "movie.mkv"), []DocNode{
+		node("re", "mock.reencode", map[string]any{"quality": "high", "tag": "hq"}, nil),
+	}, nil)
+	var got []string
+	for _, p := range problems(doc) {
+		got = append(got, p.Pointer)
+	}
+	want := []string{"/graph/nodes/1/settings/bitrateSmall", "/graph/nodes/1/settings/bitrateMedium", "/graph/nodes/1/settings/bitrateHigh"}
+	if !slices.Equal(got, want) {
+		t.Errorf("problems = %v, want %v", got, want)
+	}
+}
+
+func TestReencodeEmptyTagAddsNothing(t *testing.T) {
+	doc := simpleChain(videoDir(t, "movie.mkv"), []DocNode{node("re", "mock.reencode", byHeight(""), nil)}, nil)
+	res, err := RunDocument(context.Background(), doc, nil, fakeProber{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/out/movie.mkv"}; !slices.Equal(res.Outputs, want) {
+		t.Errorf("outputs = %v, want %v", res.Outputs, want)
 	}
 }
 
@@ -383,7 +545,7 @@ func TestRemuxedUnknownMedia(t *testing.T) {
 func TestPreviewDocument(t *testing.T) {
 	dir := videoDir(t, "movie.mkv")
 	doc := simpleChain(dir, []DocNode{
-		node("re", "mock.reencode", map[string]any{"quality": "low"}, nil),
+		node("re", "mock.reencode", fixedBitrate(3000, "low"), nil),
 		node("c", "mock.container", map[string]any{"container": "mp4"}, nil),
 	}, nil)
 	res, err := PreviewDocument(context.Background(), doc, nil, fakeProber{})
@@ -395,7 +557,8 @@ func TestPreviewDocument(t *testing.T) {
 	if len(res.Inputs) != 1 || !reflect.DeepEqual(res.Inputs[0], PreviewFile{Path: movie, Media: src}) {
 		t.Errorf("inputs = %+v", res.Inputs)
 	}
-	out := PreviewFile{Path: "/out/movie.low.mp4", Source: movie, Media: src.reencoded("low").remuxed("mp4")}
+	reencoded := mustReencode(t, src, encodeSettings{Mode: modeFixedBitrate, Bitrate: 3000})
+	out := PreviewFile{Path: "/out/movie.low.mp4", Source: movie, Media: reencoded.remuxed("mp4")}
 	if len(res.Outputs) != 1 || !reflect.DeepEqual(res.Outputs[0], out) {
 		t.Errorf("outputs = %+v, want %+v", res.Outputs, out)
 	}
@@ -711,7 +874,7 @@ func TestPreviewFailedFileRemuxed(t *testing.T) {
 // a re-encode before saving it.
 func TestFailedFileThroughTransform(t *testing.T) {
 	doc := failedChain(videoDir(t, "broken.mkv"), true)
-	doc.Nodes = append(doc.Nodes, node("re", "mock.reencode", map[string]any{"quality": "high"}, nil))
+	doc.Nodes = append(doc.Nodes, node("re", "mock.reencode", byHeight("high"), nil))
 	doc.Edges[len(doc.Edges)-1] = edge("ef", "load", "failed", "re", "in")
 	doc.Edges = append(doc.Edges, edge("er", "re", "out", "aside", "in"))
 	res, err := RunDocument(context.Background(), doc, nil, brokenProber())

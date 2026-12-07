@@ -67,7 +67,7 @@ func TestPreviewStoresResult(t *testing.T) {
 			t.Errorf("input = %+v", in)
 		}
 		out := pv.Outputs[0]
-		want := src.reencoded("high").remuxed("mp4")
+		want := mustReencode(t, src, encodeSettings{Mode: modeFixedBitrate, Bitrate: 5000}).remuxed("mp4")
 		if out.Path != "/out/movie.high.mp4" || out.Source != movie || out.Media.Container != "mp4" ||
 			out.Media.Tracks[0] != want.Tracks[0] || out.Media.Tracks[3].Codec != "mov_text" ||
 			out.Media.BitRate != want.BitRate || out.Media.SizeBytes != want.SizeBytes {

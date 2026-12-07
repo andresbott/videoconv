@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -128,6 +129,21 @@ func textList(v any) []string {
 func str(m map[string]any, k string) string {
 	s, _ := m[k].(string)
 	return s
+}
+
+// num reads a number setting, which is a float64 when JSON decoded it and
+// any Go number type when it is a type's default.
+func num(m map[string]any, k string) (float64, bool) {
+	v := reflect.ValueOf(m[k])
+	switch {
+	case v.CanFloat():
+		return v.Float(), true
+	case v.CanInt():
+		return float64(v.Int()), true
+	case v.CanUint():
+		return float64(v.Uint()), true
+	}
+	return 0, false
 }
 
 // videoExtensions are the extensions, without the dot, the folder source can
@@ -262,21 +278,68 @@ func withPath(p string, err error) error {
 	return fmt.Errorf("%s: %w", p, err)
 }
 
+// encodeSettingsOf reads the encodeSettings of a Re-encode node's settings. A
+// number that is missing, as an optional max height or the bitrates of
+// another mode are, reads as 0.
+func encodeSettingsOf(settings map[string]any) encodeSettings {
+	whole := func(k string) int64 {
+		f, _ := num(settings, k)
+		return int64(f)
+	}
+	return encodeSettings{
+		Mode:          str(settings, "qualityMode"),
+		BitrateSmall:  whole("bitrateSmall"),
+		BitrateMedium: whole("bitrateMedium"),
+		BitrateHigh:   whole("bitrateHigh"),
+		Bitrate:       whole("bitrate"),
+		QualityLevel:  int(whole("qualityLevel")),
+		MaxHeight:     int(whole("maxHeight")),
+	}
+}
+
+// wholeNumber is a required number setting holding a whole number from lo to
+// hi, active while the quality mode is mode.
+func wholeNumber(name, label string, lo, hi float64, def int, mode string) fg.Setting {
+	return fg.Setting{
+		Name: name, Label: label, Kind: fg.KindNumber, Default: def, Required: true,
+		Min: &lo, Max: &hi, Integer: true,
+		ShowWhen: &fg.ShowWhen{Setting: "qualityMode", Values: []string{mode}},
+	}
+}
+
+// reencode re-encodes the video track of its item, as encodeSettings and
+// Media.reencoded describe; a video it can neither copy nor scale is an item
+// error. Its settings shape only the video: container and subtitles belong to
+// a Container node. A non-empty tag is added to the item's name tags. The
+// encoder comes first, so the editor shows it in the node's title.
 func reencode() NodeType {
+	maxHeightMin, maxHeightMax := 144.0, 4320.0
 	return NodeType{
 		ID: "mock.reencode", Label: "Re-encode", Category: "Video", Role: fg.RoleTransform,
 		Inputs: []fg.Port{fileIn}, Outputs: []fg.Port{fileOut},
 		Settings: []fg.Setting{
-			{Name: "quality", Label: "Quality", Kind: fg.KindSelect, Options: []string{"high", "low"}, Default: "high"},
+			{Name: "encoder", Label: "Encoder", Kind: fg.KindSelect, Options: []string{"software", "vaapi", "nvenc"}, Default: "vaapi"},
+			{Name: "codec", Label: "Codec", Kind: fg.KindSelect, Options: []string{"h265"}, Default: "h265"},
+			{Name: "qualityMode", Label: "Quality mode", Kind: fg.KindSelect,
+				Options: []string{modeBitrateByHeight, modeFixedBitrate, modeQualityLevel}, Default: modeBitrateByHeight},
+			wholeNumber("bitrateSmall", "Bitrate below 720p (kbps)", 1, 1_000_000, 1500, modeBitrateByHeight),
+			wholeNumber("bitrateMedium", "Bitrate 720p–1079p (kbps)", 1, 1_000_000, 1900, modeBitrateByHeight),
+			wholeNumber("bitrateHigh", "Bitrate 1080p and up (kbps)", 1, 1_000_000, 2200, modeBitrateByHeight),
+			wholeNumber("bitrate", "Bitrate (kbps)", 1, 1_000_000, 2000, modeFixedBitrate),
+			wholeNumber("qualityLevel", "Quality level", 0, 51, 28, modeQualityLevel),
+			{Name: "maxHeight", Label: "Max height", Kind: fg.KindNumber, Min: &maxHeightMin, Max: &maxHeightMax, Integer: true},
+			{Name: "h265Profile", Label: "H.265 profile", Kind: fg.KindSelect, Options: []string{"auto", "main", "main10"}, Default: "auto"},
 			{Name: "tag", Label: "Tag", Kind: fg.KindText, Default: ""},
 		},
 		Process: func(_ context.Context, nc fg.NodeContext, v video) (video, string, error) {
-			tag := str(nc.Settings, "tag")
-			if tag == "" {
-				tag = str(nc.Settings, "quality")
+			if tag := str(nc.Settings, "tag"); tag != "" {
+				v.Tags = append(slices.Clone(v.Tags), tag)
 			}
-			v.Tags = append(slices.Clone(v.Tags), tag)
-			v.Media = v.Media.reencoded(str(nc.Settings, "quality"))
+			m, err := v.Media.reencoded(encodeSettingsOf(nc.Settings))
+			if err != nil {
+				return v, "", err
+			}
+			v.Media = m
 			return v, "", nil
 		},
 	}

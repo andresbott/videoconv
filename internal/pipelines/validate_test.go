@@ -102,12 +102,12 @@ func TestValidate(t *testing.T) {
 		}
 
 		broken := userExample()
-		broken.Nodes[2].Settings = map[string]any{"quality": "nope"}
+		broken.Nodes[2].Settings = map[string]any{"qualityMode": "nope"}
 		v, err = s.Validate(broken)
 		if err != nil || v.Valid || len(v.Problems) == 0 {
-			t.Fatalf("broken quality: %+v, %v", v, err)
+			t.Fatalf("broken quality mode: %+v, %v", v, err)
 		}
-		if v.Problems[0].Pointer != "/graph/nodes/2/settings/quality" {
+		if v.Problems[0].Pointer != "/graph/nodes/2/settings/qualityMode" {
 			t.Errorf("problems = %v", v.Problems)
 		}
 

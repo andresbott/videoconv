@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -174,24 +175,90 @@ func (m *Media) recompute() {
 	m.SizeBytes = int64(float64(m.BitRate) * m.DurationSec / 8)
 }
 
-// reencodeFactor is the bit rate a re-encode keeps, by quality.
-var reencodeFactor = map[string]float64{"high": 0.6, "low": 0.35}
+// The quality modes of the Re-encode node.
+const (
+	modeBitrateByHeight = "bitrate_by_height"
+	modeFixedBitrate    = "fixed_bitrate"
+	modeQualityLevel    = "quality_level"
+)
 
-// reencoded predicts m after a re-encode to HEVC at quality. m is not changed.
-func (m Media) reencoded(quality string) Media {
-	f, ok := reencodeFactor[quality]
-	if !ok {
-		f = reencodeFactor["high"]
+// encodeSettings are the settings of a Re-encode node that shape its output's
+// video track. Bit rates are kbps, as the user typed them.
+type encodeSettings struct {
+	Mode                                     string
+	BitrateSmall, BitrateMedium, BitrateHigh int64 // bitrate_by_height: below 720, 720–1079, 1080 and up
+	Bitrate                                  int64 // fixed_bitrate
+	QualityLevel                             int   // quality_level, 0–51
+	MaxHeight                                int   // 0 is none
+}
+
+// targetKbps is the bit rate a video of the given height is re-encoded to,
+// and false in quality_level mode, which sets none.
+func (e encodeSettings) targetKbps(height int) (int64, bool) {
+	switch {
+	case e.Mode == modeQualityLevel:
+		return 0, false
+	case e.Mode == modeFixedBitrate:
+		return e.Bitrate, true
+	case height >= 1080:
+		return e.BitrateHigh, true
+	case height >= 720:
+		return e.BitrateMedium, true
 	}
+	return e.BitrateSmall, true
+}
+
+// qualityFactor is the share of its bit rate a video keeps at a quality level:
+// a made-up curve that falls as the level rises.
+func qualityFactor(level int) float64 {
+	return min(max(1.2-float64(level)/40, 0.1), 1.0)
+}
+
+// reencodedTrack predicts the video track t after a re-encode with e. In a
+// bitrate mode, a track already at or below the target is copied unchanged,
+// so it fails when it is also taller than the max height, as a copy cannot be
+// scaled.
+func (e encodeSettings) reencodedTrack(t Track) (Track, error) {
+	taller := e.MaxHeight > 0 && t.Height > e.MaxHeight
+	target, bitrateMode := e.targetKbps(t.Height)
+	switch {
+	case bitrateMode && t.BitRate <= target*1000:
+		if taller {
+			return t, fmt.Errorf("the video is %d px high, above the max height of %d, but its bit rate of %d kbps is already "+
+				"at or below the target of %d kbps, so it would be copied and cannot be scaled; raise the max height or "+
+				"lower the target", t.Height, e.MaxHeight, t.BitRate/1000, target)
+		}
+		return t, nil
+	case bitrateMode:
+		t.BitRate = target * 1000
+	default:
+		t.BitRate = int64(float64(t.BitRate) * qualityFactor(e.QualityLevel))
+	}
+	t.Codec = "hevc"
+	if taller {
+		t.Width = int(math.Round(float64(t.Width)*float64(e.MaxHeight)/float64(t.Height)/2)) * 2
+		t.Height = e.MaxHeight
+	}
+	return t, nil
+}
+
+// reencoded predicts m after the Re-encode node with settings e: each video
+// track that is not a still picture becomes HEVC (reencodedTrack); cover art
+// and the other tracks are kept. m is not changed.
+func (m Media) reencoded(e encodeSettings) (Media, error) {
 	m.Tracks = slices.Clone(m.Tracks)
 	for i, t := range m.Tracks {
-		if t.Kind == TrackVideo {
-			m.Tracks[i].Codec = "hevc"
-			m.Tracks[i].BitRate = int64(float64(t.BitRate) * f)
+		if t.Kind != TrackVideo || t.AttachedPic {
+			continue
 		}
+		r, err := e.reencodedTrack(t)
+		if err != nil {
+			return Media{}, err
+		}
+		m.Tracks[i] = r
 	}
 	m.recompute()
-	return m
+	return m, nil
 }
 
 // subtitleCodec is the text subtitle codec each container takes.
