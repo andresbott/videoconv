@@ -397,6 +397,17 @@ func TestReencodedPrediction(t *testing.T) {
 	// cover adds a cover art taller than 720 px with an unknown bit rate.
 	cover := in
 	cover.Tracks = append(slices.Clone(in.Tracks), Track{Index: 4, Kind: TrackVideo, Codec: "mjpeg", Width: 600, Height: 900, AttachedPic: true})
+	// unknown is a 720p h264 movie whose video track has no bit rate, as in an
+	// ffmpeg-made mkv without BPS tags, in a file of bit rate f whose size is
+	// f times the duration.
+	unknown := func(f, audio int64) Media {
+		m := Media{Container: "mkv", DurationSec: 600, BitRate: f, Tracks: []Track{
+			{Index: 0, Kind: TrackVideo, Codec: "h264", Width: 1280, Height: 720},
+			{Index: 1, Kind: TrackAudio, Codec: "aac", BitRate: audio},
+		}}
+		m.SizeBytes = int64(float64(f) * m.DurationSec / 8)
+		return m
+	}
 	tests := []struct {
 		name    string
 		in      Media
@@ -404,6 +415,7 @@ func TestReencodedPrediction(t *testing.T) {
 		codec   string
 		rate    int64
 		w, h    int
+		total   int64 // the media's bit rate; 0 is rate plus fakeMedia's 640 kbps of audio
 		wantErr []string
 	}{
 		{name: "by height, 1080 tier", in: in, e: defaultEncodeSettings(), codec: "hevc", rate: 2_200_000, w: 1920, h: 1080},
@@ -414,6 +426,14 @@ func TestReencodedPrediction(t *testing.T) {
 		{name: "conflict", in: in, e: encodeSettings{Mode: modeFixedBitrate, Bitrate: 9000, MaxHeight: 720},
 			wantErr: []string{"above the max height of 720", "8000 kbps", "9000 kbps"}},
 		{name: "cover art kept", in: cover, e: withMax(defaultEncodeSettings(), 720), codec: "hevc", rate: 2_200_000, w: 1280, h: 720},
+		{name: "unknown rates, estimated from the file", in: unknown(4_000_000, 0), e: defaultEncodeSettings(),
+			codec: "hevc", rate: 1_900_000, w: 1280, h: 720, total: 1_900_000},
+		{name: "unknown video rate, estimate already small", in: unknown(2_000_000, 128_000), e: defaultEncodeSettings(),
+			codec: "h264", rate: 1_872_000, w: 1280, h: 720, total: 2_000_000},
+		{name: "unknown rates, no file rate", in: unknown(0, 0), e: withMax(defaultEncodeSettings(), 480),
+			codec: "hevc", rate: 1_900_000, w: 854, h: 480, total: 1_900_000},
+		{name: "quality level, unknown rate", in: unknown(4_000_000, 0), e: encodeSettings{Mode: modeQualityLevel, QualityLevel: 28},
+			codec: "hevc", rate: 2_000_000, w: 1280, h: 720, total: 2_000_000},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -441,8 +461,12 @@ func TestReencodedPrediction(t *testing.T) {
 					t.Errorf("track %d changed: %+v", i, m.Tracks[i])
 				}
 			}
-			if m.BitRate != tc.rate+640_000 || m.SizeBytes != int64(float64(m.BitRate)*m.DurationSec/8) {
-				t.Errorf("bit rate %d, size %d", m.BitRate, m.SizeBytes)
+			total := tc.total
+			if total == 0 {
+				total = tc.rate + 640_000
+			}
+			if m.BitRate != total || m.SizeBytes != int64(float64(total)*m.DurationSec/8) {
+				t.Errorf("bit rate %d, size %d, want %d, %d", m.BitRate, m.SizeBytes, total, int64(float64(total)*m.DurationSec/8))
 			}
 		})
 	}

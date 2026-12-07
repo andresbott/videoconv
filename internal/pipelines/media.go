@@ -217,12 +217,13 @@ func qualityFactor(level int) float64 {
 // reencodedTrack predicts the video track t after a re-encode with e. In a
 // bitrate mode, a track already at or below the target is copied unchanged,
 // so it fails when it is also taller than the max height, as a copy cannot be
-// scaled.
+// scaled. A track of unknown bit rate (0) is never copied: it is re-encoded
+// at the target.
 func (e encodeSettings) reencodedTrack(t Track) (Track, error) {
 	taller := e.MaxHeight > 0 && t.Height > e.MaxHeight
 	target, bitrateMode := e.targetKbps(t.Height)
 	switch {
-	case bitrateMode && t.BitRate <= target*1000:
+	case bitrateMode && t.BitRate > 0 && t.BitRate <= target*1000:
 		if taller {
 			return t, fmt.Errorf("the video is %d px high, above the max height of %d, but its bit rate of %d kbps is already "+
 				"at or below the target of %d kbps, so it would be copied and cannot be scaled; raise the max height or "+
@@ -243,13 +244,18 @@ func (e encodeSettings) reencodedTrack(t Track) (Track, error) {
 }
 
 // reencoded predicts m after the Re-encode node with settings e: each video
-// track that is not a still picture becomes HEVC (reencodedTrack); cover art
+// track that is not a still picture becomes HEVC (reencodedTrack), one of
+// unknown bit rate first taking the estimate of unknownVideoRate; cover art
 // and the other tracks are kept. m is not changed.
 func (m Media) reencoded(e encodeSettings) (Media, error) {
+	estimate := m.unknownVideoRate()
 	m.Tracks = slices.Clone(m.Tracks)
 	for i, t := range m.Tracks {
 		if t.Kind != TrackVideo || t.AttachedPic {
 			continue
+		}
+		if t.BitRate == 0 {
+			t.BitRate = estimate
 		}
 		r, err := e.reencodedTrack(t)
 		if err != nil {
@@ -259,6 +265,26 @@ func (m Media) reencoded(e encodeSettings) (Media, error) {
 	}
 	m.recompute()
 	return m, nil
+}
+
+// unknownVideoRate estimates the bit rate of each video track that is not a
+// still picture and has none (ffmpeg's mkv writes no BPS tags): the file's bit
+// rate less the known track rates, split evenly across those tracks, or 0 when
+// nothing is left. It is a prediction only; the probed media keep 0.
+func (m Media) unknownVideoRate() int64 {
+	var known, unknown int64
+	for _, t := range m.Tracks {
+		switch {
+		case t.BitRate > 0:
+			known += t.BitRate
+		case t.Kind == TrackVideo && !t.AttachedPic:
+			unknown++
+		}
+	}
+	if unknown == 0 || m.BitRate <= known {
+		return 0
+	}
+	return (m.BitRate - known) / unknown
 }
 
 // subtitleCodec is the text subtitle codec each container takes.
