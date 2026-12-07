@@ -1389,8 +1389,10 @@ func TestNodeTypesOptionalInput(t *testing.T) {
 }
 
 // TestNodeTypesSettingRules checks the catalogue sends a setting's range,
-// whole-number flag and show-when rule: Re-encode's bitrateSmall has all four,
-// its maxHeight no default and no show-when.
+// whole-number flag, show-when rule, option labels and help: Re-encode's
+// bitrateSmall has all but labels, its maxHeight no default and no show-when,
+// its encoder and h265Profile labels and no help, as has Container's
+// container. Settings are keyed by node type and name.
 func TestNodeTypesSettingRules(t *testing.T) {
 	doc := loadSpec(t)
 	r := newTestRouter(t, newDeps(t), false)
@@ -1410,9 +1412,6 @@ func TestNodeTypesSettingRules(t *testing.T) {
 	}
 	settings := map[string]string{}
 	for _, nt := range cat.Items {
-		if nt.ID != "mock.reencode" {
-			continue
-		}
 		for _, s := range nt.Settings {
 			var named struct {
 				Name string `json:"name"`
@@ -1420,17 +1419,26 @@ func TestNodeTypesSettingRules(t *testing.T) {
 			if err := json.Unmarshal(s, &named); err != nil {
 				t.Fatal(err)
 			}
-			settings[named.Name] = string(s)
+			settings[nt.ID+"/"+named.Name] = string(s)
 		}
 	}
 	want := map[string]string{
-		"bitrateSmall": `{"name":"bitrateSmall","label":"Bitrate below 720p (kbps)","kind":"number","default":1500,` +
+		"mock.reencode/bitrateSmall": `{"name":"bitrateSmall","label":"Bitrate below 720p (kbps)","kind":"number",` +
+			`"help":"A source already at or below this bitrate is copied, not re-encoded.","default":1500,` +
 			`"required":true,"min":1,"max":1000000,"integer":true,"showWhen":{"setting":"qualityMode","values":["bitrate_by_height"]}}`,
-		"maxHeight": `{"name":"maxHeight","label":"Max height (px)","kind":"number","required":false,"min":144,"max":4320,"integer":true}`,
+		"mock.reencode/maxHeight": `{"name":"maxHeight","label":"Max height (px)","kind":"number",` +
+			`"help":"Taller sources are downscaled (in a bitrate mode, a source that would be copied fails instead); ` +
+			`empty keeps the source size.","required":false,"min":144,"max":4320,"integer":true}`,
+		"mock.reencode/encoder": `{"name":"encoder","label":"Encoder","kind":"select","options":["software","vaapi","nvenc"],` +
+			`"optionLabels":{"nvenc":"NVENC","software":"Software (libx265)","vaapi":"VAAPI"},"default":"vaapi","required":false}`,
+		"mock.reencode/h265Profile": `{"name":"h265Profile","label":"H.265 profile","kind":"select","options":["auto","main","main10"],` +
+			`"optionLabels":{"auto":"Auto","main":"Main (8-bit)","main10":"Main 10 (10-bit)"},"default":"auto","required":false}`,
+		"mock.container/container": `{"name":"container","label":"Container","kind":"select","options":["mp4","mkv"],` +
+			`"optionLabels":{"mkv":"MKV","mp4":"MP4"},"default":"mp4","required":false}`,
 	}
 	for name, w := range want {
 		if settings[name] != w {
-			t.Errorf("re-encode %s:\n got %s\nwant %s", name, settings[name], w)
+			t.Errorf("%s:\n got %s\nwant %s", name, settings[name], w)
 		}
 	}
 }

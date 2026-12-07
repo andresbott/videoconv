@@ -299,14 +299,19 @@ func encodeSettingsOf(settings map[string]any) encodeSettings {
 }
 
 // wholeNumber is a required number setting holding a whole number from lo to
-// hi, active while the quality mode is mode.
-func wholeNumber(name, label string, lo, hi float64, def int, mode string) fg.Setting {
+// hi, active while the quality mode is mode, with the help text help.
+func wholeNumber(name, label string, lo, hi float64, def int, mode, help string) fg.Setting {
 	return fg.Setting{
 		Name: name, Label: label, Kind: fg.KindNumber, Default: def, Required: true,
 		Min: &lo, Max: &hi, Integer: true,
 		ShowWhen: &fg.ShowWhen{Setting: "qualityMode", Values: []string{mode}},
+		Help:     help,
 	}
 }
+
+// copiedHelp is the help of the bitrate settings: in a bitrate mode, a track
+// already at or below the target is copied (Media.reencoded).
+const copiedHelp = "A source already at or below this bitrate is copied, not re-encoded."
 
 // reencode re-encodes the video track of its item, as encodeSettings and
 // Media.reencoded describe; a video it can neither copy nor scale is an item
@@ -319,17 +324,28 @@ func reencode() NodeType {
 		ID: "mock.reencode", Label: "Re-encode", Category: "Video", Role: fg.RoleTransform,
 		Inputs: []fg.Port{fileIn}, Outputs: []fg.Port{fileOut},
 		Settings: []fg.Setting{
-			{Name: "encoder", Label: "Encoder", Kind: fg.KindSelect, Options: []string{"software", "vaapi", "nvenc"}, Default: "vaapi"},
-			{Name: "codec", Label: "Codec", Kind: fg.KindSelect, Options: []string{"h265"}, Default: "h265"},
+			{Name: "encoder", Label: "Encoder", Kind: fg.KindSelect, Options: []string{"software", "vaapi", "nvenc"},
+				OptionLabels: map[string]string{"software": "Software (libx265)", "vaapi": "VAAPI", "nvenc": "NVENC"},
+				Default:      "vaapi"},
+			{Name: "codec", Label: "Codec", Kind: fg.KindSelect, Options: []string{"h265"},
+				OptionLabels: map[string]string{"h265": "H.265"}, Default: "h265"},
 			{Name: "qualityMode", Label: "Quality mode", Kind: fg.KindSelect,
-				Options: []string{modeBitrateByHeight, modeFixedBitrate, modeQualityLevel}, Default: modeBitrateByHeight},
-			wholeNumber("bitrateSmall", "Bitrate below 720p (kbps)", 1, 1_000_000, 1500, modeBitrateByHeight),
-			wholeNumber("bitrateMedium", "Bitrate 720p–1079p (kbps)", 1, 1_000_000, 1900, modeBitrateByHeight),
-			wholeNumber("bitrateHigh", "Bitrate 1080p and up (kbps)", 1, 1_000_000, 2200, modeBitrateByHeight),
-			wholeNumber("bitrate", "Bitrate (kbps)", 1, 1_000_000, 2000, modeFixedBitrate),
-			wholeNumber("qualityLevel", "Quality level", 0, 51, 28, modeQualityLevel),
-			{Name: "maxHeight", Label: "Max height (px)", Kind: fg.KindNumber, Min: &maxHeightMin, Max: &maxHeightMax, Integer: true},
-			{Name: "h265Profile", Label: "H.265 profile", Kind: fg.KindSelect, Options: []string{"auto", "main", "main10"}, Default: "auto"},
+				Options: []string{modeBitrateByHeight, modeFixedBitrate, modeQualityLevel},
+				OptionLabels: map[string]string{modeBitrateByHeight: "Bitrate by height", modeFixedBitrate: "Fixed bitrate",
+					modeQualityLevel: "Quality level"},
+				Default: modeBitrateByHeight},
+			wholeNumber("bitrateSmall", "Bitrate below 720p (kbps)", 1, 1_000_000, 1500, modeBitrateByHeight, copiedHelp),
+			wholeNumber("bitrateMedium", "Bitrate 720p–1079p (kbps)", 1, 1_000_000, 1900, modeBitrateByHeight, copiedHelp),
+			wholeNumber("bitrateHigh", "Bitrate 1080p and up (kbps)", 1, 1_000_000, 2200, modeBitrateByHeight, copiedHelp),
+			wholeNumber("bitrate", "Bitrate (kbps)", 1, 1_000_000, 2000, modeFixedBitrate, copiedHelp),
+			wholeNumber("qualityLevel", "Quality level", 0, 51, 28, modeQualityLevel,
+				"CRF/QP, 0–51. Lower is better quality and bigger files."),
+			{Name: "maxHeight", Label: "Max height (px)", Kind: fg.KindNumber, Min: &maxHeightMin, Max: &maxHeightMax, Integer: true,
+				Help: "Taller sources are downscaled (in a bitrate mode, a source that would be copied fails instead); " +
+					"empty keeps the source size."},
+			{Name: "h265Profile", Label: "H.265 profile", Kind: fg.KindSelect, Options: []string{"auto", "main", "main10"},
+				OptionLabels: map[string]string{"auto": "Auto", "main": "Main (8-bit)", "main10": "Main 10 (10-bit)"},
+				Default:      "auto"},
 			{Name: "tag", Label: "Tag", Kind: fg.KindText, Default: ""},
 		},
 		Process: func(_ context.Context, nc fg.NodeContext, v video) (video, string, error) {
@@ -351,7 +367,8 @@ func container() NodeType {
 		ID: "mock.container", Label: "Container", Category: "Video", Role: fg.RoleTransform,
 		Inputs: []fg.Port{fileIn}, Outputs: []fg.Port{fileOut},
 		Settings: []fg.Setting{
-			{Name: "container", Label: "Container", Kind: fg.KindSelect, Options: []string{"mp4", "mkv"}, Default: "mp4"},
+			{Name: "container", Label: "Container", Kind: fg.KindSelect, Options: []string{"mp4", "mkv"},
+				OptionLabels: map[string]string{"mp4": "MP4", "mkv": "MKV"}, Default: "mp4"},
 		},
 		Process: func(_ context.Context, nc fg.NodeContext, v video) (video, string, error) {
 			c := str(nc.Settings, "container")
