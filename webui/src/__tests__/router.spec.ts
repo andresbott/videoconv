@@ -21,7 +21,7 @@ describe('router', () => {
     })
 
     // Links into pages the app no longer has land on the not-found page.
-    it.each(['/settings/api-keys', '/notes/3'])(
+    it.each(['/settings/api-keys', '/settings/profiles', '/notes/3'])(
         'sends the removed page %s to not-found',
         (path) => {
             expect(router.resolve(path).name).toBe('not-found')

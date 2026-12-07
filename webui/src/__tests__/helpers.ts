@@ -52,11 +52,6 @@ export async function mountWithApp(
                 name: 'settings-appearance',
                 component: { template: '<div />' }
             },
-            {
-                path: '/settings/profiles',
-                name: 'settings-profiles',
-                component: { template: '<div />' }
-            },
             { path: '/pipelines/:id', name: 'pipeline', component: { template: '<div />' } },
             {
                 path: '/pipelines/:id/edit',

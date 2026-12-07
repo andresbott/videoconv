@@ -20,11 +20,6 @@ const router = createRouter({
                     component: () => import('@/views/settings/AppearanceView.vue')
                 },
                 {
-                    path: 'profiles',
-                    name: 'settings-profiles',
-                    component: () => import('@/views/settings/ProfilesView.vue')
-                },
-                {
                     path: 'jobs',
                     name: 'settings-jobs',
                     component: () => import('@/views/settings/JobsView.vue')
