@@ -281,6 +281,13 @@ describe('NodeSettingsForm show-when rules', () => {
         expect(y.props('max')).toBeNull()
         expect(y.props('maxFractionDigits')).toBeUndefined()
     })
+
+    it('shows a number without thousands separators', () => {
+        const reencode = nodeTypes.find((t) => t.id === 'mock.reencode') as NodeType
+        const w = form({ qualityMode: 'fixed_bitrate', bitrate: 25000 }, reencode)
+        const input = numberOf(w, 'bitrate')!.find<HTMLInputElement>('input')
+        expect(input.element.value).toBe('25000')
+    })
 })
 
 describe('NodeSettingsForm value inputs', () => {

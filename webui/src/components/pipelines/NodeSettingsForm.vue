@@ -275,6 +275,7 @@ function pickFolder(path: string) {
                     :min="f.setting.min"
                     :max="f.setting.max"
                     :max-fraction-digits="f.setting.integer ? 0 : undefined"
+                    :use-grouping="false"
                     :input-props="{ 'data-test': `setting-${f.setting.name}` }"
                     fluid
                     @update:model-value="emit('update', f.setting.name, $event ?? undefined)"
