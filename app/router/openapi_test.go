@@ -1533,6 +1533,7 @@ func TestNodeTypesRepeatableInputs(t *testing.T) {
 	// repeatable holds "<type id>.<input name>" of every repeatable input.
 	repeatable := map[string]bool{
 		"mock.container.video": true, "mock.container.audio": true, "mock.container.subtitle": true,
+		"mock.merge.in": true,
 	}
 	found := 0
 	for _, nt := range fetchNodeTypePorts(t) {

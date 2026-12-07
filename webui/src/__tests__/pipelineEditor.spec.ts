@@ -416,6 +416,33 @@ describe('Pipeline editor', () => {
             expect(flowView.updateNodeInternals).toHaveBeenCalledWith(['h-mp4'])
         })
 
+        it('shows a free Merge In 2 once In 1 is wired, as for a Container', async () => {
+            const g = userExample()
+            g.nodes.push({
+                id: 'merge',
+                type: 'mock.merge',
+                position: { x: 500, y: 0 },
+                settings: { type: 'video' },
+                inputs: {}
+            })
+            vi.mocked(api.getPipeline).mockResolvedValue(pipeline({ graph: g }))
+            const w = await mountEditor()
+            expect(inputsOf(w, 'merge')).toEqual([['target:in_1', 'In 1']])
+
+            w.findComponent({ name: 'VueFlow' }).vm.$emit('connect', {
+                source: 'high',
+                sourceHandle: 'out',
+                target: 'merge',
+                targetHandle: 'in_1'
+            })
+            await flushPromises()
+
+            expect(inputsOf(w, 'merge')).toEqual([
+                ['target:in_1', 'In 1'],
+                ['target:in_2', 'In 2']
+            ])
+        })
+
         it('relabels the numbered inputs by position when a middle wire is removed, as a reload shows them', async () => {
             const g = userExample()
             g.edges.push(
@@ -646,9 +673,13 @@ describe('Pipeline editor', () => {
                 {
                     id: 'mh',
                     from: { node: 'high', port: 'out' },
-                    to: { node: 'merge', port: 'in' }
+                    to: { node: 'merge', port: 'in_1' }
                 },
-                { id: 'ml', from: { node: 'low', port: 'out' }, to: { node: 'merge', port: 'in' } }
+                {
+                    id: 'ml',
+                    from: { node: 'low', port: 'out' },
+                    to: { node: 'merge', port: 'in_2' }
+                }
             )
             vi.mocked(api.getPipeline).mockResolvedValue(pipeline({ graph: g }))
             const w = await mountEditor()

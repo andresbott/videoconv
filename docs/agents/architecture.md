@@ -151,7 +151,11 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   `flowgraph.IsJoin`, `NodeType.Combine`): a repeatable stream input `p` stands for the inputs `p_1`, `p_2`, … (a
   whole number ≥ 1 without a leading zero, `flowgraph.InstanceGroup`), each of the group's type and taking one wire;
   the group needs a wired instance unless it is `Optional`. A transform with a repeatable input, or more than one
-  stream input, is a join and sets `Combine` instead of `Process`; the registry refuses anything else. A join's plain
+  stream input, is a join and sets `Combine` instead of `Process`; the registry refuses anything else. The one
+  exception is a fan-in group (`flowgraph.Port.FanIn`, 2026-12-07, the Merge node's input): its instances take one
+  wire each and the editor draws them like a join's, but the node is no join. It sets `Process` and handles each
+  item that arrives on any instance on its own, so an instance that gets no item fails nothing. A fan-in group must
+  be the node's only stream input, and only a repeatable stream input can be one. A join's plain
   stream input takes one wire too (each further wire is a problem, `input "p" has more than one wire`); any other
   node's stream input takes several (a fan-in). Every source that reaches one of a join's wired inputs must reach
   all of them (else `inputs come from different sources`), so several sources may feed one join and each source item

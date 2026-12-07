@@ -458,20 +458,21 @@ func countStreams(ports []Port) int {
 }
 
 // checkStreams checks t's stream inputs: only a transform's stream input may
-// repeat, no input may be named like an instance of a repeatable one, and
-// only a join may have more than one stream input.
+// repeat, only a repeatable stream input may be a fan-in and then as the
+// node's only stream input, no input may be named like an instance of a
+// repeatable one, and only a join may have more than one stream input.
 func checkStreams[T any](t NodeType[T]) error {
 	for _, p := range t.Outputs {
-		if p.Repeat {
+		switch {
+		case p.Repeat:
 			return fmt.Errorf("output %q: only a stream input can repeat", p.Name)
+		case p.FanIn:
+			return fmt.Errorf("output %q: only a repeatable stream input can be a fan-in", p.Name)
 		}
 	}
 	for _, p := range t.Inputs {
-		switch {
-		case p.Repeat && !p.Stream:
-			return fmt.Errorf("input %q: only a stream input can repeat", p.Name)
-		case p.Repeat && t.Role != RoleTransform:
-			return fmt.Errorf("input %q: only a transform's stream input can repeat", p.Name)
+		if err := checkRepeatFlags(t, p); err != nil {
+			return err
 		}
 		if group, ok := repeatGroupOf(t.Inputs, p.Name); ok {
 			return fmt.Errorf("input %q shadows an instance of %q", p.Name, group)
@@ -479,6 +480,23 @@ func checkStreams[T any](t NodeType[T]) error {
 	}
 	if countStreams(t.Inputs) > 1 && !IsJoin(t) {
 		return errors.New("more than one stream input")
+	}
+	return nil
+}
+
+// checkRepeatFlags checks the Repeat and FanIn flags of t's input p: only a
+// transform's stream input can repeat, and only a repeatable stream input can
+// be a fan-in, as the node's only stream input.
+func checkRepeatFlags[T any](t NodeType[T], p Port) error {
+	switch {
+	case p.Repeat && !p.Stream:
+		return fmt.Errorf("input %q: only a stream input can repeat", p.Name)
+	case p.Repeat && t.Role != RoleTransform:
+		return fmt.Errorf("input %q: only a transform's stream input can repeat", p.Name)
+	case p.FanIn && !p.Repeat:
+		return fmt.Errorf("input %q: only a repeatable stream input can be a fan-in", p.Name)
+	case p.FanIn && countStreams(t.Inputs) > 1:
+		return fmt.Errorf("input %q: a fan-in group must be the node's only stream input", p.Name)
 	}
 	return nil
 }

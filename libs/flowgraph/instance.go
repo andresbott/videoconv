@@ -46,13 +46,14 @@ func InputPort(ports []Port, name string) (Port, bool) {
 }
 
 // IsJoin reports whether t is a join: a transform with a repeatable stream
-// input or more than one stream input. A join sets Combine instead of Process.
+// input that is not a fan-in (Port.FanIn), or more than one stream input. A
+// join sets Combine instead of Process.
 func IsJoin[T any](t NodeType[T]) bool {
 	if t.Role != RoleTransform {
 		return false
 	}
 	for _, p := range t.Inputs {
-		if p.Stream && p.Repeat {
+		if p.Stream && p.Repeat && !p.FanIn {
 			return true
 		}
 	}

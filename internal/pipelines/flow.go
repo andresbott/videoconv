@@ -81,16 +81,18 @@ func ifNode() NodeType {
 	}
 }
 
-// mergeNode joins the branches of an If again: its one stream input takes
-// several wires (a fan-in, not a join, so a branch that gets no item fails
-// nothing) and it passes every item on unchanged. Its Type setting (video,
+// mergeNode joins the branches of an If again: its one stream input is a
+// group of numbered instances, one wire each, drawn like a Container's
+// inputs, but a fan-in (fg.Port.FanIn), not a join, so a branch that gets no
+// item fails nothing; it passes every item on unchanged. Its Type setting (video,
 // audio or subtitle) is the type of both its ports (fg.Port.TypeFrom). A file
 // that reaches it on two wires gives two items, which fails the file at the
 // Container after it.
 func mergeNode() NodeType {
 	return NodeType{
 		ID: "mock.merge", Label: "Merge", Category: "Flow", Role: fg.RoleTransform,
-		Inputs:  []fg.Port{{Name: "in", Label: "In", Type: streamVideo, Stream: true, TypeFrom: "type"}},
+		Inputs: []fg.Port{{Name: "in", Label: "In", Type: streamVideo, Stream: true, Repeat: true, FanIn: true,
+			TypeFrom: "type"}},
 		Outputs: []fg.Port{{Name: "out", Label: "Out", Type: streamVideo, Stream: true, TypeFrom: "type"}},
 		Settings: []fg.Setting{
 			{Name: "type", Label: "Type", Kind: fg.KindSelect, Required: true, Default: streamVideo,

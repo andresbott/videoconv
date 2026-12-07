@@ -208,7 +208,7 @@ func mergeDoc(folder string) Document {
 	doc.Nodes = slices.DeleteFunc(doc.Nodes, func(n DocNode) bool { return n.ID == "cd" || n.ID == "ck" })
 	doc.Nodes = append(doc.Nodes, videoMerge(), containerNode("mp4"))
 	doc.Edges = append(doc.Edges[:3],
-		edge("e3", "down", "out", "m", "in"), edge("e4", "keep", "out", "m", "in"),
+		edge("e3", "down", "out", "m", "in_1"), edge("e4", "keep", "out", "m", "in_2"),
 		edge("e5", "m", "out", "c", "video_1"), edge("e6", "c", "out", "save", "in"))
 	return doc
 }
@@ -225,6 +225,34 @@ func TestMergeJoinsIfBranches(t *testing.T) {
 	assertRoutes(t, doc, []string{"/out/big.down.mp4", "/out/small.keep.mp4"})
 }
 
+// TestMergeInputIsNumbered: like a Container's inputs, the Merge's input is a
+// group of numbered instances, one wire each; its bare name is no input.
+func TestMergeInputIsNumbered(t *testing.T) {
+	cases := map[string]struct {
+		in1, in2 string
+		want     string
+	}{
+		"two wires into one instance": {"in_1", "in_1", `input "in_1" has more than one wire`},
+		"the bare group name":         {"in", "in_2", `"in" is not an input port of node "m"`},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			doc := mergeDoc("/in")
+			for i, e := range doc.Edges {
+				switch e.ID {
+				case "e3":
+					doc.Edges[i].To.Port = tc.in1
+				case "e4":
+					doc.Edges[i].To.Port = tc.in2
+				}
+			}
+			if ps := problems(doc); !slices.ContainsFunc(ps, func(p Problem) bool { return p.Msg == tc.want }) {
+				t.Errorf("problems = %v, want %q", ps, tc.want)
+			}
+		})
+	}
+}
+
 // TestMergeTwoItemsFailAtContainer: a file that reaches a Merge on two wires
 // gives it two items, which fails the file at the Container after it.
 func TestMergeTwoItemsFailAtContainer(t *testing.T) {
@@ -233,7 +261,7 @@ func TestMergeTwoItemsFailAtContainer(t *testing.T) {
 		node("b", "mock.reencode", fixedBitrate(3000, "b"), nil), videoMerge(), containerNode("mp4"))
 	doc.Edges = []DocEdge{
 		edge("e0", "load", "files", "a", "in"), edge("e1", "load", "files", "b", "in"),
-		edge("e2", "a", "out", "m", "in"), edge("e3", "b", "out", "m", "in"),
+		edge("e2", "a", "out", "m", "in_1"), edge("e3", "b", "out", "m", "in_2"),
 		edge("e4", "m", "out", "c", "video_1"), edge("e5", "c", "out", "save", "in"),
 	}
 	res, err := RunDocument(context.Background(), doc, nil, fakeProber{})

@@ -387,7 +387,7 @@ export const nodeTypes: NodeType[] = [
         label: 'Merge',
         category: 'Flow',
         role: 'transform',
-        inputs: [{ ...stream('video', 'In', { typeFrom: 'type' }), name: 'in' }],
+        inputs: [{ ...stream('video', 'In', { typeFrom: 'type', repeat: true }), name: 'in' }],
         outputs: [{ ...stream('video', 'Out', { typeFrom: 'type' }), name: 'out' }],
         settings: [
             {
@@ -396,7 +396,7 @@ export const nodeTypes: NodeType[] = [
                 kind: 'select',
                 options: ['video', 'audio', 'subtitle'],
                 optionLabels: { video: 'Video', audio: 'Audio', subtitle: 'Subtitle' },
-                help: 'The type of stream it joins: wire the branches of an If into it, then it into one Container input.',
+                help: 'The type of stream it merges: wire the branches of an If into it, then it into one Container input.',
                 default: 'video',
                 required: true
             }

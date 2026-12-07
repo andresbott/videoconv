@@ -239,6 +239,26 @@ func combine(_ context.Context, _ NodeContext, in map[string]items) (items, stri
 
 func repeat(name, typ string) Port { return Port{Name: name, Type: typ, Stream: true, Repeat: true} }
 
+// fanIn is a repeatable stream input whose instances form one fan-in.
+func fanIn(name, typ string) Port {
+	p := repeat(name, typ)
+	p.FanIn = true
+	return p
+}
+
+// TestFanInGroupIsNoJoin registers a transform whose only stream input is a
+// fan-in group: it sets Process, not Combine, and is no join.
+func TestFanInGroupIsNoJoin(t *testing.T) {
+	merge := NodeType[items]{ID: "merge", Role: RoleTransform, Process: process,
+		Inputs: []Port{fanIn("in", "x")}, Outputs: []Port{stream("out", "x")}}
+	if _, err := NewRegistry(merge); err != nil {
+		t.Fatal(err)
+	}
+	if IsJoin(merge) {
+		t.Error("a fan-in group made the node a join")
+	}
+}
+
 // joinCases returns node types that misuse repeatable inputs or Combine, with
 // the text the registry's error must contain.
 func joinCases() map[string]struct {
@@ -282,6 +302,13 @@ func joinCases() map[string]struct {
 		"combine on a sink": {NodeType[items]{ID: "a", Role: RoleSink, Consume: consume, Combine: combine,
 			Inputs: []Port{stream("in", "x")}}, onlyJoin},
 		"combine on a property": {NodeType[items]{ID: "a", Role: RoleProperty, Combine: combine}, onlyJoin},
+		"fan-in on a plain input": {NodeType[items]{ID: "a", Role: RoleTransform, Process: process,
+			Inputs: []Port{{Name: "in", Type: "x", Stream: true, FanIn: true}}, Outputs: out},
+			`input "in": only a repeatable stream input can be a fan-in`},
+		"fan-in beside another stream input": {join(fanIn("p", "x"), stream("q", "x")),
+			`input "p": a fan-in group must be the node's only stream input`},
+		"fan-in with combine": {NodeType[items]{ID: "a", Role: RoleTransform, Combine: combine,
+			Inputs: []Port{fanIn("p", "x")}, Outputs: out}, onlyJoin},
 		"join with process and combine": {NodeType[items]{ID: "a", Role: RoleTransform, Process: process, Combine: combine,
 			Inputs: []Port{repeat("p", "x")}, Outputs: out}, mismatch},
 		"plain transform with process and combine": {NodeType[items]{ID: "a", Role: RoleTransform, Process: process,

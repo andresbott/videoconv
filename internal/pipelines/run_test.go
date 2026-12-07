@@ -85,7 +85,7 @@ func userExample() Document {
 			edge("e9", "lo4", "out", "save", "in"),
 			edge("e10", "lok", "out", "save", "in"),
 			edge("e11", "load", "files", "if", "in"),
-			edge("e12", "av", "out", "merge", "in"),
+			edge("e12", "av", "out", "merge", "in_1"),
 			edge("e13", "avk", "out", "save", "in"),
 			edge("e14", "if", "then", "av", "in"),
 			edge("e15", "if", "else", "save", "in"),
