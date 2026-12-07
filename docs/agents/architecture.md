@@ -123,7 +123,10 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   (`ItemError.Handled`), which does not count in `Report.Failed`; unwired, or on a node without an error output, the
   failure is unhandled and ends the item's path, as before. Naming an unknown output, or an error output without an
   error, is an unhandled failure. The validator does not require a wire on an error output; an unwired ordinary
-  stream output of a non-sink is still a problem. The runner keeps successors per (node, output port).
+  stream output of a non-sink is still a problem. The runner keeps successors per (node, output port). A done
+  context stops a run before the next node call, or right after a failed one, handled or not (a source's
+  whole-source `Emit` error included: it is recorded, then the run returns `ctx.Err()` instead of going on to the
+  next source); `Run` returns `ctx.Err()` with the report so far.
 - **A pipeline runs as a job** (2026-11-30, scheduled 2026-12-01): `internal/jobs` has a hidden job `pipeline` (not
   listed, triggered or scheduled by name) whose run params carry the pipeline id and property values; it calls the
   `jobs.PipelineExecutor` interface, which `pipelines.Service.Execute` satisfies and `app/cmd` passes in. So a

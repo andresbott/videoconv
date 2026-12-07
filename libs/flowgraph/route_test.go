@@ -293,3 +293,48 @@ func TestCancelDuringEmit(t *testing.T) {
 		t.Fatalf("report = %+v", rep)
 	}
 }
+
+// TestOldGraphStaysValid covers graphs built before nodes could have several
+// stream outputs: every node has one ordinary stream output, written in the new
+// form (Emit entries and Process results naming no output), and the graph has
+// no error outputs. It validates and runs as before: each item on the one
+// output, no failures.
+func TestOldGraphStaysValid(t *testing.T) {
+	var sunk []string
+	reg, err := NewRegistry(
+		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("out", "x")},
+			Emit: func(context.Context, NodeContext) ([]Emitted[thing], error) {
+				return []Emitted[thing]{{Item: thing{Name: "a"}}, {Item: thing{Name: "b"}}}, nil
+			}},
+		NodeType[thing]{ID: "step", Role: RoleTransform, Inputs: []Port{stream("in", "x")},
+			Outputs: []Port{stream("out", "x")},
+			Process: func(_ context.Context, nc NodeContext, it thing) (thing, string, error) {
+				return thing{Name: it.Name, Tags: append(slices.Clone(it.Tags), nc.NodeID)}, "", nil
+			}},
+		NodeType[thing]{ID: "sink", Role: RoleSink, Inputs: []Port{stream("in", "x")},
+			Consume: func(_ context.Context, _ NodeContext, it thing) error {
+				sunk = append(sunk, it.String())
+				return nil
+			}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Graph{
+		Nodes: []Node{n("load", "src"), n("tag", "step"), n("save", "sink")},
+		Edges: []Edge{e("e0", "load", "out", "tag", "in"), e("e1", "tag", "out", "save", "in")},
+	}
+	if ps := reg.Validate(g); len(ps) > 0 {
+		t.Fatalf("problems = %v", ps)
+	}
+	rep, err := reg.Run(context.Background(), g, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Items != 2 || len(rep.Errors) != 0 || rep.Failed() || rep.Handled() != 0 {
+		t.Fatalf("report = %+v", rep)
+	}
+	if want := []string{"a.tag", "b.tag"}; !slices.Equal(sunk, want) {
+		t.Fatalf("sunk = %v, want %v", sunk, want)
+	}
+}

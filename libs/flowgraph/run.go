@@ -91,8 +91,10 @@ func (r Report) Handled() int {
 // failure is recorded in the report; it ends that item's path unless the node
 // sent the item to a wired error output (see NodeType for the routing rules).
 // When ctx is done the run stops before the next node call, or after a node
-// call that failed with ctx done, and returns ctx.Err() with the report so
-// far.
+// call that failed with ctx done, handled or not, and returns ctx.Err() with
+// the report so far. A source's whole-source Emit error counts as such a call:
+// it is recorded, and with ctx done the run returns ctx.Err() rather than
+// going on to the next source.
 func (r *Registry[T]) Run(ctx context.Context, g Graph, props map[string]any, obs Observer) (Report, error) {
 	if ps := r.Validate(g); len(ps) > 0 {
 		return Report{}, &InvalidGraphError{Problems: ps}

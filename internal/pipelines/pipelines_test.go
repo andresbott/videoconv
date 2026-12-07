@@ -474,7 +474,8 @@ func TestExecuteHandledFailures(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB) {
 		ctx := context.Background()
 		s, _ := newSvc(t, db)
-		p, err := s.Create(ctx, Input{Name: "Aside", Graph: failedChain(videoDir(t, "broken.mkv", "movie.mkv"), true)})
+		dir := videoDir(t, "broken.mkv", "movie.mkv")
+		p, err := s.Create(ctx, Input{Name: "Aside", Graph: failedChain(dir, true)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -482,11 +483,23 @@ func TestExecuteHandledFailures(t *testing.T) {
 		if err := s.Execute(ctx, p.ID, nil, slog.New(slog.NewTextHandler(&buf, nil))); err != nil {
 			t.Fatalf("err = %v, log:\n%s", err, buf.String())
 		}
-		for _, want := range []string{"level=WARN", "item 0 of load failed in node load: ffprobe ",
-			"sent to the error output", "done: 2 output(s), 1 handled failure(s)"} {
-			if !strings.Contains(buf.String(), want) {
-				t.Errorf("log lacks %q:\n%s", want, buf.String())
+		var handled []string
+		for _, line := range strings.Split(buf.String(), "\n") {
+			if strings.Contains(line, "sent to the error output") {
+				handled = append(handled, line)
 			}
+		}
+		if len(handled) != 1 {
+			t.Fatalf("want one handled failure in the log, got %d:\n%s", len(handled), buf.String())
+		}
+		for _, want := range []string{"level=WARN", "item 0 of load failed in node load: ffprobe ",
+			filepath.Join(dir, "broken.mkv")} {
+			if !strings.Contains(handled[0], want) {
+				t.Errorf("handled failure %q lacks %q", handled[0], want)
+			}
+		}
+		if !strings.Contains(buf.String(), "done: 2 output(s), 1 handled failure(s)") {
+			t.Errorf("log lacks the final count:\n%s", buf.String())
 		}
 	})
 }

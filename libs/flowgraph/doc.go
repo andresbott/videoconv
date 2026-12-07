@@ -11,4 +11,8 @@
 // them; an error output carries the items the node failed (see Port.Error).
 // A failed item on a wired error output continues there as a handled
 // failure, which does not make the report fail (see NodeType and Report).
+//
+// A done context stops a run before the next node call, or right after a
+// failed one (a source's whole-source Emit error included), handled or not;
+// Run then returns ctx.Err() with the report so far.
 package flowgraph

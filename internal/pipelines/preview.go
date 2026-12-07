@@ -51,9 +51,9 @@ type Preview struct {
 // Preview dry-runs a stored pipeline with the given property values: nothing
 // is written, and the inputs found and the outputs planned are logged and
 // stored as the preview of run runID, read back with GetPreview. It checks
-// and fails like Execute, so handled failures alone do not fail it; the preview is stored whether it completes, fails
-// or is canceled, unless the pipeline is gone. A pipeline keeps its last
-// MaxPreviewsPerPipeline previews.
+// and fails like Execute, so handled failures alone do not fail it; the
+// preview is stored whether it completes, fails or is canceled, unless the
+// pipeline is gone. A pipeline keeps its last MaxPreviewsPerPipeline previews.
 func (s *Service) Preview(ctx context.Context, runID, pipelineID string, props map[string]any, log *slog.Logger) (err error) {
 	var res PreviewResult
 	defer func() {
