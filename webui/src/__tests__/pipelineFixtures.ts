@@ -25,7 +25,8 @@ const property: NodeType = {
 
 /**
  * A required whole-number setting from min to max, shown while the quality
- * mode is mode: Re-encode's wholeNumber in internal/pipelines/nodes.go.
+ * mode is mode, with the help text help: Re-encode's wholeNumber in
+ * internal/pipelines/nodes.go.
  */
 function wholeNumber(
     name: string,
@@ -33,12 +34,14 @@ function wholeNumber(
     min: number,
     max: number,
     def: number,
-    mode: string
+    mode: string,
+    help: string
 ): NodeSetting {
     return {
         name,
         label,
         kind: 'number',
+        help,
         default: def,
         required: true,
         min,
@@ -47,6 +50,9 @@ function wholeNumber(
         showWhen: { setting: 'qualityMode', values: [mode] }
     }
 }
+
+/** Re-encode's copiedHelp in internal/pipelines/nodes.go. */
+const copiedHelp = 'A source already at or below this bitrate is copied, not re-encoded.'
 
 const fileIn = { name: 'in', label: 'In', type: 'file', stream: true, error: false }
 const fileOut = { name: 'out', label: 'Out', type: 'file', stream: true, error: false }
@@ -98,6 +104,7 @@ export const nodeTypes: NodeType[] = [
                 label: 'Encoder',
                 kind: 'select',
                 options: ['software', 'vaapi', 'nvenc'],
+                optionLabels: { software: 'Software (libx265)', vaapi: 'VAAPI', nvenc: 'NVENC' },
                 default: 'vaapi',
                 required: false
             },
@@ -106,6 +113,7 @@ export const nodeTypes: NodeType[] = [
                 label: 'Codec',
                 kind: 'select',
                 options: ['h265'],
+                optionLabels: { h265: 'H.265' },
                 default: 'h265',
                 required: false
             },
@@ -114,6 +122,11 @@ export const nodeTypes: NodeType[] = [
                 label: 'Quality mode',
                 kind: 'select',
                 options: ['bitrate_by_height', 'fixed_bitrate', 'quality_level'],
+                optionLabels: {
+                    bitrate_by_height: 'Bitrate by height',
+                    fixed_bitrate: 'Fixed bitrate',
+                    quality_level: 'Quality level'
+                },
                 default: 'bitrate_by_height',
                 required: false
             },
@@ -123,7 +136,8 @@ export const nodeTypes: NodeType[] = [
                 1,
                 1_000_000,
                 1500,
-                'bitrate_by_height'
+                'bitrate_by_height',
+                copiedHelp
             ),
             wholeNumber(
                 'bitrateMedium',
@@ -131,7 +145,8 @@ export const nodeTypes: NodeType[] = [
                 1,
                 1_000_000,
                 1900,
-                'bitrate_by_height'
+                'bitrate_by_height',
+                copiedHelp
             ),
             wholeNumber(
                 'bitrateHigh',
@@ -139,10 +154,27 @@ export const nodeTypes: NodeType[] = [
                 1,
                 1_000_000,
                 2200,
-                'bitrate_by_height'
+                'bitrate_by_height',
+                copiedHelp
             ),
-            wholeNumber('bitrate', 'Bitrate (kbps)', 1, 1_000_000, 2000, 'fixed_bitrate'),
-            wholeNumber('qualityLevel', 'Quality level', 0, 51, 28, 'quality_level'),
+            wholeNumber(
+                'bitrate',
+                'Bitrate (kbps)',
+                1,
+                1_000_000,
+                2000,
+                'fixed_bitrate',
+                copiedHelp
+            ),
+            wholeNumber(
+                'qualityLevel',
+                'Quality level',
+                0,
+                51,
+                28,
+                'quality_level',
+                'CRF/QP, 0–51. Lower is better quality and bigger files.'
+            ),
             {
                 name: 'maxHeight',
                 label: 'Max height (px)',
@@ -150,13 +182,15 @@ export const nodeTypes: NodeType[] = [
                 required: false,
                 min: 144,
                 max: 4320,
-                integer: true
+                integer: true,
+                help: 'Taller sources are downscaled (in a bitrate mode, a source that would be copied fails instead); empty keeps the source size.'
             },
             {
                 name: 'h265Profile',
                 label: 'H.265 profile',
                 kind: 'select',
                 options: ['auto', 'main', 'main10'],
+                optionLabels: { auto: 'Auto', main: 'Main (8-bit)', main10: 'Main 10 (10-bit)' },
                 default: 'auto',
                 required: false
             },
@@ -176,6 +210,7 @@ export const nodeTypes: NodeType[] = [
                 label: 'Container',
                 kind: 'select',
                 options: ['mp4', 'mkv'],
+                optionLabels: { mp4: 'MP4', mkv: 'MKV' },
                 default: 'mp4',
                 required: false
             }

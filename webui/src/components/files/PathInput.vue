@@ -4,12 +4,14 @@ import InputText from 'primevue/inputtext'
 
 // A folder field: the typed path and a button asking to browse for it. It only
 // shows and reports; the host owns the FolderPickerDialog that browse opens.
-// The button's data-test is the input's with `-browse` appended.
+// The button's data-test is the input's with `-browse` appended; describedBy is
+// the id of a text that describes the input (its aria-describedby).
 defineProps<{
     id: string
     modelValue: string
     label: string
     invalid?: boolean
+    describedBy?: string
     dataTest: string
 }>()
 const emit = defineEmits<{
@@ -26,6 +28,7 @@ const emit = defineEmits<{
             :model-value="modelValue"
             placeholder="/path"
             :invalid="invalid"
+            :aria-describedby="describedBy"
             fluid
             :data-test="dataTest"
             @update:model-value="emit('update:modelValue', $event)"

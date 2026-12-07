@@ -289,7 +289,7 @@ describe('Pipeline editor', () => {
         expect(infoButton().textContent?.trim()).toBe('Example')
         expect(infoButton().getAttribute('title')).toBe('Four outputs')
         expect(w.findAll('[data-node]')).toHaveLength(9)
-        expect(w.find('[data-node="high"]').text()).toContain('Re-encode · vaapi')
+        expect(w.find('[data-node="high"]').text()).toContain('Re-encode · VAAPI')
         expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
 
         // the dialog it opens starts from the loaded name and description

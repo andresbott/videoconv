@@ -7,7 +7,7 @@ import MultiSelect from 'primevue/multiselect'
 import Select from 'primevue/select'
 import Textarea from 'primevue/textarea'
 import NodeSettingsForm from '@/components/pipelines/NodeSettingsForm.vue'
-import type { NodeType } from '@/lib/api/types'
+import type { NodeSetting, NodeSettingKind, NodeType } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
 import { mountWithApp } from './helpers'
 import { nodeTypes, reencodeLike } from './pipelineFixtures'
@@ -291,6 +291,115 @@ describe('NodeSettingsForm show-when rules', () => {
     })
 })
 
+describe('NodeSettingsForm option labels and help', () => {
+    const reencode = nodeTypes.find((t) => t.id === 'mock.reencode') as NodeType
+    const selectOf = (w: ReturnType<typeof form>, name: string) =>
+        w.findAllComponents(Select).find((c) => c.props('inputId') === `setting-${name}`)!
+
+    it('a select shows its option labels and stores the option', () => {
+        const w = form({ encoder: 'vaapi' }, reencode)
+        const encoder = selectOf(w, 'encoder')
+        expect(encoder.props('options')).toEqual([
+            { label: 'Software (libx265)', value: 'software' },
+            { label: 'VAAPI', value: 'vaapi' },
+            { label: 'NVENC', value: 'nvenc' }
+        ])
+        expect(encoder.props('optionLabel')).toBe('label')
+        expect(encoder.props('optionValue')).toBe('value')
+        expect(w.find('#setting-encoder').text()).toBe('VAAPI')
+        encoder.vm.$emit('update:modelValue', 'nvenc')
+        expect(w.emitted('update')).toEqual([['encoder', 'nvenc']])
+    })
+
+    it("a setting's help shows under its field", () => {
+        const w = form({ qualityMode: 'bitrate_by_height' }, reencode)
+        const help = w.find('[data-test="help-maxHeight"]')
+        expect(help.text()).toBe(
+            'Taller sources are downscaled (in a bitrate mode, a source that would be copied fails instead); empty keeps the source size.'
+        )
+        expect(help.attributes('id')).toBe('setting-maxHeight-help')
+        // The number's own input carries both, not the InputNumber's wrapper.
+        const input = w.find('[data-test="setting-maxHeight"]')
+        expect(input.element.tagName).toBe('INPUT')
+        expect(input.attributes('id')).toBe('setting-maxHeight')
+        expect(input.attributes('aria-describedby')).toBe('setting-maxHeight-help')
+    })
+
+    it('a setting without help has no help line', () => {
+        const w = form({}, reencode)
+        expect(w.find('[data-test="help-tag"]').exists()).toBe(false)
+        expect(w.find('#setting-tag').attributes('aria-describedby')).toBeUndefined()
+        expect(w.find('#setting-encoder').attributes('aria-describedby')).toBeUndefined()
+    })
+
+    it('help of an inactive setting is hidden', () => {
+        const w = form({ qualityMode: 'quality_level' }, reencode)
+        expect(w.find('[data-test="help-bitrateSmall"]').exists()).toBe(false)
+        expect(w.find('[data-test="help-qualityLevel"]').text()).toBe(
+            'CRF/QP, 0–51. Lower is better quality and bigger files.'
+        )
+    })
+
+    const helped = (
+        name: string,
+        kind: NodeSettingKind,
+        extra: Partial<NodeSetting> = {}
+    ): NodeSetting => ({
+        name,
+        label: name,
+        kind,
+        required: false,
+        help: `About ${name}.`,
+        ...extra
+    })
+
+    const everyKind: NodeType = {
+        id: 'mock.every_kind',
+        label: 'Every kind',
+        category: 'Test',
+        role: 'transform',
+        inputs: [],
+        outputs: [],
+        settings: [
+            helped('text', 'text'),
+            helped('number', 'number'),
+            helped('toggle', 'bool', { required: true }),
+            helped('triState', 'bool'),
+            helped('select', 'select', { options: ['a', 'b'] }),
+            helped('multi', 'multiSelect', { options: ['a', 'b'] }),
+            helped('lines', 'textList'),
+            helped('folder', 'path')
+        ]
+    }
+
+    // The id of each field is on its focusable element, so the help must be too.
+    it.each(everyKind.settings.map((s) => s.name))(
+        'the focusable element of a %s field is described by its help',
+        (name) => {
+            const w = form({}, everyKind)
+            expect(w.find(`[data-test="help-${name}"]`).text()).toBe(`About ${name}.`)
+            expect(w.find(`#setting-${name}`).attributes('aria-describedby')).toBe(
+                `setting-${name}-help`
+            )
+        }
+    )
+
+    const helpedProperty: NodeType = {
+        ...property,
+        settings: property.settings.map((s) => ({ ...s, help: `About ${s.name}.` }))
+    }
+
+    it.each(helpedProperty.settings.map((s) => s.name))(
+        "the focusable element of a list property's %s field is described by its help",
+        (name) => {
+            const w = form({ name: 'p', type: 'list', options: ['a'] }, helpedProperty)
+            expect(w.find(`#setting-${name}`).attributes('aria-describedby')).toBe(
+                `setting-${name}-help`
+            )
+        }
+    )
+})
+
 describe('NodeSettingsForm value inputs', () => {
     it('edits an unwired value input', async () => {
         const w = form({}, save, { inputs: { folder: '/out' }, wired: [] })
@@ -310,6 +419,7 @@ describe('NodeSettingsForm value inputs', () => {
         const w = form({}, numberIn, { inputs: { n: 25000 }, wired: [] })
         const input = w.find<HTMLInputElement>('#input-n')
         expect(input.element.value).toBe('25000')
+        expect(input.attributes('data-test')).toBe('input-n')
     })
 
     it('has no field for a wired value input', () => {

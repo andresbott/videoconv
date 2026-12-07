@@ -13,12 +13,14 @@ import {
     newNode,
     nodeFields,
     nodeTitle,
+    optionLabel,
     outputsOf,
     problemsByElement,
     propertiesOf,
     propertiesOfRunErrors,
     propertyOptions,
     scheduleWarnings,
+    selectOptions,
     propertyType,
     runErrorsByProperty,
     sameValue,
@@ -345,11 +347,62 @@ describe('problemsByElement', () => {
 
 describe('nodeTitle', () => {
     it('adds the key setting to the label', () => {
-        expect(nodeTitle(typeOf('mock.reencode'), { encoder: 'vaapi' })).toBe('Re-encode · vaapi')
-        expect(nodeTitle(typeOf('mock.container'), { container: 'mkv' })).toBe('Container · mkv')
+        expect(nodeTitle(typeOf('mock.reencode'), { encoder: 'vaapi' })).toBe('Re-encode · VAAPI')
+        expect(nodeTitle(typeOf('mock.container'), { container: 'mkv' })).toBe('Container · MKV')
         expect(nodeTitle(typeOf('property'), { name: 'in' })).toBe('Property · in')
         expect(nodeTitle(typeOf('mock.save_folder'), {})).toBe('Save to folder')
         expect(nodeTitle(undefined, {}, 'gone.type')).toBe('gone.type')
+    })
+
+    it('shows a stored value that is not an option as it is', () => {
+        expect(nodeTitle(typeOf('mock.reencode'), { encoder: 'gone' })).toBe('Re-encode · gone')
+    })
+})
+
+describe('optionLabel', () => {
+    const encoder = typeOf('mock.reencode').settings.find((s) => s.name === 'encoder')!
+
+    it.each([
+        ['a labelled option', 'vaapi', 'VAAPI'],
+        ['a value that is not an option', 'gone', 'gone'],
+        ['a name the label map inherits', 'constructor', 'constructor'],
+        ['an empty value', '', '']
+    ])('shows %s', (_, v, want) => {
+        expect(optionLabel(encoder, v)).toBe(want)
+    })
+
+    it('falls back to the raw value', () => {
+        const partial: NodeSetting = {
+            name: 'mode',
+            label: 'Mode',
+            kind: 'select',
+            options: ['a', 'b'],
+            optionLabels: { a: 'Mode A' },
+            required: false
+        }
+        expect(optionLabel(partial, 'a')).toBe('Mode A')
+        expect(optionLabel(partial, 'b')).toBe('b')
+        expect(optionLabel({ ...partial, optionLabels: undefined }, 'a')).toBe('a')
+    })
+})
+
+describe('selectOptions', () => {
+    it('keeps the order of options', () => {
+        const encoder = typeOf('mock.reencode').settings.find((s) => s.name === 'encoder')!
+        expect(selectOptions(encoder)).toEqual([
+            { label: 'Software (libx265)', value: 'software' },
+            { label: 'VAAPI', value: 'vaapi' },
+            { label: 'NVENC', value: 'nvenc' }
+        ])
+    })
+
+    it('shows an option without a label as itself', () => {
+        const mode = reencodeLike.settings[0]
+        expect(selectOptions(mode)).toEqual([
+            { label: 'a', value: 'a' },
+            { label: 'b', value: 'b' }
+        ])
+        expect(selectOptions({ ...mode, options: undefined })).toEqual([])
     })
 })
 
@@ -746,7 +799,24 @@ describe('nodeFields', () => {
         const reencode = { nodeType: 'mock.reencode', settings: {}, inputs: {} }
         expect(nodeFields(typeOf('mock.reencode'), reencode)[0]).toEqual({
             label: 'Encoder',
-            value: 'vaapi'
+            value: 'VAAPI'
+        })
+    })
+
+    it('shows a select by its option label', () => {
+        const reencode = {
+            nodeType: 'mock.reencode',
+            settings: { qualityMode: 'fixed_bitrate', encoder: 'gone' },
+            inputs: {}
+        }
+        const fields = nodeFields(typeOf('mock.reencode'), reencode)
+        expect(fields.find((f) => f.label === 'Quality mode')).toEqual({
+            label: 'Quality mode',
+            value: 'Fixed bitrate'
+        })
+        expect(fields.find((f) => f.label === 'Encoder')).toEqual({
+            label: 'Encoder',
+            value: 'gone'
         })
     })
 })

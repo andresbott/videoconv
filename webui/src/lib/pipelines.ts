@@ -338,7 +338,8 @@ export function problemsByElement(problems: GraphProblem[], g: Graph): ProblemIn
 
 /**
  * A node's title: its type's label plus its key setting, the name of a
- * property or the first select ("Re-encode · vaapi"). An unknown type shows its id.
+ * property or the first select by its option label ("Re-encode · VAAPI"). An
+ * unknown type shows its id.
  */
 export function nodeTitle(
     t: NodeType | undefined,
@@ -346,9 +347,11 @@ export function nodeTitle(
     typeId = ''
 ): string {
     if (!t) return typeId
-    const key = t.role === 'property' ? 'name' : t.settings.find((s) => s.kind === 'select')?.name
+    const select = t.role === 'property' ? undefined : t.settings.find((s) => s.kind === 'select')
+    const key = t.role === 'property' ? 'name' : select?.name
     const v = key ? settings[key] : undefined
-    return typeof v === 'string' && v !== '' ? `${t.label} · ${v}` : t.label
+    if (typeof v !== 'string' || v === '') return t.label
+    return `${t.label} · ${select ? optionLabel(select, v) : v}`
 }
 
 /** The catalogue by category, categories and types in catalogue order. */
@@ -493,6 +496,21 @@ export function copyName(name: string, taken: string[]): string {
     return n
 }
 
+/**
+ * The text shown for option v of a select: its label, else v itself (an
+ * unlabelled option, or a stored value that is no option). Only own keys
+ * count, so a value such as "constructor" is never read off the prototype.
+ */
+export function optionLabel(s: NodeSetting, v: string): string {
+    const labels = s.optionLabels ?? {}
+    return Object.hasOwn(labels, v) ? labels[v] : v
+}
+
+/** A select's dropdown entries, in the order of its options (never the label map's). */
+export function selectOptions(s: NodeSetting): { label: string; value: string }[] {
+    return (s.options ?? []).map((o) => ({ label: optionLabel(s, o), value: o }))
+}
+
 /** A setting or input value as read-only text; undefined shows as "—". */
 export function displayValue(v: unknown): string {
     if (v === undefined || v === null || v === '') return '—'
@@ -617,7 +635,7 @@ export function controlsVisibility(t: NodeType, name: string): boolean {
 /**
  * The read-only view of a node, in the order of formFields: each setting (an
  * optional one with no value shows its default, a required one shows as
- * missing), a property's type by its label, and each value input with its
+ * missing, a select by its option label), a property's type by its label, and each value input with its
  * inline value or the wire it gets it from. Like the edit form, it shows a
  * property's options only for a list; a wired optional input shows the wire in
  * place of the setting it shadows.
@@ -643,6 +661,7 @@ export function nodeFields(
             return [{ label: s.label, value: VALUE_TYPE_LABELS[propertyType(t, data.settings)] }]
         }
         const v = data.settings[s.name] ?? (s.required ? undefined : s.default)
-        return [{ label: s.label, value: displayValue(v) }]
+        const shown = s.kind === 'select' && typeof v === 'string' ? optionLabel(s, v) : v
+        return [{ label: s.label, value: displayValue(shown) }]
     })
 }
