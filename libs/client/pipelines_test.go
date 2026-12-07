@@ -22,7 +22,7 @@ const pipelineJSON = `{"id":"pl1","name":"Main","description":"d","valid":false,
 
 const nodeTypesJSON = `{"items":[{"id":"mock.reencode","label":"Re-encode","category":"Video","role":"transform",` +
 	`"inputs":[{"name":"in","label":"In","type":"file","stream":true}],` +
-	`"outputs":[{"name":"out","label":"Out","type":"file","stream":true}],` +
+	`"outputs":[{"name":"out","label":"Out","type":"video","stream":true}],` +
 	`"settings":[{"name":"quality","label":"Quality","kind":"select","options":["high","low"],` +
 	`"optionLabels":{"high":"High","low":"Low"},"help":"How hard to try.","default":"high","required":false},` +
 	`{"name":"n","label":"N","kind":"number","default":5,"required":true,"min":1,"max":10,"integer":true,` +
@@ -203,6 +203,9 @@ func TestPipelines(t *testing.T) {
 	}
 	if in := types[1].Inputs; len(in) != 2 || !in[0].Optional || in[0].Type != "list" || in[1].Optional {
 		t.Errorf("load folder inputs: got %+v, want extensions optional and folder not", in)
+	}
+	if out := types[0].Outputs; len(out) != 1 || out[0].Type != "video" {
+		t.Errorf("re-encode outputs: got %+v, want one video output", out)
 	}
 	if types[0].Inputs[0].Repeat || types[1].Inputs[0].Repeat {
 		t.Errorf("repeat: got %+v and %+v, want the re-encode and load folder inputs not repeatable",
