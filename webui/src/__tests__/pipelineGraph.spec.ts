@@ -345,12 +345,20 @@ describe('newNode', () => {
         // only the active settings: the bitrates of the default mode, no max height
         expect(newNode(typeOf('mock.reencode'), { x: 0, y: 0 }).data.settings).toEqual({
             encoder: 'vaapi',
-            codec: 'h265',
             qualityMode: 'bitrate_by_height',
             bitrateSmall: 1500,
             bitrateMedium: 1900,
             bitrateHigh: 2200,
             h265Profile: 'auto',
+            tag: ''
+        })
+        expect(newNode(typeOf('mock.reencode_h264'), { x: 0, y: 0 }).data.settings).toEqual({
+            encoder: 'vaapi',
+            qualityMode: 'bitrate_by_height',
+            bitrateSmall: 2200,
+            bitrateMedium: 2800,
+            bitrateHigh: 3300,
+            h264Profile: 'auto',
             tag: ''
         })
 
@@ -452,7 +460,12 @@ describe('problemsByElement', () => {
 
 describe('nodeTitle', () => {
     it('adds the key setting to the label', () => {
-        expect(nodeTitle(typeOf('mock.reencode'), { encoder: 'vaapi' })).toBe('Re-encode · VAAPI')
+        expect(nodeTitle(typeOf('mock.reencode'), { encoder: 'vaapi' })).toBe(
+            'Re-encode H.265 · VAAPI'
+        )
+        expect(nodeTitle(typeOf('mock.reencode_h264'), { encoder: 'software' })).toBe(
+            'Re-encode H.264 · Software (libx264)'
+        )
         expect(nodeTitle(typeOf('mock.container'), { container: 'mkv' })).toBe('Container · MKV')
         expect(nodeTitle(typeOf('property'), { name: 'in' })).toBe('Property · in')
         expect(nodeTitle(typeOf('mock.save_folder'), {})).toBe('Save to folder')
@@ -460,7 +473,9 @@ describe('nodeTitle', () => {
     })
 
     it('shows a stored value that is not an option as it is', () => {
-        expect(nodeTitle(typeOf('mock.reencode'), { encoder: 'gone' })).toBe('Re-encode · gone')
+        expect(nodeTitle(typeOf('mock.reencode'), { encoder: 'gone' })).toBe(
+            'Re-encode H.265 · gone'
+        )
     })
 })
 
@@ -518,7 +533,7 @@ describe('groupByCategory', () => {
         ).toEqual([
             ['Properties', ['property']],
             ['Sources', ['mock.load_folder']],
-            ['Video', ['mock.reencode', 'mock.container']],
+            ['Video', ['mock.reencode', 'mock.reencode_h264', 'mock.container']],
             ['Outputs', ['mock.save_folder']]
         ])
     })
@@ -943,7 +958,6 @@ describe('formFields', () => {
         expect(names(typeOf('mock.save_folder'))).toEqual(['pattern', 'input:folder'])
         expect(names(typeOf('mock.reencode'))).toEqual([
             'encoder',
-            'codec',
             'qualityMode',
             'bitrateSmall',
             'bitrateMedium',

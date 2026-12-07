@@ -394,7 +394,7 @@ export function problemsByElement(problems: GraphProblem[], g: Graph): ProblemIn
 
 /**
  * A node's title: its type's label plus its key setting, the name of a
- * property or the first select by its option label ("Re-encode · VAAPI"). An
+ * property or the first select by its option label ("Re-encode H.265 · VAAPI"). An
  * unknown type shows its id.
  */
 export function nodeTitle(

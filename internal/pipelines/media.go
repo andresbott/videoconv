@@ -182,15 +182,32 @@ const (
 	modeQualityLevel    = "quality_level"
 )
 
+// videoCodec is the codec a Re-encode node encodes to, as its prediction
+// needs it: the codec name ffprobe gives its tracks, the highest quality
+// level (CRF/QP) of its encoders, and Profile, which returns the profile and
+// pixel format, as ffprobe names them, of a video in pixel format src
+// re-encoded with the node's profile setting (empty is auto).
+type videoCodec struct {
+	Name     string
+	MaxLevel int
+	Profile  func(setting, src string) (profile, pixFmt string)
+}
+
+// The codecs of the Re-encode nodes.
+var (
+	codecHEVC = videoCodec{Name: "hevc", MaxLevel: 51, Profile: hevcProfile}
+	codecH264 = videoCodec{Name: "h264", MaxLevel: 51, Profile: h264Profile}
+)
+
 // encodeSettings are the settings of a Re-encode node that shape its output's
 // video track. Bit rates are kbps, as the user typed them.
 type encodeSettings struct {
 	Mode                                     string
 	BitrateSmall, BitrateMedium, BitrateHigh int64  // bitrate_by_height: below 720, 720–1079, 1080 and up
 	Bitrate                                  int64  // fixed_bitrate
-	QualityLevel                             int    // quality_level, 0–51
+	QualityLevel                             int    // quality_level, 0 to the codec's MaxLevel
 	MaxHeight                                int    // 0 is none
-	H265Profile                              string // auto, main or main10; empty is auto
+	Profile                                  string // the node's profile setting; empty is auto
 }
 
 // targetKbps is the bit rate a video of the given height is re-encoded to,
@@ -209,27 +226,42 @@ func (e encodeSettings) targetKbps(height int) (int64, bool) {
 	return e.BitrateSmall, true
 }
 
-// qualityFactor is the share of its bit rate a video keeps at a quality level:
-// a made-up curve that falls with every level, from 1 at level 0 through 0.5
-// at the default 28 to about 0.09 at 51.
-func qualityFactor(level int) float64 {
-	return 1 - float64(level)/56
+// qualityFactor is the share of its bit rate a video keeps at a quality level
+// of a codec whose levels go from 0 to maxLevel: a made-up curve that falls
+// with every level, from 1 at level 0 to 5/(maxLevel+5) at maxLevel, so no
+// level predicts a negative bit rate. For 0–51 it is 0.5 at 28.
+func qualityFactor(level, maxLevel int) float64 {
+	return 1 - float64(level)/float64(maxLevel+5)
 }
 
 // hevcProfile is the profile and pixel format, as ffprobe names them for
-// hevc, of a video in pixel format src re-encoded with e: main is 8-bit
-// yuv420p, main10 is yuv420p10le, and auto keeps src, in Main 10 when src is
-// 10-bit.
-func (e encodeSettings) hevcProfile(src string) (profile, pixFmt string) {
+// hevc, of a video in pixel format src re-encoded with the H.265 profile
+// setting: main is 8-bit yuv420p, main10 is yuv420p10le, and auto keeps src,
+// in Main 10 when src is 10-bit.
+func hevcProfile(setting, src string) (profile, pixFmt string) {
 	switch {
-	case e.H265Profile == "main":
+	case setting == "main":
 		return "Main", "yuv420p"
-	case e.H265Profile == "main10":
+	case setting == "main10":
 		return "Main 10", "yuv420p10le"
 	case isTenBit(src):
 		return "Main 10", src
 	}
 	return "Main", src
+}
+
+// h264Profile is the profile and pixel format, as ffprobe names them for
+// h264, of a video re-encoded with the H.264 profile setting: always 8-bit
+// yuv420p, a 10-bit source too, as Constrained Baseline for baseline, Main
+// for main, and High for high and auto.
+func h264Profile(setting, _ string) (profile, pixFmt string) {
+	switch setting {
+	case "baseline":
+		return "Constrained Baseline", "yuv420p"
+	case "main":
+		return "Main", "yuv420p"
+	}
+	return "High", "yuv420p"
 }
 
 // isTenBit tells whether ffmpeg's pixel format pixFmt is 10-bit: its 10-bit
@@ -239,17 +271,18 @@ func isTenBit(pixFmt string) bool {
 	return strings.HasSuffix(pixFmt, "10le") || strings.HasSuffix(pixFmt, "10be") || strings.HasPrefix(pixFmt, "p010")
 }
 
-// reencodedTrack predicts the video track t after a re-encode with e. In a
-// bitrate mode, a track already at or below the target is copied unchanged,
-// so it fails when it is also taller than the max height, as a copy cannot be
-// scaled. A track of unknown bit rate (0) is never copied: it is re-encoded
-// at the target. estimated tells that t's bit rate is an estimate, which the
-// error then says.
-func (e encodeSettings) reencodedTrack(t Track, estimated bool) (Track, error) {
+// reencodedTrack predicts the video track t after a re-encode to codec c with
+// e. In a bitrate mode, a track already in codec c and at or below the target
+// is copied unchanged, so it fails when it is also taller than the max
+// height, as a copy cannot be scaled; a track in another codec is re-encoded
+// at the target whatever its bit rate. A track of unknown bit rate (0) is
+// never copied: it is re-encoded at the target. estimated tells that t's bit
+// rate is an estimate, which the error then says.
+func (e encodeSettings) reencodedTrack(c videoCodec, t Track, estimated bool) (Track, error) {
 	taller := e.MaxHeight > 0 && t.Height > e.MaxHeight
 	target, bitrateMode := e.targetKbps(t.Height)
 	switch {
-	case bitrateMode && t.BitRate > 0 && t.BitRate <= target*1000:
+	case bitrateMode && t.Codec == c.Name && t.BitRate > 0 && t.BitRate <= target*1000:
 		if taller {
 			rate := "bit rate"
 			if estimated {
@@ -263,10 +296,10 @@ func (e encodeSettings) reencodedTrack(t Track, estimated bool) (Track, error) {
 	case bitrateMode:
 		t.BitRate = target * 1000
 	default:
-		t.BitRate = int64(float64(t.BitRate) * qualityFactor(e.QualityLevel))
+		t.BitRate = int64(float64(t.BitRate) * qualityFactor(e.QualityLevel, c.MaxLevel))
 	}
-	t.Codec = "hevc"
-	t.Profile, t.PixelFormat = e.hevcProfile(t.PixelFormat)
+	t.Codec = c.Name
+	t.Profile, t.PixelFormat = c.Profile(e.Profile, t.PixelFormat)
 	if taller {
 		t.Width = int(math.Round(float64(t.Width)*float64(e.MaxHeight)/float64(t.Height)/2)) * 2
 		t.Height = e.MaxHeight
@@ -274,11 +307,12 @@ func (e encodeSettings) reencodedTrack(t Track, estimated bool) (Track, error) {
 	return t, nil
 }
 
-// reencoded predicts m after the Re-encode node with settings e: each video
-// track that is not a still picture becomes HEVC (reencodedTrack), one of
-// unknown bit rate first taking the estimate of unknownVideoRate; cover art
-// and the other tracks are kept. m is not changed.
-func (m Media) reencoded(e encodeSettings) (Media, error) {
+// reencoded predicts m after a Re-encode node to codec c with settings e:
+// each video track that is not a still picture is re-encoded to c or copied
+// (reencodedTrack), one of unknown bit rate first taking the estimate of
+// unknownVideoRate; cover art and the other tracks are kept. m is not
+// changed.
+func (m Media) reencoded(c videoCodec, e encodeSettings) (Media, error) {
 	estimate := m.unknownVideoRate()
 	m.Tracks = slices.Clone(m.Tracks)
 	for i, t := range m.Tracks {
@@ -289,7 +323,7 @@ func (m Media) reencoded(e encodeSettings) (Media, error) {
 		if estimated {
 			t.BitRate = estimate
 		}
-		r, err := e.reencodedTrack(t, estimated)
+		r, err := e.reencodedTrack(c, t, estimated)
 		if err != nil {
 			return Media{}, err
 		}

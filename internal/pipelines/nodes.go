@@ -286,10 +286,10 @@ func withPath(p string, err error) error {
 	return fmt.Errorf("%s: %w", p, err)
 }
 
-// encodeSettingsOf reads the encodeSettings of a Re-encode node's settings. A
-// number that is missing, as an optional max height or the bitrates of
-// another mode are, reads as 0.
-func encodeSettingsOf(settings map[string]any) encodeSettings {
+// encodeSettingsOf reads the encodeSettings of a Re-encode node's settings,
+// its profile from the setting named profile. A number that is missing, as an
+// optional max height or the bitrates of another mode are, reads as 0.
+func encodeSettingsOf(settings map[string]any, profile string) encodeSettings {
 	whole := func(k string) int64 {
 		f, _ := num(settings, k)
 		return int64(f)
@@ -302,7 +302,7 @@ func encodeSettingsOf(settings map[string]any) encodeSettings {
 		Bitrate:       whole("bitrate"),
 		QualityLevel:  int(whole("qualityLevel")),
 		MaxHeight:     int(whole("maxHeight")),
-		H265Profile:   str(settings, "h265Profile"),
+		Profile:       str(settings, profile),
 	}
 }
 
@@ -317,53 +317,90 @@ func wholeNumber(name, label string, lo, hi float64, def int, mode, help string)
 	}
 }
 
-// copiedHelp is the help of the bitrate settings: in a bitrate mode, a track
-// already at or below the target is copied (Media.reencoded).
-const copiedHelp = "A source already at or below this bitrate is copied, not re-encoded."
+// reencoder is what a Re-encode node type varies by codec: its id and label,
+// the codec it encodes to and that codec's name as users know it (H.265), the
+// software encoder (libx265), the default bitrates in kbps (by height: below
+// 720p, 720p–1079p, 1080p and up; fixed), the default quality level, and the
+// profile setting, a select read into encodeSettings.Profile.
+type reencoder struct {
+	id, label    string
+	codec        videoCodec
+	codecLabel   string
+	software     string
+	byHeight     [3]int
+	fixed        int
+	qualityLevel int
+	profile      fg.Setting
+}
 
-// reencode re-encodes the video track of its item, as encodeSettings and
-// Media.reencoded describe; a video it can neither copy nor scale is an item
-// error. It takes a file and outputs a video stream: its item keeps only the
-// video tracks, cover art included, for a Container node to put into a file.
-// Its settings shape only the video. A non-empty tag is added to the item's
-// name tags. The encoder comes first, so the editor shows it in the node's
-// title.
-func reencode() NodeType {
+// reencodeH265 is the Re-encode H.265 node; its id predates the other codecs.
+func reencodeH265() reencoder {
+	return reencoder{
+		id: "mock.reencode", label: "Re-encode H.265", codec: codecHEVC, codecLabel: "H.265", software: "libx265",
+		byHeight: [3]int{1500, 1900, 2200}, fixed: 2000, qualityLevel: 28,
+		profile: fg.Setting{Name: "h265Profile", Label: "H.265 profile", Kind: fg.KindSelect,
+			Options:      []string{"auto", "main", "main10"},
+			OptionLabels: map[string]string{"auto": "Auto", "main": "Main (8-bit)", "main10": "Main 10 (10-bit)"},
+			Default:      "auto"},
+	}
+}
+
+// reencodeH264 is the Re-encode H.264 node: 8-bit only, as h264_vaapi
+// cannot encode 10-bit and High 10 plays on almost no hardware decoder.
+func reencodeH264() reencoder {
+	return reencoder{
+		id: "mock.reencode_h264", label: "Re-encode H.264", codec: codecH264, codecLabel: "H.264", software: "libx264",
+		byHeight: [3]int{2200, 2800, 3300}, fixed: 3000, qualityLevel: 23,
+		profile: fg.Setting{Name: "h264Profile", Label: "H.264 profile", Kind: fg.KindSelect,
+			Options: []string{"auto", "baseline", "main", "high"},
+			OptionLabels: map[string]string{"auto": "Auto", "baseline": "Baseline (8-bit)", "main": "Main (8-bit)",
+				"high": "High (8-bit)"},
+			Default: "auto"},
+	}
+}
+
+// reencode re-encodes the video track of its item to r's codec, as
+// encodeSettings and Media.reencoded describe; a video it can neither copy
+// nor scale is an item error. It takes a file and outputs a video stream: its
+// item keeps only the video tracks, cover art included, for a Container node
+// to put into a file. Its settings shape only the video. A non-empty tag is
+// added to the item's name tags. The encoder comes first, so the editor shows
+// it in the node's title.
+func reencode(r reencoder) NodeType {
 	maxHeightMin, maxHeightMax := 144.0, 4320.0
+	// copied is the help of the bitrate settings: in a bitrate mode, a track
+	// of r's codec already at or below the target is copied (Media.reencoded).
+	copied := "An " + r.codecLabel + " source already at or below this bitrate is copied, not re-encoded."
 	return NodeType{
-		ID: "mock.reencode", Label: "Re-encode", Category: "Video", Role: fg.RoleTransform,
+		ID: r.id, Label: r.label, Category: "Video", Role: fg.RoleTransform,
 		Inputs:  []fg.Port{fileIn},
 		Outputs: []fg.Port{{Name: "out", Label: "Video", Type: streamVideo, Stream: true}},
 		Settings: []fg.Setting{
 			{Name: "encoder", Label: "Encoder", Kind: fg.KindSelect, Options: []string{"software", "vaapi", "nvenc"},
-				OptionLabels: map[string]string{"software": "Software (libx265)", "vaapi": "VAAPI", "nvenc": "NVENC"},
+				OptionLabels: map[string]string{"software": "Software (" + r.software + ")", "vaapi": "VAAPI", "nvenc": "NVENC"},
 				Default:      "vaapi"},
-			{Name: "codec", Label: "Codec", Kind: fg.KindSelect, Options: []string{"h265"},
-				OptionLabels: map[string]string{"h265": "H.265"}, Default: "h265"},
 			{Name: "qualityMode", Label: "Quality mode", Kind: fg.KindSelect,
 				Options: []string{modeBitrateByHeight, modeFixedBitrate, modeQualityLevel},
 				OptionLabels: map[string]string{modeBitrateByHeight: "Bitrate by height", modeFixedBitrate: "Fixed bitrate",
 					modeQualityLevel: "Quality level"},
 				Default: modeBitrateByHeight},
-			wholeNumber("bitrateSmall", "Bitrate below 720p (kbps)", 1, 1_000_000, 1500, modeBitrateByHeight, copiedHelp),
-			wholeNumber("bitrateMedium", "Bitrate 720p–1079p (kbps)", 1, 1_000_000, 1900, modeBitrateByHeight, copiedHelp),
-			wholeNumber("bitrateHigh", "Bitrate 1080p and up (kbps)", 1, 1_000_000, 2200, modeBitrateByHeight, copiedHelp),
-			wholeNumber("bitrate", "Bitrate (kbps)", 1, 1_000_000, 2000, modeFixedBitrate, copiedHelp),
-			wholeNumber("qualityLevel", "Quality level", 0, 51, 28, modeQualityLevel,
-				"CRF/QP, 0–51. Lower is better quality and bigger files."),
+			wholeNumber("bitrateSmall", "Bitrate below 720p (kbps)", 1, 1_000_000, r.byHeight[0], modeBitrateByHeight, copied),
+			wholeNumber("bitrateMedium", "Bitrate 720p–1079p (kbps)", 1, 1_000_000, r.byHeight[1], modeBitrateByHeight, copied),
+			wholeNumber("bitrateHigh", "Bitrate 1080p and up (kbps)", 1, 1_000_000, r.byHeight[2], modeBitrateByHeight, copied),
+			wholeNumber("bitrate", "Bitrate (kbps)", 1, 1_000_000, r.fixed, modeFixedBitrate, copied),
+			wholeNumber("qualityLevel", "Quality level", 0, float64(r.codec.MaxLevel), r.qualityLevel, modeQualityLevel,
+				fmt.Sprintf("CRF/QP, 0–%d. Lower is better quality and bigger files.", r.codec.MaxLevel)),
 			{Name: "maxHeight", Label: "Max height (px)", Kind: fg.KindNumber, Min: &maxHeightMin, Max: &maxHeightMax, Integer: true,
 				Help: "Taller sources are downscaled (in a bitrate mode, a source that would be copied fails instead); " +
 					"empty keeps the source size."},
-			{Name: "h265Profile", Label: "H.265 profile", Kind: fg.KindSelect, Options: []string{"auto", "main", "main10"},
-				OptionLabels: map[string]string{"auto": "Auto", "main": "Main (8-bit)", "main10": "Main 10 (10-bit)"},
-				Default:      "auto"},
+			r.profile,
 			{Name: "tag", Label: "Tag", Kind: fg.KindText, Default: ""},
 		},
 		Process: func(_ context.Context, nc fg.NodeContext, v video) (video, string, error) {
 			if tag := str(nc.Settings, "tag"); tag != "" {
 				v.Tags = append(slices.Clone(v.Tags), tag)
 			}
-			m, err := v.Media.reencoded(encodeSettingsOf(nc.Settings))
+			m, err := v.Media.reencoded(r.codec, encodeSettingsOf(nc.Settings, r.profile.Name))
 			if err != nil {
 				return v, "", err
 			}
@@ -471,7 +508,7 @@ func saveFolder(env *execEnv) NodeType {
 func catalogue(env *execEnv) []NodeType {
 	return []NodeType{
 		fg.PropertyNodeType[video](PropertyType, "Property", fg.Text),
-		loadFolder(env), reencode(), container(), saveFolder(env),
+		loadFolder(env), reencode(reencodeH265()), reencode(reencodeH264()), container(), saveFolder(env),
 	}
 }
 

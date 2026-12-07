@@ -279,10 +279,11 @@ describe('Pipeline editor', () => {
         ])
         expect(groups[0]!.text()).toContain('Property')
         expect(groups[1]!.text()).toContain('Load videos from folder')
-        expect(groups[2]!.text()).toContain('Re-encode')
+        expect(groups[2]!.text()).toContain('Re-encode H.265')
+        expect(groups[2]!.text()).toContain('Re-encode H.264')
         expect(groups[2]!.text()).toContain('Container')
         expect(groups[3]!.text()).toContain('Save to folder')
-        expect(w.findAll('[data-test^="palette-item-"]')).toHaveLength(5)
+        expect(w.findAll('[data-test^="palette-item-"]')).toHaveLength(6)
     })
 
     it('loads the pipeline into the header and the canvas', async () => {
@@ -292,7 +293,7 @@ describe('Pipeline editor', () => {
         expect(infoButton().textContent?.trim()).toBe('Example')
         expect(infoButton().getAttribute('title')).toBe('Four outputs')
         expect(w.findAll('[data-node]')).toHaveLength(9)
-        expect(w.find('[data-node="high"]').text()).toContain('Re-encode · VAAPI')
+        expect(w.find('[data-node="high"]').text()).toContain('Re-encode H.265 · VAAPI')
         expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
 
         // the dialog it opens starts from the loaded name and description
@@ -517,7 +518,6 @@ describe('Pipeline editor', () => {
         const graph = vi.mocked(api.updatePipeline).mock.calls[0]![1].graph!
         expect(graph.nodes.find((n) => n.id === 'high')!.settings).toEqual({
             encoder: 'vaapi',
-            codec: 'h265',
             qualityMode: 'fixed_bitrate',
             bitrate: 5000,
             h265Profile: 'auto',

@@ -986,8 +986,8 @@ func TestPipelineContractDetails(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil {
 		t.Fatal(err)
 	}
-	if len(cat.Items) != 5 {
-		t.Errorf("catalogue: got %d node types, want 5", len(cat.Items))
+	if len(cat.Items) != 6 {
+		t.Errorf("catalogue: got %d node types, want 6", len(cat.Items))
 	}
 }
 
@@ -1387,10 +1387,12 @@ func TestNodeTypesOptionalInput(t *testing.T) {
 }
 
 // TestNodeTypesSettingRules checks the catalogue sends a setting's range,
-// whole-number flag, show-when rule, option labels and help: Re-encode's
+// whole-number flag, show-when rule, option labels and help: Re-encode H.265's
 // bitrateSmall has all but labels, its maxHeight no default and no show-when,
 // its encoder and h265Profile labels and no help, as has Container's
-// container. Settings are keyed by node type and name.
+// container; Re-encode H.264's have its own defaults, encoder, profile and
+// codec in the copy help, and neither has a codec setting. Settings are keyed
+// by node type and name.
 func TestNodeTypesSettingRules(t *testing.T) {
 	doc := loadSpec(t)
 	r := newTestRouter(t, newDeps(t), false)
@@ -1422,7 +1424,7 @@ func TestNodeTypesSettingRules(t *testing.T) {
 	}
 	want := map[string]string{
 		"mock.reencode/bitrateSmall": `{"name":"bitrateSmall","label":"Bitrate below 720p (kbps)","kind":"number",` +
-			`"help":"A source already at or below this bitrate is copied, not re-encoded.","default":1500,` +
+			`"help":"An H.265 source already at or below this bitrate is copied, not re-encoded.","default":1500,` +
 			`"required":true,"min":1,"max":1000000,"integer":true,"showWhen":{"setting":"qualityMode","values":["bitrate_by_height"]}}`,
 		"mock.reencode/maxHeight": `{"name":"maxHeight","label":"Max height (px)","kind":"number",` +
 			`"help":"Taller sources are downscaled (in a bitrate mode, a source that would be copied fails instead); ` +
@@ -1431,6 +1433,19 @@ func TestNodeTypesSettingRules(t *testing.T) {
 			`"optionLabels":{"nvenc":"NVENC","software":"Software (libx265)","vaapi":"VAAPI"},"default":"vaapi","required":false}`,
 		"mock.reencode/h265Profile": `{"name":"h265Profile","label":"H.265 profile","kind":"select","options":["auto","main","main10"],` +
 			`"optionLabels":{"auto":"Auto","main":"Main (8-bit)","main10":"Main 10 (10-bit)"},"default":"auto","required":false}`,
+		"mock.reencode_h264/bitrateSmall": `{"name":"bitrateSmall","label":"Bitrate below 720p (kbps)","kind":"number",` +
+			`"help":"An H.264 source already at or below this bitrate is copied, not re-encoded.","default":2200,` +
+			`"required":true,"min":1,"max":1000000,"integer":true,"showWhen":{"setting":"qualityMode","values":["bitrate_by_height"]}}`,
+		"mock.reencode_h264/qualityLevel": `{"name":"qualityLevel","label":"Quality level","kind":"number",` +
+			`"help":"CRF/QP, 0–51. Lower is better quality and bigger files.","default":23,` +
+			`"required":true,"min":0,"max":51,"integer":true,"showWhen":{"setting":"qualityMode","values":["quality_level"]}}`,
+		"mock.reencode_h264/encoder": `{"name":"encoder","label":"Encoder","kind":"select","options":["software","vaapi","nvenc"],` +
+			`"optionLabels":{"nvenc":"NVENC","software":"Software (libx264)","vaapi":"VAAPI"},"default":"vaapi","required":false}`,
+		"mock.reencode_h264/h264Profile": `{"name":"h264Profile","label":"H.264 profile","kind":"select",` +
+			`"options":["auto","baseline","main","high"],"optionLabels":{"auto":"Auto","baseline":"Baseline (8-bit)",` +
+			`"high":"High (8-bit)","main":"Main (8-bit)"},"default":"auto","required":false}`,
+		"mock.reencode/codec":      "",
+		"mock.reencode_h264/codec": "",
 		"mock.container/container": `{"name":"container","label":"Container","kind":"select","options":["mp4","mkv"],` +
 			`"optionLabels":{"mkv":"MKV","mp4":"MP4"},"default":"mp4","required":false}`,
 	}

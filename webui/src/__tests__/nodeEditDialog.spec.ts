@@ -158,15 +158,14 @@ describe('NodeEditDialog', () => {
             })
         }
 
-        it('Apply on an old Re-encode node stores the defaults and its tag, without quality', async () => {
-            const w = mountReencode({ quality: 'high', tag: 'hq' })
+        it('Apply on an old Re-encode node stores the defaults and its tag, without quality or codec', async () => {
+            const w = mountReencode({ quality: 'high', codec: 'h265', tag: 'hq' })
             await flushPromises()
             apply()
             expect(w.emitted('apply')).toEqual([
                 [
                     {
                         encoder: 'vaapi',
-                        codec: 'h265',
                         qualityMode: 'bitrate_by_height',
                         bitrateSmall: 1500,
                         bitrateMedium: 1900,

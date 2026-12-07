@@ -60,9 +60,6 @@ function wholeNumber(
     }
 }
 
-/** Re-encode's copiedHelp in internal/pipelines/nodes.go. */
-const copiedHelp = 'A source already at or below this bitrate is copied, not re-encoded.'
-
 /** A stream port named name of the type of the same name: internal/pipelines/nodes.go. */
 function stream(name: string, label: string, over: Partial<NodePort> = {}): NodePort {
     return { name, label, type: name, stream: true, error: false, repeat: false, ...over }
@@ -72,6 +69,117 @@ const fileIn = { ...stream('file', 'In'), name: 'in' }
 const fileOut = { ...stream('file', 'Out'), name: 'out' }
 /** Re-encode's output: a video stream, which only a Container takes. */
 const videoOut = { ...stream('video', 'Video'), name: 'out' }
+
+/** What a Re-encode node type varies by codec: reencoder in internal/pipelines/nodes.go. */
+interface Reencoder {
+    id: string
+    label: string
+    codec: string
+    software: string
+    byHeight: [number, number, number]
+    fixed: number
+    qualityLevel: number
+    profile: NodeSetting
+}
+
+/** A Re-encode node type: reencode in internal/pipelines/nodes.go. */
+function reencode(r: Reencoder): NodeType {
+    const copied = `An ${r.codec} source already at or below this bitrate is copied, not re-encoded.`
+    const [small, medium, high] = r.byHeight
+    return {
+        id: r.id,
+        label: r.label,
+        category: 'Video',
+        role: 'transform',
+        inputs: [fileIn],
+        outputs: [videoOut],
+        settings: [
+            {
+                name: 'encoder',
+                label: 'Encoder',
+                kind: 'select',
+                options: ['software', 'vaapi', 'nvenc'],
+                optionLabels: {
+                    software: `Software (${r.software})`,
+                    vaapi: 'VAAPI',
+                    nvenc: 'NVENC'
+                },
+                default: 'vaapi',
+                required: false
+            },
+            {
+                name: 'qualityMode',
+                label: 'Quality mode',
+                kind: 'select',
+                options: ['bitrate_by_height', 'fixed_bitrate', 'quality_level'],
+                optionLabels: {
+                    bitrate_by_height: 'Bitrate by height',
+                    fixed_bitrate: 'Fixed bitrate',
+                    quality_level: 'Quality level'
+                },
+                default: 'bitrate_by_height',
+                required: false
+            },
+            wholeNumber(
+                'bitrateSmall',
+                'Bitrate below 720p (kbps)',
+                1,
+                1_000_000,
+                small,
+                'bitrate_by_height',
+                copied
+            ),
+            wholeNumber(
+                'bitrateMedium',
+                'Bitrate 720p–1079p (kbps)',
+                1,
+                1_000_000,
+                medium,
+                'bitrate_by_height',
+                copied
+            ),
+            wholeNumber(
+                'bitrateHigh',
+                'Bitrate 1080p and up (kbps)',
+                1,
+                1_000_000,
+                high,
+                'bitrate_by_height',
+                copied
+            ),
+            wholeNumber(
+                'bitrate',
+                'Bitrate (kbps)',
+                1,
+                1_000_000,
+                r.fixed,
+                'fixed_bitrate',
+                copied
+            ),
+            wholeNumber(
+                'qualityLevel',
+                'Quality level',
+                0,
+                51,
+                r.qualityLevel,
+                'quality_level',
+                'CRF/QP, 0–51. Lower is better quality and bigger files.'
+            ),
+            {
+                name: 'maxHeight',
+                label: 'Max height (px)',
+                kind: 'number',
+                required: false,
+                min: 144,
+                max: 4320,
+                integer: true,
+                help: 'Taller sources are downscaled (in a bitrate mode, a source that would be copied fails instead); empty keeps the source size.'
+            },
+            r.profile,
+            { name: 'tag', label: 'Tag', kind: 'text', default: '', required: false }
+        ]
+    }
+}
 
 /** The server's catalogue (GET /pipeline-node-types), in the server's order. */
 export const nodeTypes: NodeType[] = [
@@ -129,112 +237,47 @@ export const nodeTypes: NodeType[] = [
             }
         ]
     },
-    {
+    reencode({
         id: 'mock.reencode',
-        label: 'Re-encode',
-        category: 'Video',
-        role: 'transform',
-        inputs: [fileIn],
-        outputs: [videoOut],
-        settings: [
-            {
-                name: 'encoder',
-                label: 'Encoder',
-                kind: 'select',
-                options: ['software', 'vaapi', 'nvenc'],
-                optionLabels: { software: 'Software (libx265)', vaapi: 'VAAPI', nvenc: 'NVENC' },
-                default: 'vaapi',
-                required: false
+        label: 'Re-encode H.265',
+        codec: 'H.265',
+        software: 'libx265',
+        byHeight: [1500, 1900, 2200],
+        fixed: 2000,
+        qualityLevel: 28,
+        profile: {
+            name: 'h265Profile',
+            label: 'H.265 profile',
+            kind: 'select',
+            options: ['auto', 'main', 'main10'],
+            optionLabels: { auto: 'Auto', main: 'Main (8-bit)', main10: 'Main 10 (10-bit)' },
+            default: 'auto',
+            required: false
+        }
+    }),
+    reencode({
+        id: 'mock.reencode_h264',
+        label: 'Re-encode H.264',
+        codec: 'H.264',
+        software: 'libx264',
+        byHeight: [2200, 2800, 3300],
+        fixed: 3000,
+        qualityLevel: 23,
+        profile: {
+            name: 'h264Profile',
+            label: 'H.264 profile',
+            kind: 'select',
+            options: ['auto', 'baseline', 'main', 'high'],
+            optionLabels: {
+                auto: 'Auto',
+                baseline: 'Baseline (8-bit)',
+                main: 'Main (8-bit)',
+                high: 'High (8-bit)'
             },
-            {
-                name: 'codec',
-                label: 'Codec',
-                kind: 'select',
-                options: ['h265'],
-                optionLabels: { h265: 'H.265' },
-                default: 'h265',
-                required: false
-            },
-            {
-                name: 'qualityMode',
-                label: 'Quality mode',
-                kind: 'select',
-                options: ['bitrate_by_height', 'fixed_bitrate', 'quality_level'],
-                optionLabels: {
-                    bitrate_by_height: 'Bitrate by height',
-                    fixed_bitrate: 'Fixed bitrate',
-                    quality_level: 'Quality level'
-                },
-                default: 'bitrate_by_height',
-                required: false
-            },
-            wholeNumber(
-                'bitrateSmall',
-                'Bitrate below 720p (kbps)',
-                1,
-                1_000_000,
-                1500,
-                'bitrate_by_height',
-                copiedHelp
-            ),
-            wholeNumber(
-                'bitrateMedium',
-                'Bitrate 720p–1079p (kbps)',
-                1,
-                1_000_000,
-                1900,
-                'bitrate_by_height',
-                copiedHelp
-            ),
-            wholeNumber(
-                'bitrateHigh',
-                'Bitrate 1080p and up (kbps)',
-                1,
-                1_000_000,
-                2200,
-                'bitrate_by_height',
-                copiedHelp
-            ),
-            wholeNumber(
-                'bitrate',
-                'Bitrate (kbps)',
-                1,
-                1_000_000,
-                2000,
-                'fixed_bitrate',
-                copiedHelp
-            ),
-            wholeNumber(
-                'qualityLevel',
-                'Quality level',
-                0,
-                51,
-                28,
-                'quality_level',
-                'CRF/QP, 0–51. Lower is better quality and bigger files.'
-            ),
-            {
-                name: 'maxHeight',
-                label: 'Max height (px)',
-                kind: 'number',
-                required: false,
-                min: 144,
-                max: 4320,
-                integer: true,
-                help: 'Taller sources are downscaled (in a bitrate mode, a source that would be copied fails instead); empty keeps the source size.'
-            },
-            {
-                name: 'h265Profile',
-                label: 'H.265 profile',
-                kind: 'select',
-                options: ['auto', 'main', 'main10'],
-                optionLabels: { auto: 'Auto', main: 'Main (8-bit)', main10: 'Main 10 (10-bit)' },
-                default: 'auto',
-                required: false
-            },
-            { name: 'tag', label: 'Tag', kind: 'text', default: '', required: false }
-        ]
-    },
+            default: 'auto',
+            required: false
+        }
+    }),
     {
         id: 'mock.container',
         label: 'Container',
@@ -351,7 +394,6 @@ function edge(id: string, from: string, fromPort: string, to: string, toPort: st
 function reencodeSettings(bitrate: number, tag: string): Record<string, unknown> {
     return {
         encoder: 'vaapi',
-        codec: 'h265',
         qualityMode: 'fixed_bitrate',
         bitrate,
         h265Profile: 'auto',
