@@ -523,3 +523,48 @@ func TestListSettingsArePerCall(t *testing.T) {
 		t.Fatalf("default = %v, stored = %v", def, stored)
 	}
 }
+
+func TestInactiveSettingsLeftOutOfContext(t *testing.T) {
+	var seen map[string]any
+	reg, err := NewRegistry(
+		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")},
+			Emit: func(context.Context, NodeContext) ([]Emitted[thing], error) {
+				return []Emitted[thing]{{Item: thing{Name: "a"}}}, nil
+			}},
+		NodeType[thing]{ID: "rules", Role: RoleTransform, Inputs: []Port{stream("x", "x")}, Outputs: []Port{stream("x", "x")},
+			Settings: ruleSettings(true),
+			Process: func(_ context.Context, nc NodeContext, it thing) (thing, string, error) {
+				seen = maps.Clone(nc.Settings)
+				return it, "", nil
+			}},
+		NodeType[thing]{ID: "sink", Role: RoleSink, Inputs: []Port{stream("x", "x")},
+			Consume: func(context.Context, NodeContext, thing) error { return nil }},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name     string
+		settings map[string]any
+		want     map[string]any
+	}{
+		{"inactive", map[string]any{"mode": "y", "n": 7}, map[string]any{"mode": "y"}},
+		{"active", map[string]any{"mode": "x", "n": 7}, map[string]any{"mode": "x", "n": 7}},
+		{"active by the controller's default", map[string]any{"n": 7}, map[string]any{"mode": "x", "n": 7}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			seen = nil
+			g := Graph{
+				Nodes: []Node{n("src", "src"), nodeWith("r", "rules", tc.settings, nil), n("sink", "sink")},
+				Edges: []Edge{sw("e1", "src", "r"), sw("e2", "r", "sink")},
+			}
+			if _, err := reg.Run(context.Background(), g, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(seen, tc.want) {
+				t.Fatalf("settings = %v, want %v", seen, tc.want)
+			}
+		})
+	}
+}

@@ -207,12 +207,16 @@ func (rn *runner[T]) setInput(i int, port string, v any) {
 	}
 }
 
-// baseContext returns node i's context with defaults applied and inline
-// values set; wired property values are added by the caller.
+// baseContext returns node i's context with defaults applied, inactive
+// settings left out and inline values set; wired property values are added by
+// the caller.
 func (rn *runner[T]) baseContext(i int) NodeContext {
 	n := rn.g.Nodes[i]
 	nc := NodeContext{NodeID: n.ID, Settings: map[string]any{}, Values: map[string]any{}}
 	for _, s := range rn.types[i].Settings {
+		if !SettingActive(rn.types[i], n.Settings, s) {
+			continue
+		}
 		if v := n.Settings[s.Name]; v != nil {
 			nc.Settings[s.Name] = v
 		} else if s.Default != nil {

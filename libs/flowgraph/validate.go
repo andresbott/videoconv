@@ -2,6 +2,7 @@ package flowgraph
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 )
@@ -123,6 +124,9 @@ func (v *validator[T]) checkNodes() {
 			if v.wiredOptional(i, s.Name) {
 				continue // the wire replaces the setting
 			}
+			if !SettingActive(v.types[i], n.Settings, s) {
+				continue // an inactive setting is not required and not checked
+			}
 			v.checkSetting(i, s)
 		}
 		v.checkPropertyOptions(i)
@@ -206,9 +210,11 @@ func checkSettingValue(s Setting, val any) error {
 			return fmt.Errorf("expected true or false, got %T", val)
 		}
 	case KindNumber:
-		if !isNumber(val) {
+		f, ok := toFloat(val)
+		if !ok {
 			return fmt.Errorf("expected a number, got %T", val)
 		}
+		return checkNumber(s, f)
 	case KindSelect:
 		str, ok := val.(string)
 		if !ok || !slices.Contains(s.Options, str) {
@@ -226,12 +232,56 @@ func checkSettingValue(s Setting, val any) error {
 	return nil
 }
 
-func isNumber(val any) bool {
-	switch val.(type) {
-	case float64, float32, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-		return true
+// checkNumber returns why f breaks s's range or whole-number rule, or nil.
+func checkNumber(s Setting, f float64) error {
+	switch {
+	case s.Min != nil && s.Max != nil && (f < *s.Min || f > *s.Max):
+		return fmt.Errorf("must be between %v and %v, got %v", *s.Min, *s.Max, f)
+	case s.Min != nil && f < *s.Min:
+		return fmt.Errorf("must be at least %v, got %v", *s.Min, f)
+	case s.Max != nil && f > *s.Max:
+		return fmt.Errorf("must be at most %v, got %v", *s.Max, f)
+	case s.Integer && f != math.Trunc(f):
+		return fmt.Errorf("must be a whole number, got %v", f)
 	}
-	return false
+	return nil
+}
+
+func isNumber(val any) bool {
+	_, ok := toFloat(val)
+	return ok
+}
+
+// toFloat returns val as a float64 when it is a float64 (as JSON decodes a
+// number) or any other Go number type (as a Go default holds one).
+func toFloat(val any) (float64, bool) {
+	switch x := val.(type) {
+	case float64:
+		return x, true
+	case float32:
+		return float64(x), true
+	case int:
+		return float64(x), true
+	case int8:
+		return float64(x), true
+	case int16:
+		return float64(x), true
+	case int32:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	case uint:
+		return float64(x), true
+	case uint8:
+		return float64(x), true
+	case uint16:
+		return float64(x), true
+	case uint32:
+		return float64(x), true
+	case uint64:
+		return float64(x), true
+	}
+	return 0, false
 }
 
 // textItems returns the strings of val when it is a []string or a []any

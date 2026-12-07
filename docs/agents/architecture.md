@@ -119,6 +119,16 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   kind holds its type. Wiring is an exact type match. Load folder's `extensions` is the first one: a wired `list`
   property picks the extensions of a run or preview, normalized by `listVideos`. Old graphs, with no such wire,
   keep their setting and stay valid.
+- **A setting may carry a range, a whole-number flag and a show-when rule** (2026-12-07, `flowgraph.Setting`):
+  `Min`, `Max` and `Integer` apply to a number setting, and a value that breaks them is a problem on the setting.
+  `ShowWhen` names a select setting of the same type and some of its options; the setting is active only while
+  that select's stored value, else its default, is one of them (`flowgraph.SettingActive`), and an invalid select
+  value makes its dependents inactive (the select's own problem says what is wrong). An inactive setting is not
+  required, not checked, left out of `NodeContext.Settings` by the runner, and hidden by the editor. The registry
+  refuses a broken rule: a range or whole-number flag on another kind, `Min` above `Max`, a default that breaks
+  them, or a show-when naming a missing setting, a non-select, the setting itself, a setting with a show-when of
+  its own, a value that is not an option, or a setting an optional input shadows (on either side). These are
+  generic, so every node type gets them with no code of its own.
 - **A node may have several stream outputs and error outputs** (2026-12-07, `flowgraph.Port.Error`): each item a
   node produces takes exactly one output, chosen by the node (`Process` returns the item, the output and an error;
   `Emit` returns one `flowgraph.Emitted` per item, plus an error for the whole source); the default output, taken

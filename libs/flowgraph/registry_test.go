@@ -268,3 +268,102 @@ func TestRegistryPropertyType(t *testing.T) {
 		}
 	}
 }
+
+func ptr(f float64) *float64 { return &f }
+
+// ruleSettings returns a select "mode" (x, y; default x) and a number "n"
+// (1 to 10, whole, default 5) shown only while mode is x; required sets n's
+// Required.
+func ruleSettings(required bool) []Setting {
+	return []Setting{
+		{Name: "mode", Kind: KindSelect, Options: []string{"x", "y"}, Default: "x"},
+		{Name: "n", Kind: KindNumber, Min: ptr(1), Max: ptr(10), Integer: true, Default: 5, Required: required,
+			ShowWhen: &ShowWhen{Setting: "mode", Values: []string{"x"}}},
+	}
+}
+
+func TestRegistryRejectsBadSettingRules(t *testing.T) {
+	sel := func(name string, opts ...string) Setting { return Setting{Name: name, Kind: KindSelect, Options: opts} }
+	when := func(setting string, values ...string) *ShowWhen { return &ShowWhen{Setting: setting, Values: values} }
+	cases := map[string]struct {
+		settings []Setting
+		inputs   []Port
+		want     string
+	}{
+		"min on text": {[]Setting{{Name: "a", Kind: KindText, Min: ptr(1)}}, nil, `setting "a"`},
+		"max on bool": {[]Setting{{Name: "a", Kind: KindBool, Max: ptr(1)}}, nil, `setting "a"`},
+		"integer on select": {[]Setting{{Name: "a", Kind: KindSelect, Options: []string{"x"}, Integer: true}}, nil,
+			`setting "a"`},
+		"min above max":        {[]Setting{{Name: "a", Kind: KindNumber, Min: ptr(5), Max: ptr(1)}}, nil, `setting "a"`},
+		"default out of range": {[]Setting{{Name: "a", Kind: KindNumber, Max: ptr(10), Default: 11}}, nil, `setting "a"`},
+		"default below min":    {[]Setting{{Name: "a", Kind: KindNumber, Min: ptr(1), Default: 0.5}}, nil, `setting "a"`},
+		"fractional default on integer": {[]Setting{{Name: "a", Kind: KindNumber, Integer: true, Default: 1.5}}, nil,
+			`setting "a"`},
+		"default not a number":     {[]Setting{{Name: "a", Kind: KindNumber, Default: "5"}}, nil, `setting "a"`},
+		"showWhen missing setting": {[]Setting{{Name: "a", Kind: KindText, ShowWhen: when("nope", "x")}}, nil, `setting "a"`},
+		"showWhen on non-select": {[]Setting{{Name: "m", Kind: KindText}, {Name: "a", Kind: KindText, ShowWhen: when("m", "x")}},
+			nil, `setting "a"`},
+		"showWhen on itself": {[]Setting{{Name: "a", Kind: KindSelect, Options: []string{"x"}, ShowWhen: when("a", "x")}},
+			nil, `setting "a"`},
+		"showWhen without values": {[]Setting{sel("m", "x"), {Name: "a", Kind: KindText, ShowWhen: when("m")}}, nil,
+			`setting "a"`},
+		"showWhen value not an option": {[]Setting{sel("m", "x"), {Name: "a", Kind: KindText, ShowWhen: when("m", "y")}},
+			nil, `setting "a"`},
+		"showWhen on a dependent setting": {[]Setting{sel("m", "x"), {Name: "b", Kind: KindSelect, Options: []string{"z"},
+			ShowWhen: when("m", "x")}, {Name: "a", Kind: KindText, ShowWhen: when("b", "z")}}, nil, `setting "a"`},
+		"showWhen on shadowed setting": {[]Setting{sel("m", "x"), {Name: "a", Kind: KindNumber, ShowWhen: when("m", "x")}},
+			[]Port{{Name: "a", Type: "number", Optional: true}}, `setting "a"`},
+		"showWhen on shadowed controller": {[]Setting{sel("m", "x"), {Name: "a", Kind: KindNumber, ShowWhen: when("m", "x")}},
+			[]Port{{Name: "m", Type: "text", Optional: true}}, `setting "a"`},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			typ := NodeType[items]{ID: "t", Role: RoleSink, Consume: consume,
+				Inputs: append([]Port{stream("x", "x")}, tc.inputs...), Settings: tc.settings}
+			_, err := NewRegistry(typ)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), `node type "t"`) {
+				t.Fatalf("err = %v, want it to name the type and contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRegistryAcceptsSettingRules(t *testing.T) {
+	typ := NodeType[items]{ID: "t", Role: RoleSink, Consume: consume, Inputs: []Port{stream("x", "x")},
+		Settings: append(ruleSettings(true), Setting{Name: "f", Kind: KindNumber, Min: ptr(0.5), Default: 0.5})}
+	if _, err := NewRegistry(typ); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSettingActive(t *testing.T) {
+	typ := NodeType[items]{Settings: ruleSettings(false)}
+	n := typ.Settings[1]
+	cases := map[string]struct {
+		settings map[string]any
+		want     bool
+	}{
+		"listed value":         {map[string]any{"mode": "x"}, true},
+		"other value":          {map[string]any{"mode": "y"}, false},
+		"controller default":   {nil, true},
+		"nil uses the default": {map[string]any{"mode": nil}, true},
+		"not an option":        {map[string]any{"mode": "zzz"}, false},
+		"not text":             {map[string]any{"mode": 1}, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := SettingActive(typ, tc.settings, n); got != tc.want {
+				t.Fatalf("active = %t, want %t", got, tc.want)
+			}
+		})
+	}
+	if !SettingActive(typ, map[string]any{"mode": "y"}, typ.Settings[0]) {
+		t.Fatal("a setting without ShowWhen is always active")
+	}
+	// The registry refuses a listed value that is not an option; checked here
+	// on an unregistered type, the value must still be an option.
+	n.ShowWhen = &ShowWhen{Setting: "mode", Values: []string{"x", "w"}}
+	if SettingActive(typ, map[string]any{"mode": "w"}, n) {
+		t.Fatal("a controller value that is not an option made the setting active")
+	}
+}

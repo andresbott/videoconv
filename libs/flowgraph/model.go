@@ -90,6 +90,26 @@ type Setting struct {
 	Options     []string // KindSelect and KindMultiSelect only
 	Default     any
 	Required    bool
+	// Min and Max bound a KindNumber value, both inclusive; nil is no bound.
+	Min, Max *float64
+	// Integer makes a KindNumber value a whole number.
+	Integer bool
+	// ShowWhen makes the setting depend on another one; nil is always active.
+	ShowWhen *ShowWhen
+}
+
+// ShowWhen makes a setting active only while the KindSelect setting named
+// Setting has one of Values: its stored value, else its default. A value that
+// is not one of that setting's Options makes the dependent setting inactive
+// (the controlling setting's own problem says what is wrong). An inactive
+// setting is not required, not checked and left out of NodeContext.Settings;
+// see SettingActive. The registry refuses a rule naming a missing setting, a
+// setting that is not a select, the setting itself, a setting that has a
+// ShowWhen of its own, or a value that is not an option, and a rule on or
+// over a setting an optional input shadows.
+type ShowWhen struct {
+	Setting string
+	Values  []string
 }
 
 // Role tells what a node type does in a graph.
@@ -109,7 +129,8 @@ const (
 type NodeContext struct {
 	NodeID string
 	// Settings has the defaults applied. A setting shadowed by a wired
-	// optional input holds the wired value instead.
+	// optional input holds the wired value instead. An inactive setting (see
+	// ShowWhen) is left out.
 	Settings map[string]any
 	// Values holds the resolved value inputs by port name.
 	Values map[string]any

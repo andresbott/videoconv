@@ -2,6 +2,7 @@ package flowgraph
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"strconv"
@@ -595,5 +596,116 @@ func TestWiredErrorOutputIsValid(t *testing.T) {
 	}
 	if ps := splitRegistry(t).Validate(g); ps != nil {
 		t.Fatalf("expected no problems, got %v", ps)
+	}
+}
+
+// rulesRegistry registers a source and a sink "rules" with ruleSettings.
+func rulesRegistry(t *testing.T, required bool) *Registry[items] {
+	t.Helper()
+	r, err := NewRegistry(srcType(),
+		NodeType[items]{ID: "rules", Role: RoleSink, Consume: consume, Inputs: []Port{stream("x", "x")},
+			Settings: ruleSettings(required)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// validateRules validates src -> rules with the given settings on the rules node.
+func validateRules(t *testing.T, required bool, settings map[string]any) []Problem {
+	t.Helper()
+	g := Graph{
+		Nodes: []Node{n("s", "src"), nodeWith("k", "rules", settings, nil)},
+		Edges: []Edge{e("e0", "s", "x", "k", "x")},
+	}
+	return rulesRegistry(t, required).Validate(g)
+}
+
+func TestSettingRangeAndInteger(t *testing.T) {
+	cases := []struct {
+		val  any
+		want string // "" for no problem
+	}{
+		{0, "between 1 and 10"},
+		{11, "between 1 and 10"},
+		{float64(0.5), "between 1 and 10"},
+		{2.5, "whole number"},
+		{3.0, ""},
+		{1, ""},
+		{10, ""},
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprint(tc.val), func(t *testing.T) {
+			ps := validateRules(t, false, map[string]any{"n": tc.val})
+			if tc.want == "" {
+				if ps != nil {
+					t.Fatalf("expected no problems, got %v", ps)
+				}
+				return
+			}
+			if len(ps) != 1 || ps[0].Pointer != "/nodes/1/settings/n" || !strings.Contains(ps[0].Msg, tc.want) {
+				t.Fatalf("problems = %v, want one on /nodes/1/settings/n containing %q", ps, tc.want)
+			}
+		})
+	}
+}
+
+func TestSettingOneBoundMessages(t *testing.T) {
+	r, err := NewRegistry(srcType(),
+		NodeType[items]{ID: "k", Role: RoleSink, Consume: consume, Inputs: []Port{stream("x", "x")},
+			Settings: []Setting{{Name: "lo", Kind: KindNumber, Min: ptr(1)}, {Name: "hi", Kind: KindNumber, Max: ptr(9)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Graph{
+		Nodes: []Node{n("s", "src"), nodeWith("k", "k", map[string]any{"lo": 0, "hi": 10}, nil)},
+		Edges: []Edge{e("e0", "s", "x", "k", "x")},
+	}
+	ps := r.Validate(g)
+	if len(ps) != 2 || !strings.Contains(ps[0].Msg, "at least 1") || !strings.Contains(ps[1].Msg, "at most 9") {
+		t.Fatalf("problems = %v", ps)
+	}
+}
+
+func TestSettingRangeAcceptsIntAndFloat(t *testing.T) {
+	for _, val := range []any{4, float64(4), int64(4), uint8(4), float32(4)} {
+		if ps := validateRules(t, true, map[string]any{"n": val}); ps != nil {
+			t.Fatalf("%T(4): expected no problems, got %v", val, ps)
+		}
+	}
+}
+
+func TestShowWhenInactiveSettingIsNotChecked(t *testing.T) {
+	for name, settings := range map[string]map[string]any{
+		"out of range": {"mode": "y", "n": 99},
+		"wrong type":   {"mode": "y", "n": "text"},
+		"absent":       {"mode": "y"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if ps := validateRules(t, true, settings); ps != nil {
+				t.Fatalf("expected no problems, got %v", ps)
+			}
+		})
+	}
+}
+
+func TestShowWhenActiveRequiredSettingIsChecked(t *testing.T) {
+	ps := validateRules(t, true, map[string]any{"mode": "x"})
+	if len(ps) != 1 || ps[0].Pointer != "/nodes/1/settings/n" || ps[0].Msg != `setting "n" is required` {
+		t.Fatalf("problems = %v", ps)
+	}
+}
+
+func TestShowWhenUsesControllerDefault(t *testing.T) {
+	ps := validateRules(t, true, nil)
+	if len(ps) != 1 || ps[0].Pointer != "/nodes/1/settings/n" || ps[0].Msg != `setting "n" is required` {
+		t.Fatalf("problems = %v", ps)
+	}
+}
+
+func TestShowWhenInvalidControllerHidesDependents(t *testing.T) {
+	ps := validateRules(t, true, map[string]any{"mode": "zzz", "n": 99})
+	if len(ps) != 1 || ps[0].Pointer != "/nodes/1/settings/mode" {
+		t.Fatalf("problems = %v, want exactly one on /nodes/1/settings/mode", ps)
 	}
 }

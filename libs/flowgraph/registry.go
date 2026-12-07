@@ -166,7 +166,105 @@ func checkType[T any](t NodeType[T]) error {
 	if err := checkErrorPorts(t); err != nil {
 		return err
 	}
-	return checkOptional(t)
+	if err := checkOptional(t); err != nil {
+		return err
+	}
+	return checkSettings(t)
+}
+
+// SettingActive reports whether the setting s of type t is active for a node
+// with the given stored settings: s has no ShowWhen, or the setting it names
+// holds one of its values (its stored value, else its default) and that value
+// is one of the controlling setting's options.
+func SettingActive[T any](t NodeType[T], settings map[string]any, s Setting) bool {
+	if s.ShowWhen == nil {
+		return true
+	}
+	i := slices.IndexFunc(t.Settings, func(c Setting) bool { return c.Name == s.ShowWhen.Setting })
+	if i < 0 {
+		return false
+	}
+	c := t.Settings[i]
+	val := settings[c.Name]
+	if val == nil {
+		val = c.Default
+	}
+	str, ok := val.(string)
+	return ok && slices.Contains(s.ShowWhen.Values, str) && slices.Contains(c.Options, str)
+}
+
+// checkSettings checks the rules of t's settings: range and whole-number
+// rules only on a number, with a default that keeps them, and a ShowWhen that
+// names a usable select setting. It runs after checkOptional.
+func checkSettings[T any](t NodeType[T]) error {
+	for _, s := range t.Settings {
+		if err := checkNumberRules(s); err != nil {
+			return fmt.Errorf("setting %q: %w", s.Name, err)
+		}
+		if err := checkShowWhen(t, s); err != nil {
+			return fmt.Errorf("setting %q: %w", s.Name, err)
+		}
+	}
+	return nil
+}
+
+func checkNumberRules(s Setting) error {
+	if s.Kind != KindNumber {
+		if s.Min != nil || s.Max != nil || s.Integer {
+			return fmt.Errorf("min, max and integer apply only to a number setting, not %s", s.Kind)
+		}
+		return nil
+	}
+	if s.Min != nil && s.Max != nil && *s.Min > *s.Max {
+		return fmt.Errorf("min %v is above max %v", *s.Min, *s.Max)
+	}
+	if s.Default == nil {
+		return nil
+	}
+	if err := checkSettingValue(s, s.Default); err != nil {
+		return fmt.Errorf("default: %w", err)
+	}
+	return nil
+}
+
+func checkShowWhen[T any](t NodeType[T], s Setting) error {
+	w := s.ShowWhen
+	if w == nil {
+		return nil
+	}
+	if shadowed(t, s.Name) {
+		return errors.New("an optional input shadows it, so it cannot have a show-when rule")
+	}
+	if w.Setting == s.Name {
+		return errors.New("show-when names the setting itself")
+	}
+	i := slices.IndexFunc(t.Settings, func(c Setting) bool { return c.Name == w.Setting })
+	if i < 0 {
+		return fmt.Errorf("show-when names %q, which is not a setting of the type", w.Setting)
+	}
+	c := t.Settings[i]
+	switch {
+	case c.Kind != KindSelect:
+		return fmt.Errorf("show-when names %q, a %s setting, not a select", c.Name, c.Kind)
+	case c.ShowWhen != nil:
+		return fmt.Errorf("show-when names %q, which has a show-when rule of its own", c.Name)
+	case shadowed(t, c.Name):
+		return fmt.Errorf("show-when names %q, which an optional input shadows", c.Name)
+	case len(w.Values) == 0:
+		return errors.New("show-when lists no value")
+	}
+	for _, v := range w.Values {
+		if !slices.Contains(c.Options, v) {
+			return fmt.Errorf("show-when value %q is not an option of %q", v, c.Name)
+		}
+	}
+	return nil
+}
+
+// shadowed reports whether t has an optional input named name.
+func shadowed[T any](t NodeType[T], name string) bool {
+	p, ok := findPort(t.Inputs, name)
+	return ok && p.Optional
 }
 
 func checkRole[T any](t NodeType[T]) error {
