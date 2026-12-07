@@ -416,6 +416,10 @@ func TestReencodedPrediction(t *testing.T) {
 		m.SizeBytes = int64(float64(f) * m.DurationSec / 8)
 		return m
 	}
+	// sizeOnly is unknown(4 000 kbps) with no file bit rate, as when ffprobe
+	// reports none: only its size and duration tell the rate.
+	sizeOnly := unknown(4_000_000, 0)
+	sizeOnly.BitRate = 0
 	tests := []struct {
 		name    string
 		in      Media
@@ -442,9 +446,11 @@ func TestReencodedPrediction(t *testing.T) {
 			codec: "hevc", rate: 1_900_000, w: 1280, h: 720, total: 1_900_000},
 		{name: "unknown video rate, estimate already small", in: unknown(2_000_000, 128_000), e: defaultEncodeSettings(),
 			codec: "h264", rate: 1_872_000, w: 1280, h: 720, total: 2_000_000},
-		{name: "unknown rates, no file rate", in: unknown(0, 0), e: withMax(defaultEncodeSettings(), 480),
+		{name: "unknown rates, no file rate or size", in: unknown(0, 0), e: withMax(defaultEncodeSettings(), 480),
 			codec: "hevc", rate: 1_900_000, w: 854, h: 480, total: 1_900_000},
 		{name: "quality level, unknown rate", in: unknown(4_000_000, 0), e: encodeSettings{Mode: modeQualityLevel, QualityLevel: 28},
+			codec: "hevc", rate: 2_000_000, w: 1280, h: 720, total: 2_000_000},
+		{name: "quality level, file rate from its size", in: sizeOnly, e: encodeSettings{Mode: modeQualityLevel, QualityLevel: 28},
 			codec: "hevc", rate: 2_000_000, w: 1280, h: 720, total: 2_000_000},
 	}
 	for _, tc := range tests {

@@ -270,8 +270,13 @@ func (m Media) reencoded(e encodeSettings) (Media, error) {
 // unknownVideoRate estimates the bit rate of each video track that is not a
 // still picture and has none (ffmpeg's mkv writes no BPS tags): the file's bit
 // rate less the known track rates, split evenly across those tracks, or 0 when
-// nothing is left. It is a prediction only; the probed media keep 0.
+// nothing is left. A file of unknown bit rate takes its size over its
+// duration. It is a prediction only; the probed media keep 0.
 func (m Media) unknownVideoRate() int64 {
+	file := m.BitRate
+	if file == 0 && m.SizeBytes > 0 && m.DurationSec > 0 {
+		file = int64(float64(m.SizeBytes) * 8 / m.DurationSec)
+	}
 	var known, unknown int64
 	for _, t := range m.Tracks {
 		switch {
@@ -281,10 +286,10 @@ func (m Media) unknownVideoRate() int64 {
 			unknown++
 		}
 	}
-	if unknown == 0 || m.BitRate <= known {
+	if unknown == 0 || file <= known {
 		return 0
 	}
-	return (m.BitRate - known) / unknown
+	return (file - known) / unknown
 }
 
 // subtitleCodec is the text subtitle codec each container takes.
