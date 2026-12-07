@@ -46,6 +46,8 @@ func (v ValueType) Accepts(val any) bool {
 
 // Port is an input or output socket of a node type. For a value port Type is
 // one of the ValueTypes; for a stream port it is defined by the consumer.
+// Name is unique among a type's inputs and among its outputs; an input and an
+// output may share one.
 type Port struct {
 	Name, Label, Type string
 	Stream            bool

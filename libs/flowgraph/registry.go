@@ -155,6 +155,9 @@ func checkType[T any](t NodeType[T]) error {
 	if t.ID == "" {
 		return errors.New("empty id")
 	}
+	if err := checkPortNames(t); err != nil {
+		return err
+	}
 	if err := checkRole(t); err != nil {
 		return err
 	}
@@ -171,6 +174,25 @@ func checkType[T any](t NodeType[T]) error {
 		return err
 	}
 	return checkSettings(t)
+}
+
+// checkPortNames refuses a name that two inputs of t share, or two outputs:
+// a port is found by its name. An input and an output may share a name, as an
+// edge names the side of each of its ends.
+func checkPortNames[T any](t NodeType[T]) error {
+	for _, side := range []struct {
+		what  string
+		ports []Port
+	}{{"input", t.Inputs}, {"output", t.Outputs}} {
+		seen := make(map[string]bool, len(side.ports))
+		for _, p := range side.ports {
+			if seen[p.Name] {
+				return fmt.Errorf("%s %q is repeated", side.what, p.Name)
+			}
+			seen[p.Name] = true
+		}
+	}
+	return nil
 }
 
 // SettingActive reports whether the setting s of type t is active for a node

@@ -71,6 +71,9 @@ func TestRegistryRejects(t *testing.T) {
 	for name, typ := range joinCases() {
 		cases[name] = []NodeType[items]{typ.typ}
 	}
+	for name, typ := range portNameCases() {
+		cases[name] = []NodeType[items]{typ.typ}
+	}
 	for name, types := range cases {
 		t.Run(name, func(t *testing.T) {
 			if _, err := NewRegistry(types...); err == nil {
@@ -112,6 +115,47 @@ func TestRegistryErrorPortMessages(t *testing.T) {
 				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// portNameCases returns node types that repeat a port name among their inputs
+// or among their outputs, with the text the registry's error must contain.
+func portNameCases() map[string]struct {
+	typ  NodeType[items]
+	want string
+} {
+	return map[string]struct {
+		typ  NodeType[items]
+		want string
+	}{
+		"two value inputs of one name": {NodeType[items]{ID: "a", Role: RoleSink, Consume: consume,
+			Inputs: []Port{stream("in", "x"), {Name: "v", Type: "text"}, {Name: "v", Type: "number"}}}, `input "v" is repeated`},
+		"a stream and a value input of one name": {NodeType[items]{ID: "a", Role: RoleSink, Consume: consume,
+			Inputs: []Port{stream("in", "x"), {Name: "in", Type: "text"}}}, `input "in" is repeated`},
+		"two stream outputs of one name": {NodeType[items]{ID: "a", Role: RoleTransform, Process: process,
+			Inputs: []Port{stream("in", "x")}, Outputs: []Port{stream("out", "x"), stream("out", "y")}}, `output "out" is repeated`},
+		"an output and an error output of one name": {NodeType[items]{ID: "a", Role: RoleSource, Emit: emit,
+			Outputs: []Port{stream("out", "x"), {Name: "out", Type: "x", Stream: true, Error: true}}}, `output "out" is repeated`},
+	}
+}
+
+func TestRegistryPortNameMessages(t *testing.T) {
+	for name, tc := range portNameCases() {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewRegistry(tc.typ)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// An input and an output may share a name: an edge names the side of each end.
+func TestRegistryAcceptsInputAndOutputOfOneName(t *testing.T) {
+	_, err := NewRegistry(NodeType[items]{ID: "t", Role: RoleTransform, Process: process,
+		Inputs: []Port{stream("x", "x")}, Outputs: []Port{stream("x", "x")}})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
