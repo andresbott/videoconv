@@ -29,10 +29,14 @@ function mountNode(typeId: string, wired: string[]) {
 // Vue Flow measures a node's handles when it mounts or resizes: a node whose
 // input handles change asks it to measure that node again.
 describe('a node re-measuring its handles', () => {
-    beforeEach(() => flow.updateNodeInternals.mockClear())
+    beforeEach(() => flow.updateNodeInternals.mockReset())
 
     it('asks Vue Flow to measure it again when a repeatable input gains an instance', async () => {
         const w = mountNode('mock.container', [])
+        // The input rows rendered when Vue Flow is asked: it measures the DOM,
+        // so the new handle must be there already (flush 'post').
+        const rows: number[] = []
+        flow.updateNodeInternals.mockImplementation(() => rows.push(w.findAll('.port.in').length))
         await flushPromises()
         expect(flow.updateNodeInternals).not.toHaveBeenCalled()
 
@@ -40,6 +44,7 @@ describe('a node re-measuring its handles', () => {
         await flushPromises()
         expect(flow.updateNodeInternals).toHaveBeenCalledOnce()
         expect(flow.updateNodeInternals).toHaveBeenCalledWith(['n1'])
+        expect(rows).toEqual([4])
     })
 
     it('leaves Vue Flow alone when its handles stay the same', async () => {
