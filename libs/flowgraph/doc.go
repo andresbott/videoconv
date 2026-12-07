@@ -9,7 +9,8 @@
 // the same name, which applies until a wire replaces it (see Port.Optional).
 // A number setting may carry a range and a whole-number flag, and any setting
 // may be shown only for some values of a select setting (see Setting and
-// ShowWhen).
+// ShowWhen). A stream port may take its type from a select setting of its
+// node, so the type follows the node's value (see Port.TypeFrom and PortType).
 // A node may have several stream outputs and sends each item down one of
 // them; an error output carries the items the node failed (see Port.Error).
 // A failed item on a wired error output continues there as a handled
