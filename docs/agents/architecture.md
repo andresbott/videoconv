@@ -177,7 +177,7 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   usual edge problem (`cannot connect video to audio`), and an invalid value is the select's own setting problem
   while the ports take the default. The runner needs nothing: it does not check types. The engine knows no type
   names; the catalogue's option values are the types (the Merge node's `type`). The Property node keeps its own
-  `type` setting rule (`propertyType`), resolved before this one.
+  `type` setting rule (`propertyType`): a property node's output uses that rule only, never this one.
 - **Load folder probes through `pipelines.Prober`** (2026-12-07): the interface is declared in `internal/pipelines`
   and returns the module's own `Media`; `FFProber` maps `libs/ffprobe`'s output onto it (`media.go`: which streams
   are tracks, what "has video" means), and `app/cmd` passes it in through `pipelines.Cfg.Prober`, so pipeline tests

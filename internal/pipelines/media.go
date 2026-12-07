@@ -163,7 +163,8 @@ func streamBitRate(s ffprobe.Stream) int64 {
 
 // hasVideo reports whether m has a video track that is not a still picture.
 func (m Media) hasVideo() bool {
-	return slices.ContainsFunc(m.Tracks, func(t Track) bool { return t.Kind == TrackVideo && !t.AttachedPic })
+	_, ok := m.mainVideo()
+	return ok
 }
 
 // recompute sets the bit rate and the size from the tracks and the duration.
@@ -382,7 +383,7 @@ func (m Media) fileRate() int64 {
 }
 
 // mainVideo returns m's first video track that is not a still picture, the
-// one Re-encode and the If node look at, and false when m has none.
+// one the If node measures, and false when m has none.
 func (m Media) mainVideo() (Track, bool) {
 	i := slices.IndexFunc(m.Tracks, func(t Track) bool { return t.Kind == TrackVideo && !t.AttachedPic })
 	if i < 0 {
@@ -395,7 +396,8 @@ func (m Media) mainVideo() (Track, bool) {
 // of the main video (mainVideo), its bit rate in kbps (else the estimate of
 // unknownVideoRate), or the file's bit rate in kbps (else its size over its
 // duration). Every measure needs a main video, so a file with no media (one
-// that failed the probe) fails; so does a bit rate that stays unknown.
+// that failed the probe) fails; so does a size or a bit rate that stays
+// unknown, as the If node never guesses which way a file goes.
 func (m Media) measure(what string) (float64, error) {
 	v, ok := m.mainVideo()
 	if !ok {
@@ -403,10 +405,15 @@ func (m Media) measure(what string) (float64, error) {
 	}
 	var bps int64
 	switch what {
-	case measureHeight:
-		return float64(v.Height), nil
-	case measureWidth:
-		return float64(v.Width), nil
+	case measureHeight, measureWidth:
+		px := v.Height
+		if what == measureWidth {
+			px = v.Width
+		}
+		if px <= 0 {
+			return 0, errors.New("size unknown, cannot test it")
+		}
+		return float64(px), nil
 	case measureVideoBitrate:
 		bps = v.BitRate
 		if bps == 0 {

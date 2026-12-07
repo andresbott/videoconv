@@ -58,7 +58,8 @@ func ifNode() NodeType {
 				Options: []string{measureVideoBitrate, measureFileBitrate, measureHeight, measureWidth},
 				OptionLabels: map[string]string{measureVideoBitrate: "Video bitrate (kbps)", measureFileBitrate: "File bitrate (kbps)",
 					measureHeight: "Height (px)", measureWidth: "Width (px)"},
-				Help: "Read from the first video track that is not cover art. An unknown bitrate is estimated from the file's."},
+				Help: "Height, width and video bitrate are read from the first video track that is not cover art; " +
+					"an unknown video bitrate is estimated from the file's. File bitrate is the whole file's."},
 			{Name: "operator", Label: "Operator", Kind: fg.KindSelect, Required: true, Default: opGreater,
 				Options: []string{opGreater, opAtLeast, opLess, opAtMost},
 				OptionLabels: map[string]string{opGreater: "greater than (>)", opAtLeast: "at least (≥)", opLess: "less than (<)",
@@ -95,7 +96,7 @@ func mergeNode() NodeType {
 			{Name: "type", Label: "Type", Kind: fg.KindSelect, Required: true, Default: streamVideo,
 				Options:      []string{streamVideo, streamAudio, streamSubtitle},
 				OptionLabels: map[string]string{streamVideo: "Video", streamAudio: "Audio", streamSubtitle: "Subtitle"},
-				Help:         "The type of stream it joins: wire the branches of an If into it, then it into one Container input."},
+				Help:         "The type of stream it merges: wire the branches of an If into it, then it into one Container input."},
 		},
 		Process: func(_ context.Context, _ fg.NodeContext, v video) (video, string, error) { return v, "", nil },
 	}

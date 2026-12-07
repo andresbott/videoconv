@@ -110,8 +110,9 @@ func TestIfFailsFileWithoutMedia(t *testing.T) {
 func TestIfUnwiredElseIsAProblem(t *testing.T) {
 	doc := ifDoc("/in", "files")
 	doc.Edges = slices.DeleteFunc(doc.Edges, func(e DocEdge) bool { return e.From.Port == "else" })
-	if !slices.ContainsFunc(problems(doc), func(p Problem) bool { return p.Pointer == "/graph/nodes/1" }) {
-		t.Errorf("problems = %v, want one on the If node", problems(doc))
+	want := Problem{Pointer: "/graph/nodes/1", Msg: `stream output "else" is not connected`}
+	if !slices.Contains(problems(doc), want) {
+		t.Errorf("problems = %v, want %v", problems(doc), want)
 	}
 }
 
@@ -130,6 +131,8 @@ func TestMediaMeasure(t *testing.T) {
 	}}
 	unknown := estimated
 	unknown.BitRate = 0
+	// unsized has a video track ffprobe could not size.
+	unsized := Media{Tracks: []Track{{Kind: TrackVideo, Codec: "hevc", BitRate: 8_000_000}}}
 	cases := []struct {
 		name    string
 		m       Media
@@ -147,6 +150,8 @@ func TestMediaMeasure(t *testing.T) {
 		{"unknown file bitrate", unknown, measureFileBitrate, 0, "bit rate unknown"},
 		{"file bitrate from size", Media{SizeBytes: 75_000_000, DurationSec: 60, Tracks: unknown.Tracks},
 			measureFileBitrate, 10_000, ""},
+		{"unknown height", unsized, measureHeight, 0, "size unknown"},
+		{"unknown width", unsized, measureWidth, 0, "size unknown"},
 	}
 	for _, ms := range measures {
 		cases = append(cases, struct {
