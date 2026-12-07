@@ -364,6 +364,7 @@ function pickFolder(path: string) {
                     v-if="f.port.type === 'number'"
                     :input-id="`input-${f.port.name}`"
                     :model-value="inputNum(f.port)"
+                    :use-grouping="false"
                     :input-props="{ 'data-test': `input-${f.port.name}` }"
                     fluid
                     @update:model-value="emit('input', f.port.name, $event ?? undefined)"

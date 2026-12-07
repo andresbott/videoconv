@@ -302,6 +302,16 @@ describe('NodeSettingsForm value inputs', () => {
         expect(w.emitted('input')).toEqual([['folder', '/new']])
     })
 
+    it('shows an unwired number input without thousands separators', () => {
+        const numberIn: NodeType = {
+            ...save,
+            inputs: [{ name: 'n', label: 'N', type: 'number', stream: false, error: false }]
+        }
+        const w = form({}, numberIn, { inputs: { n: 25000 }, wired: [] })
+        const input = w.find<HTMLInputElement>('#input-n')
+        expect(input.element.value).toBe('25000')
+    })
+
     it('has no field for a wired value input', () => {
         const w = form({}, save, { inputs: {}, wired: ['folder'] })
         expect(w.find('[data-test="input-folder"]').exists()).toBe(false)
