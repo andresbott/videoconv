@@ -59,6 +59,23 @@ type trackJSON struct {
 	SampleRate int     `json:"sampleRate,omitempty"`
 }
 
+// toTrackJSON stores the fields of t a preview shows; the others (flags,
+// profile, pixel format, channel layout) are for the nodes, not the preview.
+func toTrackJSON(t Track) trackJSON {
+	return trackJSON{
+		Index: t.Index, Kind: t.Kind, Codec: t.Codec, Language: t.Language, Title: t.Title, BitRate: t.BitRate,
+		Width: t.Width, Height: t.Height, FrameRate: t.FrameRate, Channels: t.Channels, SampleRate: t.SampleRate,
+	}
+}
+
+// track is the stored track read back.
+func (t trackJSON) track() Track {
+	return Track{
+		Index: t.Index, Kind: t.Kind, Codec: t.Codec, Language: t.Language, Title: t.Title, BitRate: t.BitRate,
+		Width: t.Width, Height: t.Height, FrameRate: t.FrameRate, Channels: t.Channels, SampleRate: t.SampleRate,
+	}
+}
+
 // itemErrorJSON is one failed item. A row stored before handled failures
 // existed has no "handled" key, which reads as false: it had none.
 type itemErrorJSON struct {
@@ -83,7 +100,7 @@ func filesJSON(fs []PreviewFile) []previewFileJSON {
 		m := f.Media
 		tracks := make([]trackJSON, len(m.Tracks))
 		for k, t := range m.Tracks {
-			tracks[k] = trackJSON(t) // same fields, the tags aside
+			tracks[k] = toTrackJSON(t)
 		}
 		out[i] = previewFileJSON{Path: f.Path, Source: f.Source, Media: mediaJSON{
 			Container: m.Container, DurationSeconds: m.DurationSec, SizeBytes: m.SizeBytes, BitRate: m.BitRate,
@@ -99,7 +116,7 @@ func filesFromJSON(fs []previewFileJSON) []PreviewFile {
 		m := f.Media
 		tracks := make([]Track, len(m.Tracks))
 		for k, t := range m.Tracks {
-			tracks[k] = Track(t)
+			tracks[k] = t.track()
 		}
 		out[i] = PreviewFile{Path: f.Path, Source: f.Source, Media: Media{
 			Container: m.Container, DurationSec: m.DurationSeconds, SizeBytes: m.SizeBytes, BitRate: m.BitRate,

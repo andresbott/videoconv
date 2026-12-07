@@ -330,3 +330,18 @@ func TestPreviewOldRowsReadUnhandled(t *testing.T) {
 		t.Errorf("errors = %+v", pv.Errors)
 	}
 }
+
+func TestPreviewStoresTheShownTrackFields(t *testing.T) {
+	shown := Track{
+		Index: 3, Kind: TrackAudio, Codec: "ac3", Language: "eng", Title: "Main", BitRate: 448_000,
+		Width: 1, Height: 2, FrameRate: 3, Channels: 6, SampleRate: 48_000,
+	}
+	full := shown
+	full.Profile, full.PixelFormat, full.ChannelLayout = "LC", "yuv420p", "5.1(side)"
+	full.Default, full.Forced, full.AttachedPic = true, true, true
+
+	got := filesFromJSON(filesJSON([]PreviewFile{{Path: "/v/a.mkv", Media: Media{Tracks: []Track{full}}}}))
+	if len(got) != 1 || len(got[0].Media.Tracks) != 1 || got[0].Media.Tracks[0] != shown {
+		t.Errorf("stored track: got %+v, want %+v (no flags, profile, pixel format or layout)", got, shown)
+	}
+}

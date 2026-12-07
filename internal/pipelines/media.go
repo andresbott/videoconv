@@ -1,10 +1,18 @@
 package pipelines
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"hash/fnv"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/AndresBott/videoconv/libs/ffprobe"
 )
 
 // Track kinds.
@@ -26,15 +34,137 @@ type Media struct {
 // Track is one stream of a video file. The fields that do not apply to its
 // kind are zero.
 type Track struct {
-	Index           int
+	Index           int    // the stream's index in the file, as ffprobe numbers it
 	Kind            string // TrackVideo, TrackAudio or TrackSubtitle
 	Codec, Language string
 	Title           string
-	BitRate         int64 // bits per second
+	Profile         string
+	BitRate         int64 // bits per second, 0 when unknown
 	Width, Height   int
 	FrameRate       float64
+	PixelFormat     string // e.g. "yuv420p10le"
 	Channels        int
 	SampleRate      int
+	ChannelLayout   string // e.g. "5.1(side)"
+	Default, Forced bool
+	AttachedPic     bool // a still picture such as cover art, not a video to play
+}
+
+// Prober reads the media of the file at path.
+type Prober interface {
+	Probe(ctx context.Context, path string) (Media, error)
+}
+
+// ErrProberUnavailable is the error of a Prober that cannot probe at all, as
+// when the ffprobe binary is missing.
+var ErrProberUnavailable = errors.New("ffprobe not available")
+
+// FFProber is a Prober running ffprobe through p.
+func FFProber(p *ffprobe.Prober) Prober { return ffProber{p: p} }
+
+type ffProber struct{ p *ffprobe.Prober }
+
+// Probe returns the media of file. When ffprobe reports no size, the size is
+// the file's on the file system.
+func (f ffProber) Probe(ctx context.Context, file string) (Media, error) {
+	r, err := f.p.Probe(ctx, file)
+	if err != nil {
+		return Media{}, err
+	}
+	m := mediaFromProbe(file, r)
+	if m.SizeBytes == 0 {
+		if fi, err := os.Stat(file); err == nil {
+			m.SizeBytes = fi.Size()
+		}
+	}
+	return m, nil
+}
+
+// UnavailableProber is a Prober whose every probe fails with
+// ErrProberUnavailable and reason, reading "ffprobe not available: <reason>".
+func UnavailableProber(reason error) Prober { return unavailableProber{reason: reason} }
+
+type unavailableProber struct{ reason error }
+
+func (u unavailableProber) Probe(context.Context, string) (Media, error) {
+	return Media{}, fmt.Errorf("%w: %w", ErrProberUnavailable, u.reason)
+}
+
+// trackKinds maps ffprobe's codec types to track kinds. Other streams
+// (attachments such as fonts, data) are not tracks.
+var trackKinds = map[string]string{"video": TrackVideo, "audio": TrackAudio, "subtitle": TrackSubtitle}
+
+// mediaFromProbe is the media of the file at file as ffprobe reported it in
+// r: the container is the file's extension, the tracks are its video, audio
+// and subtitle streams with their ffprobe index.
+func mediaFromProbe(file string, r ffprobe.Result) Media {
+	m := Media{
+		Container:   strings.ToLower(strings.TrimPrefix(filepath.Ext(file), ".")),
+		DurationSec: r.Format.DurationSec,
+		SizeBytes:   r.Format.SizeBytes,
+		BitRate:     r.Format.BitRate,
+	}
+	for _, s := range r.Streams {
+		kind, ok := trackKinds[s.CodecType]
+		if !ok {
+			continue
+		}
+		frameRate := s.AvgFrameRate
+		if frameRate == 0 {
+			frameRate = s.RFrameRate
+		}
+		m.Tracks = append(m.Tracks, Track{
+			Index:         s.Index,
+			Kind:          kind,
+			Codec:         s.CodecName,
+			Language:      s.Tags["language"],
+			Title:         s.Tags["title"],
+			Profile:       s.Profile,
+			BitRate:       streamBitRate(s),
+			Width:         s.Width,
+			Height:        s.Height,
+			FrameRate:     frameRate,
+			PixelFormat:   s.PixelFormat,
+			Channels:      s.Channels,
+			SampleRate:    s.SampleRate,
+			ChannelLayout: s.ChannelLayout,
+			Default:       s.Disposition.Default,
+			Forced:        s.Disposition.Forced,
+			AttachedPic:   s.Disposition.AttachedPic,
+		})
+	}
+	return m
+}
+
+// streamBitRate is the stream's bit rate, else the BPS tag MKV muxers write
+// (the tag "BPS", else the first "BPS-<lang>" by name), else 0.
+func streamBitRate(s ffprobe.Stream) int64 {
+	if s.BitRate > 0 {
+		return s.BitRate
+	}
+	tag, ok := s.Tags["BPS"]
+	if !ok {
+		keys := make([]string, 0, len(s.Tags))
+		for k := range s.Tags {
+			if strings.HasPrefix(k, "BPS-") {
+				keys = append(keys, k)
+			}
+		}
+		if len(keys) == 0 {
+			return 0
+		}
+		tag = s.Tags[slices.Min(keys)]
+	}
+	n, err := strconv.ParseInt(tag, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// hasVideo reports whether m has a video track that is not a still picture.
+func (m Media) hasVideo() bool {
+	return slices.ContainsFunc(m.Tracks, func(t Track) bool { return t.Kind == TrackVideo && !t.AttachedPic })
 }
 
 // mockMedia is the made-up media of a mock input file: the tracks depend on
