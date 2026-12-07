@@ -470,9 +470,16 @@ describe('list properties', () => {
             category: 'C',
             role: 'sink',
             inputs: [
-                { name: 'in', label: 'In', type: 'file', stream: true },
-                { name: 'x', label: 'X', type: 'list', stream: false, optional: true },
-                { name: 'y', label: 'Y', type: 'path', stream: false }
+                { name: 'in', label: 'In', type: 'file', stream: true, error: false },
+                {
+                    name: 'x',
+                    label: 'X',
+                    type: 'list',
+                    stream: false,
+                    error: false,
+                    optional: true
+                },
+                { name: 'y', label: 'Y', type: 'path', stream: false, error: false }
             ],
             outputs: [],
             settings: [

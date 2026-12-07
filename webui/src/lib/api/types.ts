@@ -252,6 +252,9 @@ export interface PreviewItemError {
     item: number
     node: string
     message: string
+    // True when the item continued on a wired error output, so this failure
+    // does not fail the run.
+    handled: boolean
 }
 
 export interface NodePort {
@@ -260,6 +263,9 @@ export interface NodePort {
     // 'file' for a stream, or text, number, bool, path, list for a value.
     type: string
     stream: boolean
+    // True only on an error output: where a node sends the items it fails.
+    // Wired, such a failure is handled and does not fail the run.
+    error: boolean
     // Only on a value input: an optional input shadows the node's setting of
     // the same name. Unwired, the setting applies; wired, the wired value
     // replaces it for the run. Absent when the input is not optional.

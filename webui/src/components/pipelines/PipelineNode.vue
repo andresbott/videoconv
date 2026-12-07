@@ -7,7 +7,10 @@ import { displayValue, nodeTitle, outputsOf, type FlowNode } from '@/lib/pipelin
 // One node on the canvas: a handle per port, coloured by the port's type (a
 // property's by the type it is set to), and the value of each value input
 // nothing is wired into, read only (an optional input has none: unwired, the
-// node's setting of the same name applies). A double click opens the edit dialog.
+// node's setting of the same name applies). An error output, where the node
+// sends the items it fails, has its label in the danger colour with a tooltip;
+// its socket keeps its type's colour, as it wires like any output of its type.
+// A double click opens the edit dialog.
 const props = defineProps<{
     id: string
     data: FlowNode['data']
@@ -22,6 +25,8 @@ const title = computed(() => nodeTitle(props.nodeType, props.data.settings, prop
 const outputs = computed(() =>
     props.nodeType ? outputsOf(props.nodeType, props.data.settings) : []
 )
+
+const errorOutputHint = 'Error output: the items this node fails leave here'
 
 function inline(p: NodePort) {
     return !p.stream && !p.optional && !props.wired.includes(p.name)
@@ -50,8 +55,15 @@ function inline(p: NodePort) {
                 {{ displayValue(data.inputs[p.name]) }}
             </span>
         </div>
-        <div v-for="p in outputs" :key="`out-${p.name}`" class="port out">
-            <span class="port-label">{{ p.label }}</span>
+        <div
+            v-for="p in outputs"
+            :key="`out-${p.name}`"
+            class="port out"
+            :class="{ 'error-output': p.error }"
+        >
+            <span class="port-label" :title="p.error ? errorOutputHint : undefined">{{
+                p.label
+            }}</span>
             <Handle
                 :id="p.name"
                 type="source"
@@ -113,6 +125,9 @@ function inline(p: NodePort) {
 }
 .port-label {
     color: var(--app-text-muted);
+}
+.port.out.error-output .port-label {
+    color: var(--app-danger);
 }
 .inline-value {
     overflow: hidden;

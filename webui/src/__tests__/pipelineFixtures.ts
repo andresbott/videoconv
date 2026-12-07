@@ -7,7 +7,7 @@ const property: NodeType = {
     category: 'Properties',
     role: 'property',
     inputs: [],
-    outputs: [{ name: 'value', label: 'Value', type: 'text', stream: false }],
+    outputs: [{ name: 'value', label: 'Value', type: 'text', stream: false, error: false }],
     settings: [
         { name: 'name', label: 'Name', kind: 'text', required: true },
         {
@@ -23,8 +23,8 @@ const property: NodeType = {
     ]
 }
 
-const fileIn = { name: 'in', label: 'In', type: 'file', stream: true }
-const fileOut = { name: 'out', label: 'Out', type: 'file', stream: true }
+const fileIn = { name: 'in', label: 'In', type: 'file', stream: true, error: false }
+const fileOut = { name: 'out', label: 'Out', type: 'file', stream: true, error: false }
 
 /** The server's catalogue (GET /pipeline-node-types), in the server's order. */
 export const nodeTypes: NodeType[] = [
@@ -40,11 +40,15 @@ export const nodeTypes: NodeType[] = [
                 label: 'Extensions',
                 type: 'list',
                 stream: false,
+                error: false,
                 optional: true
             },
-            { name: 'folder', label: 'Folder', type: 'path', stream: false }
+            { name: 'folder', label: 'Folder', type: 'path', stream: false, error: false }
         ],
-        outputs: [{ name: 'files', label: 'Files', type: 'file', stream: true }],
+        outputs: [
+            { name: 'files', label: 'Files', type: 'file', stream: true, error: false },
+            { name: 'failed', label: 'Failed', type: 'file', stream: true, error: true }
+        ],
         settings: [
             {
                 name: 'extensions',
@@ -98,7 +102,10 @@ export const nodeTypes: NodeType[] = [
         label: 'Save to folder',
         category: 'Outputs',
         role: 'sink',
-        inputs: [fileIn, { name: 'folder', label: 'Folder', type: 'path', stream: false }],
+        inputs: [
+            fileIn,
+            { name: 'folder', label: 'Folder', type: 'path', stream: false, error: false }
+        ],
         outputs: [],
         settings: [
             {

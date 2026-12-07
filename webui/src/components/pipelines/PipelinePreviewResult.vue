@@ -12,13 +12,17 @@ import {
     formatBytes,
     formatDuration,
     shownOf,
-    trackDetail
+    trackDetail,
+    unknownMedia
 } from '@/lib/previews'
 
 // What a pipeline preview run found: the input files on the left and the files
 // the pipeline would write on the right; a click on a file shows its container
 // and tracks. The run comes from the parent (a runs list that polls it), and
-// the result is read once the run has ended. Mounted only while shown.
+// the result is read once the run has ended. Mounted only while shown. An item
+// error the pipeline sent to an error output (handled, so it does not fail the
+// run) is marked as such, and a file whose media is unknown (its probe failed)
+// says so instead of a zero size and length.
 const props = defineProps<{
     run: JobRun
 }>()
@@ -172,6 +176,9 @@ const kindLabels = { video: 'Video', audio: 'Audio', subtitle: 'Subtitle' } as c
                         <strong>{{ e.node }}</strong>
                         <span v-if="e.item >= 0"> (item {{ e.item + 1 }})</span>:
                         {{ e.message }}
+                        <em v-if="e.handled" data-test="item-error-handled"
+                            >(sent to error output)</em
+                        >
                     </li>
                 </ul>
             </Message>
@@ -206,7 +213,10 @@ const kindLabels = { video: 'Video', audio: 'Audio', subtitle: 'Subtitle' } as c
                                 @click="select(col.side, i)"
                             >
                                 <span class="file-name">{{ fileName(f.path) }}</span>
-                                <span class="muted file-meta">
+                                <span v-if="unknownMedia(f.media)" class="muted file-meta">
+                                    media unknown
+                                </span>
+                                <span v-else class="muted file-meta">
                                     {{ f.media.container }} ·
                                     {{ formatBytes(f.media.sizeBytes) }}
                                 </span>
@@ -226,7 +236,14 @@ const kindLabels = { video: 'Video', audio: 'Audio', subtitle: 'Subtitle' } as c
                 <p v-if="selectedFile.source" class="muted" data-test="preview-source">
                     From {{ selectedFile.source }}
                 </p>
-                <dl class="summary">
+                <p
+                    v-if="unknownMedia(selectedFile.media)"
+                    class="muted"
+                    data-test="preview-media-unknown"
+                >
+                    Nothing is known about this file's media.
+                </p>
+                <dl v-else class="summary">
                     <div>
                         <dt>Container</dt>
                         <dd>{{ selectedFile.media.container }}</dd>
