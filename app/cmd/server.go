@@ -15,6 +15,7 @@ import (
 	"github.com/AndresBott/videoconv/internal/jobs"
 	"github.com/AndresBott/videoconv/internal/pipelines"
 	"github.com/AndresBott/videoconv/internal/profiles"
+	"github.com/AndresBott/videoconv/libs/ffprobe"
 	"github.com/AndresBott/videoconv/libs/fsbrowse"
 	"github.com/go-bumbu/db/gormdb"
 	"github.com/go-bumbu/db/gormdb/postgres"
@@ -146,7 +147,7 @@ type modules struct {
 // newModules instantiates the business modules on db; each migrates its own
 // tables. A module that needs another gets it here, through its interface.
 func newModules(cfg AppCfg, db *gorm.DB, l *slog.Logger) (modules, error) {
-	pipelinesSvc, err := pipelines.New(db, pipelines.Cfg{})
+	pipelinesSvc, err := pipelines.New(db, pipelines.Cfg{Prober: newProber(cfg.Tools, l)})
 	if err != nil {
 		return modules{}, fmt.Errorf("init pipelines: %w", err)
 	}
@@ -167,6 +168,24 @@ func newModules(cfg AppCfg, db *gorm.DB, l *slog.Logger) (modules, error) {
 		return modules{}, fmt.Errorf("init profiles: %w", err)
 	}
 	return modules{jobs: jobsSvc, profiles: profilesSvc, pipelines: pipelinesSvc}, nil
+}
+
+// newProber returns the prober load folder probes its files with: ffprobe as
+// configured in cfg. When the binary is not found it logs one warning and
+// returns a prober that fails every load folder with
+// pipelines.ErrProberUnavailable, so the rest of the app still starts.
+func newProber(cfg toolsCfg, l *slog.Logger) pipelines.Prober {
+	p, err := ffprobe.New(ffprobe.Cfg{Binary: cfg.Ffprobe})
+	if err != nil {
+		bin := cfg.Ffprobe
+		if bin == "" {
+			bin = "ffprobe"
+		}
+		l.Warn("ffprobe not available, load folder will fail", slog.String("component", "pipelines"),
+			slog.String("binary", bin), slog.Any("err", err))
+		return pipelines.UnavailableProber(err)
+	}
+	return pipelines.FFProber(p)
 }
 
 // newMainHandler wires the modules and the web UI into the main handler.

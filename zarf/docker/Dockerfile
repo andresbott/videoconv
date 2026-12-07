@@ -4,8 +4,8 @@
 FROM alpine:3.22
 
 # ca-certificates for outbound HTTPS (e.g. Postgres with SslMode verify-full),
-# tzdata for TZ=.
-RUN apk add --no-cache ca-certificates tzdata \
+# tzdata for TZ=, ffmpeg for ffprobe (load folder probes its files with it).
+RUN apk add --no-cache ca-certificates tzdata ffmpeg \
     && addgroup -S -g 1000 videoconv \
     && adduser -S -D -H -u 1000 -G videoconv -h /var/lib/videoconv videoconv \
     && mkdir -p /var/lib/videoconv /data \

@@ -32,13 +32,15 @@ Both jobs run `make package-ui` first, then goreleaser:
 
 ## Debian package (`zarf/packaging/`)
 
-`/usr/bin/videoconv`; `/etc/videoconv/config.yaml` as a conffile (edits survive upgrades); a hardened systemd unit
+`/usr/bin/videoconv`; a dependency on the `ffmpeg` package, which provides the ffprobe load folder runs (and the
+ffmpeg the transcode job will run); `/etc/videoconv/config.yaml` as a conffile (edits survive upgrades); a hardened systemd unit
 (`videoconv.service`) running as the `videoconv` system user; the database under `/var/lib/videoconv`. A purge keeps
 `/var/lib/videoconv`. Maintainer scripts: `preinstall.sh`, `postinstall.sh`, `preremove.sh`, `postremove.sh`.
 
 ## Container image (`zarf/docker/`)
 
-`ghcr.io/andresbott/videoconv`, linux/amd64 + arm64: Alpine plus the prebuilt binary (not built inside the image),
+`ghcr.io/andresbott/videoconv`, linux/amd64 + arm64: Alpine plus the prebuilt binary (not built inside the image)
+and Alpine's `ffmpeg` (for ffprobe; it makes the image about 175 MB),
 uid 1000, the database in the `/var/lib/videoconv` volume, the media in the `/data` volume (the folder picker's root), listening on `0.0.0.0:8080`. Docker image tags: the exact
 version always; `MAJOR.MINOR` and `latest` only move on non-prerelease versions. The first push creates a
 **private** package; making it public is a one-time step in the package settings.

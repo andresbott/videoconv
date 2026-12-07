@@ -19,7 +19,7 @@ See [architecture.md](architecture.md) for the tiers, [database.md](database.md)
   the first existing of `./config.yaml` (development) and `/etc/videoconv/config.yaml` (packaged) is used; with none,
   defaults and env vars only.
 - Sections: `Server` (`BindIp`, `Port` 8080, `TrustedProxies`), `Observability`, `DB`, `Jobs`, `Files` (`Roots`, `Disabled`),
-  `Env` (`LogLevel`, `Production`). A section the app does not know (e.g. an old `Auth:`) is ignored (`TestGetAppCfgIgnoresAuth`).
+  `Tools` (`Ffprobe`), `Env` (`LogLevel`, `Production`). A section the app does not know (e.g. an old `Auth:`) is ignored (`TestGetAppCfgIgnoresAuth`).
 - **Validation and normalization belong to the loader** (`getAppCfg` → `parseTrustedProxies`, `normalizeDBCfg`,
   `normalizeJobsCfg`, `normalizeFilesCfg`): `runServer` only ever sees a valid config.
 - Each section is mapped onto its consumer's config by a method (`dbCfg.gormCfg`), so the file format stays the
@@ -37,7 +37,7 @@ See [architecture.md](architecture.md) for the tiers, [database.md](database.md)
 ## Startup (`runServer`, `app/cmd/server.go`)
 
     resolve config file → getAppCfg → logger → startup + buffered config logs
-      → openDB (deferred Close) → newModules (jobs) → newMainHandler (UI, metrics, router.New)
+      → openDB (deferred Close) → newModules (prober, pipelines, jobs, profiles) → newMainHandler (UI, metrics, router.New)
       → servers: main (+ observability if enabled) → jobs.Start → sweepPipelineSchedules
       → serveWithGracefulShutdown
 
@@ -69,6 +69,13 @@ See [architecture.md](architecture.md) for the tiers, [database.md](database.md)
 - `Files.Disabled` (default `false`, also `VIDEOCONV_FILES_DISABLED`) turns browsing off: `normalizeFilesCfg` leaves no
   roots (whatever `Roots` says), so the list of roots is empty and every path is outside them (`422`); startup logs
   "file browsing is off". `Roots: []` still means the home folder, not off. The config samples carry it commented out.
+- `Tools.Ffprobe` (default empty, also `VIDEOCONV_TOOLS_FFPROBE`, trimmed by `getAppCfg`) is the ffprobe binary
+  load folder probes its files with: a path, or a name looked up on `PATH`; empty means `ffprobe` on `PATH`.
+  `newProber` (`server.go`) builds `libs/ffprobe` on it and hands `pipelines.FFProber` to `pipelines.New`. A binary
+  that is not found does not stop the startup: one warning ("ffprobe not available, load folder will fail", with
+  the binary and the error) and a `pipelines.UnavailableProber`, so every load folder fails as a whole source with
+  `ffprobe not available: <reason>` while the rest of the app works. The image and the deb ship ffmpeg, which
+  provides ffprobe ([releasing.md](releasing.md)).
 - Servers set `ReadHeaderTimeout: 5s` (gosec G112, Slowloris).
 
 ## Servers and shutdown (`app/cmd/serve.go`)

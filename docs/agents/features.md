@@ -11,7 +11,7 @@ already catalogued with a direction in `TODO.md`. Layering and decisions: [archi
 | Old CLI commands `run`, `init`, `probe` | Removed | the web app replaces them; the media packages they used are kept |
 | Video conversion | Not implemented yet | the transcode job will replace the placeholder `example` job |
 | Media packages: `ffmpegtranscode`, `tmpl` | Kept from the CLI, not wired yet | `internal/ffmpegtranscode`, `internal/tmpl`; sample templates in `zarf/templates/`; temporarily outside the test, coverage and lint gates (`TODO.md` → "Fix the media libraries") |
-| Probing a file with ffprobe | Library only, not wired yet | `libs/ffprobe` (2026-12-07, replaces the CLI's `internal/ffprobe`): runs the ffprobe binary on a file and parses its format and streams; inside every gate |
+| Probing a file with ffprobe | Implemented | `libs/ffprobe` (2026-12-07, replaces the CLI's `internal/ffprobe`): runs the ffprobe binary on a file and parses its format and streams; inside every gate. Load folder probes each file it lists with it (`pipelines.FFProber`). The binary is `Tools.Ffprobe` (`VIDEOCONV_TOOLS_FFPROBE`; empty means `ffprobe` on `PATH`); when it is not found the server still starts, logs a warning, and every load folder fails with `ffprobe not available: <reason>`. ffmpeg, which provides ffprobe, ships in the container image and is a dependency of the deb — [server-lifecycle.md](server-lifecycle.md) |
 | Layered config (defaults → `.env` → file → `VIDEOCONV_*` env) | Implemented | `app/cmd/config.go` — [server-lifecycle.md](server-lifecycle.md) |
 | Structured logging | Implemented | `app/logger` — console handler on a TTY, JSON otherwise |
 | Main HTTP server + graceful shutdown | Implemented | `app/cmd/serve.go` |
@@ -57,7 +57,7 @@ already catalogued with a direction in `TODO.md`. Layering and decisions: [archi
 
 ## Not implemented (catalogued in TODO.md)
 
-`TODO.md` → "Fix the media libraries" holds the repair of the three media packages and the removal of their
+`TODO.md` → "Fix the media libraries" holds the repair of the two media packages and the removal of their
 temporary gate exclusions. `TODO.md` → "Verify and code quality" holds the chosen direction for: a formatting gate,
 pinning tool versions in one place, CI calling the same make targets, `go-test-coverage` instead of the awk parser,
 `check-git-clean` catching untracked files, `govulncheck`, `-race -shuffle=on`, extra linters, and workflow / secret /
