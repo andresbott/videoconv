@@ -1291,7 +1291,7 @@ func TestFilesAndFailedIntoOneContainer(t *testing.T) {
 	if len(res.Outputs) != 0 {
 		t.Errorf("outputs = %v, want none", res.Outputs)
 	}
-	if len(res.Errors) != 2|| !res.Errors[0].Handled || res.Errors[0].Item != 0 {
+	if len(res.Errors) != 2 || !res.Errors[0].Handled || res.Errors[0].Item != 0 {
 		t.Fatalf("errors = %+v", res.Errors)
 	}
 	if e := res.Errors[1]; e.Handled || e.Item != 1 || e.NodeID != "c" || e.Msg != `input "video_2" got no item` {
