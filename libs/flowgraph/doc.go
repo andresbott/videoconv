@@ -14,6 +14,13 @@
 // them; an error output carries the items the node failed (see Port.Error).
 // A failed item on a wired error output continues there as a handled
 // failure, which does not make the report fail (see NodeType and Report).
+// A transform may join several stream inputs, or a repeatable input whose
+// instances "p_1", "p_2", … each take one wire (see Port.Repeat and IsJoin):
+// the runner parks the items that reach it and, after each source item's
+// traversal, calls its Combine once with one item per wired input. A wired
+// input with no item fails the source item at the join, unless the item
+// already failed (a handled failure included); one with several items fails
+// it too (see NodeType.Combine and Registry.Run).
 //
 // A done context stops a run before the next node call, or right after a
 // failed one (a source's whole-source Emit error included), handled or not;

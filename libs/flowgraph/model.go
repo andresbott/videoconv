@@ -191,7 +191,11 @@ type Emitted[T any] struct {
 // item per wired stream input, keyed by input name, an instance name ("p_2")
 // for a repeatable input. Every source that reaches one of a join's wired
 // inputs must reach all of them, so the items of a call come from the same
-// source item. Its result is routed like Process's.
+// source item. The runner parks the items that reach a join and calls Combine
+// after the source item's traversal, joins in topological order (see
+// Registry.Run). It is not called when a wired input got no item or more than
+// one; that is a failure on the join, except a missing item after an earlier
+// failure of the source item. Its result is routed like Process's.
 type NodeType[T any] struct {
 	ID, Label, Category string
 	Role                Role

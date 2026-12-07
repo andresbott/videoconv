@@ -146,6 +146,21 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   context stops a run before the next node call, or right after a failed one, handled or not (a source's
   whole-source `Emit` error included: it is recorded, then the run returns `ctx.Err()` instead of going on to the
   next source); `Run` returns `ctx.Err()` with the report so far.
+- **A node may join several stream inputs: repeatable inputs and join nodes** (2026-12-07, `flowgraph.Port.Repeat`,
+  `flowgraph.IsJoin`, `NodeType.Combine`): a repeatable stream input `p` stands for the inputs `p_1`, `p_2`, … (a
+  whole number ≥ 1 without a leading zero, `flowgraph.InstanceGroup`), each of the group's type and taking one wire;
+  the group needs a wired instance unless it is `Optional`. A transform with a repeatable input, or more than one
+  stream input, is a join and sets `Combine` instead of `Process`; the registry refuses anything else. Every source
+  that reaches one of a join's wired inputs must reach all of them (else `inputs come from different sources`), so
+  several sources may feed one join and each source item is joined on its own. The runner stays depth first: an
+  item that reaches a join is parked there, and after the source item's traversal the joins that source reaches
+  run in topological order (computed once per run), so a join downstream of another runs after it.
+  `Combine` gets one item per wired input, keyed by instance name, and its result is routed like `Process`'s;
+  `ItemFinished` follows the joins. A wired input with more than one item (an upstream fan-in) is an unhandled
+  failure on the join (`input "p_1" got 2 items for one source item`); one with no item is too (`input "p_1" got
+  no item`), unless the source item already failed, handled or not, so a file sent to a wired error output that
+  does not lead to the join stays a handled failure and fails neither the run nor the preview. A done context stops
+  the joins before the next call.
 - **Load folder probes through `pipelines.Prober`** (2026-12-07): the interface is declared in `internal/pipelines`
   and returns the module's own `Media`; `FFProber` maps `libs/ffprobe`'s output onto it (`media.go`: which streams
   are tracks, what "has video" means), and `app/cmd` passes it in through `pipelines.Cfg.Prober`, so pipeline tests

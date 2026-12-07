@@ -1,6 +1,7 @@
 package flowgraph
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -90,6 +91,17 @@ func (r Report) Handled() int {
 // before the next item starts. props supplies property values by name. A
 // failure is recorded in the report; it ends that item's path unless the node
 // sent the item to a wired error output (see NodeType for the routing rules).
+//
+// An item that reaches a join is parked there. When the source item's
+// traversal is done, the joins the source reaches run in topological order (a
+// join after the joins upstream of it), each on the items parked for it, and
+// their results are pushed on like any node's; ItemFinished follows them.
+// A join whose every wired input got exactly one item is called. An input
+// with more than one item is an unhandled failure on the join. An input with
+// no item is one too, unless the source item already failed, handled or not:
+// the earlier failure explains it, so an item sent to a wired error output
+// that does not lead to the join stays a handled failure.
+//
 // When ctx is done the run stops before the next node call, or after a node
 // call that failed with ctx done, handled or not, and returns ctx.Err() with
 // the report so far. A source's whole-source Emit error counts as such a call:
@@ -120,21 +132,34 @@ type runner[T any] struct {
 	report Report
 
 	byID map[string]int
-	outs []map[string][]int // stream successors by node and output port, in edge order
+	outs []map[string][]target // stream successors by node and output port, in edge order
 	ncs  []NodeContext
+
+	joins   map[int][]int    // the joins each source reaches, in topological order
+	wired   [][]string       // the wired stream inputs of each join, in port order
+	pending []map[string][]T // the items parked at each join for the current source item
 
 	source string // id of the source being run
 	item   int    // index of the item being run
+	failed bool   // whether the current source item has a failure, handled or not
 }
 
-// index resolves node ids and collects the stream successors of every node,
-// by output port.
+// target is the input port (an instance name for a repeatable input) of a
+// stream successor.
+type target struct {
+	node int
+	port string
+}
+
+// index resolves node ids, collects the stream successors of every node by
+// output port, and prepares the joins.
 func (rn *runner[T]) index() {
 	rn.byID = make(map[string]int, len(rn.g.Nodes))
 	for i, n := range rn.g.Nodes {
 		rn.byID[n.ID] = i
 	}
-	rn.outs = make([]map[string][]int, len(rn.g.Nodes))
+	rn.outs = make([]map[string][]target, len(rn.g.Nodes))
+	rn.wired = make([][]string, len(rn.g.Nodes))
 	for _, e := range rn.g.Edges {
 		from, okFrom := rn.byID[e.From.Node]
 		to, okTo := rn.byID[e.To.Node]
@@ -143,11 +168,109 @@ func (rn *runner[T]) index() {
 		}
 		if p, _ := findPort(rn.types[from].Outputs, e.From.Port); p.Stream {
 			if rn.outs[from] == nil {
-				rn.outs[from] = map[string][]int{}
+				rn.outs[from] = map[string][]target{}
 			}
-			rn.outs[from][p.Name] = append(rn.outs[from][p.Name], to)
+			rn.outs[from][p.Name] = append(rn.outs[from][p.Name], target{node: to, port: e.To.Port})
+			if !slices.Contains(rn.wired[to], e.To.Port) {
+				rn.wired[to] = append(rn.wired[to], e.To.Port)
+			}
 		}
 	}
+	rn.indexJoins()
+}
+
+// indexJoins orders each join's wired inputs, makes its pending set, and
+// lists the joins each source reaches in topological order.
+func (rn *runner[T]) indexJoins() {
+	rn.pending = make([]map[string][]T, len(rn.g.Nodes))
+	var joins []int
+	for _, i := range rn.topoOrder() {
+		if !IsJoin(rn.types[i]) {
+			continue
+		}
+		joins = append(joins, i)
+		ports := rn.types[i].Inputs
+		slices.SortFunc(rn.wired[i], func(a, b string) int {
+			pa, na := inputOrder(ports, a)
+			pb, nb := inputOrder(ports, b)
+			return cmp.Or(cmp.Compare(pa, pb), cmp.Compare(na, nb))
+		})
+		rn.pending[i] = map[string][]T{}
+	}
+	rn.joins = map[int][]int{}
+	for i, t := range rn.types {
+		if t.Role == RoleSource {
+			reached := rn.reachable(i)
+			rn.joins[i] = slices.DeleteFunc(slices.Clone(joins), func(j int) bool { return !reached[j] })
+		}
+	}
+}
+
+// inputOrder returns the sort key of input name among ports: the index of
+// its port, then its instance number (0 for a plain port).
+func inputOrder(ports []Port, name string) (port, n int) {
+	group := name
+	if p, ok := findPort(ports, name); !ok || p.Repeat {
+		group, n, _ = InstanceGroup(name)
+	}
+	return slices.IndexFunc(ports, func(p Port) bool { return p.Name == group }), n
+}
+
+// successors returns node i's stream successors, output by output in the
+// type's port order, each in edge order.
+func (rn *runner[T]) successors(i int) []target {
+	var out []target
+	for _, p := range rn.types[i].Outputs {
+		out = append(out, rn.outs[i][p.Name]...)
+	}
+	return out
+}
+
+// topoOrder returns the nodes in an order where each comes after the nodes
+// with a stream wire into it, ties in node order. Validate refuses cycles,
+// so every node is in it.
+func (rn *runner[T]) topoOrder() []int {
+	indeg := make([]int, len(rn.g.Nodes))
+	for i := range rn.g.Nodes {
+		for _, s := range rn.successors(i) {
+			indeg[s.node]++
+		}
+	}
+	var queue, order []int
+	for i, d := range indeg {
+		if d == 0 {
+			queue = append(queue, i)
+		}
+	}
+	for len(queue) > 0 {
+		i := queue[0]
+		queue = queue[1:]
+		order = append(order, i)
+		for _, s := range rn.successors(i) {
+			if indeg[s.node]--; indeg[s.node] == 0 {
+				queue = append(queue, s.node)
+			}
+		}
+	}
+	return order
+}
+
+// reachable returns the nodes reached from node i along stream wires, i
+// excluded.
+func (rn *runner[T]) reachable(i int) map[int]bool {
+	seen := map[int]bool{}
+	stack := []int{i}
+	for len(stack) > 0 {
+		u := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		for _, s := range rn.successors(u) {
+			if !seen[s.node] {
+				seen[s.node] = true
+				stack = append(stack, s.node)
+			}
+		}
+	}
+	return seen
 }
 
 // propertyValues resolves the value of every property node, by node index,
@@ -273,6 +396,7 @@ func (rn *runner[T]) notify(ev Event) {
 }
 
 func (rn *runner[T]) fail(nodeID string, err error, handled bool) {
+	rn.failed = true
 	rn.report.Errors = append(rn.report.Errors,
 		ItemError{Source: rn.source, Item: rn.item, NodeID: nodeID, Err: err, Handled: handled})
 	rn.notify(Event{Kind: ItemFailed, NodeID: nodeID, Err: err, Handled: handled})
@@ -305,9 +429,11 @@ func (rn *runner[T]) runSource(ctx context.Context, i int) error {
 	}
 	rn.report.Items += len(entries)
 	for k, en := range entries {
-		rn.item = k
-		rn.notify(Event{Kind: ItemStarted})
+		rn.startItem(i, k)
 		if err := rn.forward(ctx, i, en.Item, en.Out, en.Err); err != nil {
+			return err
+		}
+		if err := rn.runJoins(ctx, i); err != nil {
 			return err
 		}
 		rn.notify(Event{Kind: ItemFinished})
@@ -315,11 +441,80 @@ func (rn *runner[T]) runSource(ctx context.Context, i int) error {
 	return nil
 }
 
-// visit runs node i on item and then its successors. Only a done context is
-// returned as an error; node failures are recorded.
-func (rn *runner[T]) visit(ctx context.Context, i int, item T) error {
+// startItem starts item k of source node i: no failure yet, nothing parked.
+func (rn *runner[T]) startItem(i, k int) {
+	rn.item, rn.failed = k, false
+	for _, j := range rn.joins[i] {
+		clear(rn.pending[j])
+	}
+	rn.notify(Event{Kind: ItemStarted})
+}
+
+// runJoins runs the joins source node i reaches, in topological order, on the
+// items parked for them by the current source item.
+func (rn *runner[T]) runJoins(ctx context.Context, i int) error {
+	for _, j := range rn.joins[i] {
+		if err := rn.join(ctx, j); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// join calls join node j with one parked item per wired input and forwards
+// its result. An input with more than one item, or with none while the source
+// item has no failure yet, is recorded as an unhandled failure instead.
+func (rn *runner[T]) join(ctx context.Context, j int) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	in, missing, failure := rn.parked(j)
+	id := rn.g.Nodes[j].ID
+	switch {
+	case failure != nil:
+		rn.fail(id, failure, false)
+		return nil
+	case missing != "" && rn.failed:
+		return nil // the earlier failure explains the missing item
+	case missing != "":
+		rn.fail(id, fmt.Errorf("input %q got no item", missing), false)
+		return nil
+	}
+	item, out, err := rn.types[j].Combine(ctx, rn.callContext(j), in)
+	return rn.forward(ctx, j, item, out, err)
+}
+
+// parked returns the items parked at join j, one per wired input. Otherwise
+// it returns the failure of the first input with more than one item, else the
+// first input with none.
+func (rn *runner[T]) parked(j int) (in map[string]T, missing string, failure error) {
+	got := rn.pending[j]
+	for _, name := range rn.wired[j] {
+		if c := len(got[name]); c > 1 {
+			return nil, "", fmt.Errorf("input %q got %d items for one source item", name, c)
+		}
+	}
+	in = make(map[string]T, len(rn.wired[j]))
+	for _, name := range rn.wired[j] {
+		if len(got[name]) == 0 {
+			return nil, name, nil
+		}
+		in[name] = got[name][0]
+	}
+	return in, "", nil
+}
+
+// visit runs node to.node on item and then its successors; at a join it
+// parks the item under the input to.port instead (see runJoins). Only a done
+// context is returned as an error; node failures are recorded.
+func (rn *runner[T]) visit(ctx context.Context, to target, item T) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	i := to.node
+	if IsJoin(rn.types[i]) {
+		rn.pending[i][to.port] = append(rn.pending[i][to.port], item)
+		return nil
 	}
 	t, nc := rn.types[i], rn.callContext(i)
 	var out string
