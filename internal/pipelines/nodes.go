@@ -174,8 +174,9 @@ func listVideos(folder string, exts []string) ([]string, error) {
 // holding a video track sends its item, with its probed media, to the output
 // files; one that fails the probe or holds no video goes to the error output
 // failed, where a wire makes it a handled failure and no wire an unhandled one
-// that ends its path. When the prober cannot probe at all, or the run's
-// context is done, the whole source fails and nothing is emitted. Its optional
+// that ends its path. When the prober cannot probe at all (even with no file
+// listed), or the run's context is done, the whole source fails and nothing is
+// emitted. Its optional
 // extensions input shadows the extensions setting: a wired list replaces it
 // for the run, unchecked against the setting's options, and listVideos
 // normalizes it. The web editor lists a node's sockets and its edit dialog's
@@ -199,6 +200,12 @@ func loadFolder(env *execEnv) NodeType {
 			folder := str(nc.Values, "folder")
 			files, err := listVideos(folder, textList(nc.Settings["extensions"]))
 			if err != nil {
+				return nil, err
+			}
+			// Checked after listing, so a wrong folder is reported first, and
+			// before probing, so an empty folder fails too.
+			if u, ok := env.prober.(unavailableProber); ok {
+				_, err := u.Probe(ctx, folder)
 				return nil, err
 			}
 			items := make([]fg.Emitted[video], 0, len(files))

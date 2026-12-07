@@ -827,22 +827,53 @@ func TestLoadFolderNoVideoTrack(t *testing.T) {
 	}
 }
 
+// TestLoadFolderProberUnavailableFailsSource fails load folder as a whole
+// source when the prober cannot probe at all, also over a folder with no
+// matching file, in a run and a preview alike. A folder that cannot be listed
+// reports that first.
 func TestLoadFolderProberUnavailableFailsSource(t *testing.T) {
-	dir := videoDir(t, "a.mkv", "b.mkv")
+	const unavailable = `ffprobe not available: exec: "ffprobe": executable file not found in $PATH`
+	missing := filepath.Join(t.TempDir(), "missing")
+	tests := []struct {
+		name    string
+		folder  string
+		wantMsg string // prefix of the source error's message
+	}{
+		{"files", videoDir(t, "a.mkv", "b.mkv"), unavailable},
+		{"empty folder", videoDir(t), unavailable},
+		{"missing folder", missing, "load folder: open " + missing + ": "},
+	}
 	pr := UnavailableProber(errors.New(`exec: "ffprobe": executable file not found in $PATH`))
-	res, err := PreviewDocument(context.Background(), failedChain(dir, true), nil, pr)
-	if err != nil {
-		t.Fatal(err)
+	checkSourceError := func(t *testing.T, errs []ItemError, wantMsg string) {
+		t.Helper()
+		if len(errs) != 1 {
+			t.Fatalf("errors = %+v, want one", errs)
+		}
+		if e := errs[0]; e.Item != -1 || e.Handled || e.NodeID != "load" || !strings.HasPrefix(e.Msg, wantMsg) {
+			t.Errorf("error = %+v, want an unhandled source error starting with %q", e, wantMsg)
+		}
 	}
-	if len(res.Inputs) != 0 || len(res.Outputs) != 0 {
-		t.Errorf("inputs %+v, outputs %+v, want none", res.Inputs, res.Outputs)
-	}
-	if len(res.Errors) != 1 {
-		t.Fatalf("errors = %+v, want one", res.Errors)
-	}
-	if e := res.Errors[0]; e.Item != -1 || e.Handled || e.NodeID != "load" ||
-		!strings.HasPrefix(e.Msg, "ffprobe not available: ") {
-		t.Errorf("error = %+v", e)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := failedChain(tc.folder, true)
+			run, err := RunDocument(context.Background(), doc, nil, pr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(run.Outputs) != 0 {
+				t.Errorf("run outputs = %v, want none", run.Outputs)
+			}
+			checkSourceError(t, run.Errors, tc.wantMsg)
+
+			pv, err := PreviewDocument(context.Background(), doc, nil, pr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(pv.Inputs) != 0 || len(pv.Outputs) != 0 {
+				t.Errorf("inputs %+v, outputs %+v, want none", pv.Inputs, pv.Outputs)
+			}
+			checkSourceError(t, pv.Errors, tc.wantMsg)
+		})
 	}
 }
 
