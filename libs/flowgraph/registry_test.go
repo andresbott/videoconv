@@ -68,6 +68,9 @@ func TestRegistryRejects(t *testing.T) {
 	for name, typ := range errorPortCases() {
 		cases[name] = []NodeType[items]{typ.typ}
 	}
+	for name, typ := range joinCases() {
+		cases[name] = []NodeType[items]{typ.typ}
+	}
 	for name, types := range cases {
 		t.Run(name, func(t *testing.T) {
 			if _, err := NewRegistry(types...); err == nil {
@@ -109,6 +112,104 @@ func TestRegistryErrorPortMessages(t *testing.T) {
 				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func combine(_ context.Context, _ NodeContext, in map[string]items) (items, string, error) {
+	var out items
+	for _, i := range in {
+		out = append(out, i...)
+	}
+	return out, "", nil
+}
+
+func repeat(name, typ string) Port { return Port{Name: name, Type: typ, Stream: true, Repeat: true} }
+
+// joinCases returns node types that misuse repeatable inputs or Combine, with
+// the text the registry's error must contain.
+func joinCases() map[string]struct {
+	typ  NodeType[items]
+	want string
+} {
+	const onlyStream, onlyTransform = "only a stream input can repeat", "only a transform's stream input can repeat"
+	const needsCombine, onlyJoin, mismatch = "needs Combine", "Combine is only for a join", "do not match role"
+	out := []Port{stream("out", "x")}
+	join := func(in ...Port) NodeType[items] {
+		return NodeType[items]{ID: "a", Role: RoleTransform, Combine: combine, Inputs: in, Outputs: out}
+	}
+	return map[string]struct {
+		typ  NodeType[items]
+		want string
+	}{
+		"repeatable stream output": {NodeType[items]{ID: "a", Role: RoleTransform, Process: process,
+			Inputs: []Port{stream("in", "x")}, Outputs: []Port{repeat("out", "x")}}, `output "out": ` + onlyStream},
+		"repeatable value output": {NodeType[items]{ID: "a", Role: RoleProperty,
+			Outputs: []Port{{Name: "v", Type: "text", Repeat: true}}}, `output "v": ` + onlyStream},
+		"repeatable value input": {join(repeat("p", "x"), Port{Name: "v", Type: "text", Repeat: true}),
+			`input "v": ` + onlyStream},
+		"repeatable input on a sink": {NodeType[items]{ID: "a", Role: RoleSink, Consume: consume,
+			Inputs: []Port{repeat("p", "x")}}, `input "p": ` + onlyTransform},
+		"repeatable input on a source": {NodeType[items]{ID: "a", Role: RoleSource, Emit: emit,
+			Inputs: []Port{repeat("p", "x")}, Outputs: out}, `input "p": ` + onlyTransform},
+		"plain input named like an instance":      {join(repeat("p", "x"), stream("p_1", "x")), `input "p_1" shadows an instance of "p"`},
+		"repeatable input named like an instance": {join(repeat("p", "x"), repeat("p_2", "x")), `input "p_2" shadows an instance of "p"`},
+		"value input named like an instance": {join(repeat("p", "x"), Port{Name: "p_12", Type: "text"}),
+			`input "p_12" shadows an instance of "p"`},
+		"repeatable join with process": {NodeType[items]{ID: "a", Role: RoleTransform, Process: process,
+			Inputs: []Port{repeat("p", "x")}, Outputs: out}, needsCombine},
+		"two stream inputs with process": {NodeType[items]{ID: "a", Role: RoleTransform, Process: process,
+			Inputs: []Port{stream("a", "x"), stream("b", "x")}, Outputs: out}, needsCombine},
+		"join without functions": {NodeType[items]{ID: "a", Role: RoleTransform,
+			Inputs: []Port{repeat("p", "x")}, Outputs: out}, needsCombine},
+		"combine on a plain transform": {NodeType[items]{ID: "a", Role: RoleTransform, Combine: combine,
+			Inputs: []Port{stream("in", "x")}, Outputs: out}, onlyJoin},
+		"combine on a source": {NodeType[items]{ID: "a", Role: RoleSource, Emit: emit, Combine: combine,
+			Outputs: out}, onlyJoin},
+		"combine on a sink": {NodeType[items]{ID: "a", Role: RoleSink, Consume: consume, Combine: combine,
+			Inputs: []Port{stream("in", "x")}}, onlyJoin},
+		"combine on a property": {NodeType[items]{ID: "a", Role: RoleProperty, Combine: combine}, onlyJoin},
+		"join with process and combine": {NodeType[items]{ID: "a", Role: RoleTransform, Process: process, Combine: combine,
+			Inputs: []Port{repeat("p", "x")}, Outputs: out}, mismatch},
+		"plain transform with process and combine": {NodeType[items]{ID: "a", Role: RoleTransform, Process: process,
+			Combine: combine, Inputs: []Port{stream("in", "x")}, Outputs: out}, mismatch},
+		"two stream inputs on a sink": {NodeType[items]{ID: "a", Role: RoleSink, Consume: consume,
+			Inputs: []Port{stream("a", "x"), stream("b", "x")}}, "more than one stream input"},
+		"two stream inputs on a source": {NodeType[items]{ID: "a", Role: RoleSource, Emit: emit,
+			Inputs: []Port{stream("a", "x"), stream("b", "x")}, Outputs: out}, "more than one stream input"},
+		"optional plain stream input on a join": {join(repeat("p", "x"), Port{Name: "s", Type: "x", Stream: true, Optional: true}),
+			`stream input "s" cannot be optional`},
+	}
+}
+
+func TestRegistryJoinMessages(t *testing.T) {
+	for name, tc := range joinCases() {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewRegistry(tc.typ)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRegistryAcceptsJoins(t *testing.T) {
+	optional := func(p Port) Port { p.Optional = true; return p }
+	_, err := NewRegistry(
+		// A required group and two optional ones; the setting named like the
+		// optional group "b" is not shadowed by it, so it may have a show-when.
+		NodeType[items]{ID: "box", Role: RoleTransform, Combine: combine,
+			Inputs:  []Port{repeat("a", "x"), optional(repeat("b", "y")), optional(repeat("c", "z")), {Name: "v", Type: "text"}},
+			Outputs: []Port{stream("out", "f")},
+			Settings: []Setting{{Name: "m", Kind: KindSelect, Options: []string{"x"}},
+				{Name: "b", Kind: KindText, ShowWhen: &ShowWhen{Setting: "m", Values: []string{"x"}}}}},
+		NodeType[items]{ID: "pair", Role: RoleTransform, Combine: combine,
+			Inputs: []Port{stream("l", "x"), stream("r", "x")}, Outputs: []Port{stream("out", "x")}},
+		// A plain input named like an instance of a group it does not belong to.
+		NodeType[items]{ID: "near", Role: RoleTransform, Combine: combine,
+			Inputs: []Port{repeat("a", "x"), stream("b_1", "x")}, Outputs: []Port{stream("out", "x")}},
+	)
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

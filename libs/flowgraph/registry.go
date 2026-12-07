@@ -319,31 +319,43 @@ func checkShowWhen[T any](t NodeType[T], s Setting) error {
 	return nil
 }
 
-// shadowed reports whether t has an optional input named name.
+// shadowed reports whether t has an optional value input named name, which
+// shadows the setting of that name.
 func shadowed[T any](t NodeType[T], name string) bool {
 	p, ok := findPort(t.Inputs, name)
-	return ok && p.Optional
+	return ok && p.Optional && !p.Stream
 }
 
+// checkRole checks that t sets the function of its role: Emit for a source,
+// Process for a transform, Combine for a join (see IsJoin), Consume for a sink
+// and none for a property.
 func checkRole[T any](t NodeType[T]) error {
-	var want [3]bool // emit, process, consume
+	var want [4]bool // emit, process, combine, consume
 	switch t.Role {
 	case RoleSource:
 		want[0] = true
 	case RoleTransform:
-		want[1] = true
+		want[1], want[2] = !IsJoin(t), IsJoin(t)
 	case RoleSink:
-		want[2] = true
+		want[3] = true
 	case RoleProperty:
 	default:
 		return fmt.Errorf("unknown role %q", t.Role)
 	}
-	got := [3]bool{t.Emit != nil, t.Process != nil, t.Consume != nil}
-	if got != want {
-		return fmt.Errorf("functions set (emit=%t process=%t consume=%t) do not match role %q",
-			got[0], got[1], got[2], t.Role)
+	got := [4]bool{t.Emit != nil, t.Process != nil, t.Combine != nil, t.Consume != nil}
+	switch {
+	case got == want:
+		return nil
+	case got[1] && got[2]:
+		// Both set: the generic message below.
+	case want[2] && !got[2]:
+		return errors.New("a transform with a repeatable input or several stream inputs is a join and needs Combine")
+	case got[2] && !want[2]:
+		return fmt.Errorf("role %q: Combine is only for a join, a transform with a repeatable input or several stream inputs",
+			t.Role)
 	}
-	return nil
+	return fmt.Errorf("functions set (emit=%t process=%t combine=%t consume=%t) do not match role %q",
+		got[0], got[1], got[2], got[3], t.Role)
 }
 
 func countStreams(ports []Port) int {
@@ -356,8 +368,27 @@ func countStreams(ports []Port) int {
 	return n
 }
 
+// checkStreams checks t's stream inputs: only a transform's stream input may
+// repeat, no input may be named like an instance of a repeatable one, and
+// only a join may have more than one stream input.
 func checkStreams[T any](t NodeType[T]) error {
-	if countStreams(t.Inputs) > 1 {
+	for _, p := range t.Outputs {
+		if p.Repeat {
+			return fmt.Errorf("output %q: only a stream input can repeat", p.Name)
+		}
+	}
+	for _, p := range t.Inputs {
+		switch {
+		case p.Repeat && !p.Stream:
+			return fmt.Errorf("input %q: only a stream input can repeat", p.Name)
+		case p.Repeat && t.Role != RoleTransform:
+			return fmt.Errorf("input %q: only a transform's stream input can repeat", p.Name)
+		}
+		if group, ok := repeatGroupOf(t.Inputs, p.Name); ok {
+			return fmt.Errorf("input %q shadows an instance of %q", p.Name, group)
+		}
+	}
+	if countStreams(t.Inputs) > 1 && !IsJoin(t) {
 		return errors.New("more than one stream input")
 	}
 	return nil
@@ -410,9 +441,10 @@ var shadowKinds = map[ValueType][]SettingKind{
 	List:   {KindTextList, KindMultiSelect},
 }
 
-// checkOptional checks the optional ports of t: only value inputs may be
-// optional, each one over a setting of the same name whose kind holds the
-// port's type. It runs after checkValuePorts, so the port types are valid.
+// checkOptional checks the optional ports of t: only inputs may be optional,
+// a stream input only when it repeats, a value input only over a setting of
+// the same name whose kind holds the port's type. It runs after
+// checkValuePorts, so the port types are valid.
 func checkOptional[T any](t NodeType[T]) error {
 	for _, p := range t.Outputs {
 		if p.Optional {
@@ -420,7 +452,7 @@ func checkOptional[T any](t NodeType[T]) error {
 		}
 	}
 	for _, p := range t.Inputs {
-		if !p.Optional {
+		if !p.Optional || p.Stream && p.Repeat {
 			continue
 		}
 		if p.Stream {

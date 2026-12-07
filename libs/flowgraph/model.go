@@ -49,14 +49,26 @@ func (v ValueType) Accepts(val any) bool {
 type Port struct {
 	Name, Label, Type string
 	Stream            bool
-	// Optional is only allowed on a value input, and only when the node type
-	// has a setting of the same name whose kind holds the port's type. The
-	// input shadows that setting: unwired, the setting applies; wired, the
-	// wired value replaces the setting for the run. An optional input takes no
-	// inline value. The wired value is written over the setting after
-	// validation, so the setting's Options do not constrain it: a node that
-	// relies on them must check the value itself.
+	// Optional on a value input requires a setting of the same name whose kind
+	// holds the port's type. The input shadows that setting: unwired, the
+	// setting applies; wired, the wired value replaces the setting for the
+	// run. An optional input takes no inline value. The wired value is written
+	// over the setting after validation, so the setting's Options do not
+	// constrain it: a node that relies on them must check the value itself.
+	//
+	// Optional on a repeatable stream input lets the group have no wired
+	// instance; it shadows no setting. It is refused on a plain stream input
+	// and on any output.
 	Optional bool
+	// Repeat makes a stream input a group of instances: a repeatable input
+	// "p" stands for the inputs "p_1", "p_2", … (an underscore, then a whole
+	// number ≥ 1 without a leading zero; see InstanceGroup and InputPort), each
+	// of the group's type and taking at most one wire. "p" itself is not an
+	// input. The group needs a wired instance unless it is Optional. Only a
+	// transform's stream input can repeat, and such a transform is a join (see
+	// IsJoin and NodeType.Combine). No other input may be named like one of
+	// the group's instances.
+	Repeat bool
 	// Error marks an error output and is only allowed on a stream output. A
 	// node sends the items it fails there; while the port has a wire, such a
 	// failure is handled and the item continues on it. The validator does not
@@ -154,7 +166,8 @@ type Emitted[T any] struct {
 }
 
 // NodeType describes a kind of node. A source sets Emit, a transform sets
-// Process, a sink sets Consume and a property sets none of them.
+// Process (Combine when it is a join, see IsJoin), a sink sets Consume and a
+// property sets none of them.
 //
 // Emit returns the source's entries, each routed on its own, and an error
 // when the whole source fails: then nothing is emitted. Process returns the
@@ -173,6 +186,12 @@ type Emitted[T any] struct {
 //
 // On a handled failure the returned item continues, so a node with an error
 // output must return the real item, not a zero value, together with the error.
+//
+// Combine is a join's Process: it is called once per source item with one
+// item per wired stream input, keyed by input name, an instance name ("p_2")
+// for a repeatable input. Every source that reaches one of a join's wired
+// inputs must reach all of them, so the items of a call come from the same
+// source item. Its result is routed like Process's.
 type NodeType[T any] struct {
 	ID, Label, Category string
 	Role                Role
@@ -181,6 +200,7 @@ type NodeType[T any] struct {
 
 	Emit    func(ctx context.Context, nc NodeContext) ([]Emitted[T], error)
 	Process func(ctx context.Context, nc NodeContext, item T) (T, string, error)
+	Combine func(ctx context.Context, nc NodeContext, in map[string]T) (T, string, error)
 	Consume func(ctx context.Context, nc NodeContext, item T) error
 }
 

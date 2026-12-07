@@ -116,8 +116,8 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   same name; unwired, the setting applies, wired, the value replaces it for the run (written over the setting after
   validation, so the setting's options do not constrain it, and a node relying on them must check the value itself).
   An optional input takes no inline value, and while it is wired the setting it shadows is not checked. The registry
-  refuses an optional output, an optional stream input, and an optional input without a same-named setting whose
-  kind holds its type. Wiring is an exact type match. Load folder's `extensions` is the first one: a wired `list`
+  refuses an optional output, an optional plain stream input (a repeatable one may be optional, see
+  `flowgraph.Port.Repeat`), and an optional value input without a same-named setting whose kind holds its type. Wiring is an exact type match. Load folder's `extensions` is the first one: a wired `list`
   property picks the extensions of a run or preview, normalized by `listVideos`. Old graphs, with no such wire,
   keep their setting and stay valid.
 - **A setting may carry a range, a whole-number flag and a show-when rule** (2026-12-07, `flowgraph.Setting`):
