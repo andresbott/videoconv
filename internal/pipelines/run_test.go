@@ -529,9 +529,12 @@ func TestReencodeConflictIsAnItemError(t *testing.T) {
 
 // TestOldReencodeNodeIsInvalid validates a Re-encode node saved before its
 // encoding settings: the bitrates of the default mode are missing, and the
-// stale quality is ignored.
+// stale quality is ignored. After the edit dialog's Apply, which stores the
+// defaults of the active settings, keeps the tag and drops the quality, the
+// node is valid and its tag names the output.
 func TestOldReencodeNodeIsInvalid(t *testing.T) {
-	doc := simpleChain(videoDir(t, "movie.mkv"), []DocNode{
+	dir := videoDir(t, "movie.mkv")
+	doc := simpleChain(dir, []DocNode{
 		node("re", "mock.reencode", map[string]any{"quality": "high", "tag": "hq"}, nil),
 	}, nil)
 	var got []string
@@ -541,6 +544,24 @@ func TestOldReencodeNodeIsInvalid(t *testing.T) {
 	want := []string{"/graph/nodes/1/settings/bitrateSmall", "/graph/nodes/1/settings/bitrateMedium", "/graph/nodes/1/settings/bitrateHigh"}
 	if !slices.Equal(got, want) {
 		t.Errorf("problems = %v, want %v", got, want)
+	}
+
+	applied := simpleChain(dir, []DocNode{
+		node("re", "mock.reencode", map[string]any{
+			"encoder": "vaapi", "codec": "h265", "qualityMode": "bitrate_by_height",
+			"bitrateSmall": float64(1500), "bitrateMedium": float64(1900), "bitrateHigh": float64(2200),
+			"h265Profile": "auto", "tag": "hq",
+		}, nil),
+	}, nil)
+	if ps := problems(applied); len(ps) != 0 {
+		t.Errorf("after Apply: problems = %v, want none", ps)
+	}
+	res, err := RunDocument(context.Background(), applied, nil, fakeProber{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/out/movie.hq.mkv"}; !slices.Equal(res.Outputs, want) || len(res.Errors) != 0 {
+		t.Errorf("after Apply: outputs = %v, errors = %v, want %v", res.Outputs, res.Errors, want)
 	}
 }
 
