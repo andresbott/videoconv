@@ -715,11 +715,15 @@ func TestShowWhenInvalidControllerHidesDependents(t *testing.T) {
 // "re" (x to v) and "lo" (x to a), a join "box" with the repeatable inputs v
 // (required) and a (optional) and the output f, a join "pair" with the plain
 // stream inputs v and a and the output f, a join "vbox" with the repeatable
-// input v and the output v, and a sink "sink" (in f).
+// input v and the output v, a transform "gen" with no input and the output v,
+// a join "obox" with the optional repeatable input v and the output v, and a
+// sink "sink" (in f).
 func joinRegistry(t *testing.T) *Registry[items] {
 	t.Helper()
 	optional := repeat("a", "a")
 	optional.Optional = true
+	optionalV := repeat("v", "v")
+	optionalV.Optional = true
 	r, err := NewRegistry(
 		NodeType[items]{ID: "src", Role: RoleSource, Emit: emit, Outputs: []Port{stream("x", "x")}},
 		NodeType[items]{ID: "re", Role: RoleTransform, Process: process, Inputs: []Port{stream("x", "x")},
@@ -731,6 +735,9 @@ func joinRegistry(t *testing.T) *Registry[items] {
 		NodeType[items]{ID: "pair", Role: RoleTransform, Combine: combine, Inputs: []Port{stream("v", "v"), stream("a", "a")},
 			Outputs: []Port{stream("f", "f")}},
 		NodeType[items]{ID: "vbox", Role: RoleTransform, Combine: combine, Inputs: []Port{repeat("v", "v")},
+			Outputs: []Port{stream("v", "v")}},
+		NodeType[items]{ID: "gen", Role: RoleTransform, Process: process, Outputs: []Port{stream("v", "v")}},
+		NodeType[items]{ID: "obox", Role: RoleTransform, Combine: combine, Inputs: []Port{optionalV},
 			Outputs: []Port{stream("v", "v")}},
 		NodeType[items]{ID: "sink", Role: RoleSink, Consume: consume, Inputs: []Port{stream("f", "f")}},
 	)
@@ -879,14 +886,31 @@ func TestValidatePlainJoinInputs(t *testing.T) {
 }
 
 // A join behind a node with an unwired stream input gets the "not connected"
-// problem of that node only: no source reaches the input it feeds, so that
-// input does not count in the same-source rule.
+// problem of that node only: no source reaches the input it feeds, and that
+// node's problem explains why, so that input does not count in the
+// same-source rule.
 func TestValidateJoinBehindUnwiredInput(t *testing.T) {
 	g := joinChain(e("e3", "r2", "v", "b", "v_2"))
 	g.Nodes = append(g.Nodes, n("r2", "re"))
 	want := []Problem{{Pointer: "/nodes/4", Msg: `stream input "x" is not connected`}}
 	if ps := joinRegistry(t).Validate(g); !reflect.DeepEqual(ps, want) {
 		t.Fatalf("got %v, want %v", ps, want)
+	}
+}
+
+// A wired input that no source reaches still counts in the same-source rule
+// when no unwired required stream input upstream of it is reported: nothing
+// else explains why its items never come.
+func TestValidateJoinBehindNodeWithoutSource(t *testing.T) {
+	for _, typ := range []string{"gen", "obox"} {
+		t.Run(typ, func(t *testing.T) {
+			g := joinChain(e("e3", "u", "v", "b", "v_2"))
+			g.Nodes = append(g.Nodes, n("u", typ))
+			want := []Problem{{Pointer: "/nodes/2", Msg: "inputs come from different sources"}}
+			if ps := joinRegistry(t).Validate(g); !reflect.DeepEqual(ps, want) {
+				t.Fatalf("got %v, want %v", ps, want)
+			}
+		})
 	}
 }
 

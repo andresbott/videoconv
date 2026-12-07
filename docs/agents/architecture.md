@@ -154,8 +154,9 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   stream input takes one wire too (each further wire is a problem, `input "p" has more than one wire`); any other
   node's stream input takes several (a fan-in). Every source that reaches one of a join's wired inputs must reach
   all of them (else `inputs come from different sources`), so several sources may feed one join and each source item
-  is joined on its own; a wired input no source reaches does not count, as the unwired input upstream of it is
-  reported already. The runner stays depth first: an
+  is joined on its own; a wired input no source reaches does not count when an unwired required stream input
+  upstream of it is reported already (that problem explains it), and counts as reached by no source otherwise (behind
+  a transform without a stream input, or a join whose optional inputs are all unwired). The runner stays depth first: an
   item that reaches a join is parked there, and after the source item's traversal the joins that source reaches
   run in topological order (computed once per run), so a join downstream of another runs after it.
   `Combine` gets one item per wired input, keyed by instance name, and its result is routed like `Process`'s;

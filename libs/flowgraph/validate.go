@@ -40,11 +40,13 @@ type validator[T any] struct {
 	types    []NodeType[T]
 	known    []bool
 	wires    []wire
+	unwired  map[int]bool // nodes with a reported unwired required stream input
 	problems []Problem
 }
 
 func newValidator[T any](r *Registry[T], g Graph) *validator[T] {
-	v := &validator[T]{g: g, types: make([]NodeType[T], len(g.Nodes)), known: make([]bool, len(g.Nodes))}
+	v := &validator[T]{g: g, types: make([]NodeType[T], len(g.Nodes)), known: make([]bool, len(g.Nodes)),
+		unwired: map[int]bool{}}
 	for i, n := range g.Nodes {
 		v.types[i], v.known[i] = r.Type(n.Type)
 	}
@@ -472,6 +474,7 @@ func (v *validator[T]) checkStreamInput(i int, p Port, join bool) {
 	in := v.incoming(i, p.Name)
 	if len(in) == 0 {
 		v.add(nodePtr(i), "stream input %q is not connected", p.Name)
+		v.unwired[i] = true
 		return
 	}
 	if !join {
@@ -493,6 +496,7 @@ func (v *validator[T]) checkGroup(i int, p Port) {
 	}
 	if len(in) == 0 && !p.Optional {
 		v.add(nodePtr(i), "stream input %q is not connected", p.Name)
+		v.unwired[i] = true
 	}
 	seen := map[string]bool{}
 	for _, w := range in {
@@ -507,8 +511,11 @@ func (v *validator[T]) checkGroup(i int, p Port) {
 // wires, on one of its wired stream inputs but not on another. The runner
 // joins the items of one source item, so each source that reaches a join must
 // reach all of its wired inputs; several sources may feed one join that way.
-// A wired input that no source reaches does not count: the unwired stream
-// input upstream of it is reported already.
+// A wired input that no source reaches does not count when an unwired
+// required stream input upstream of it is reported already (by
+// checkStreamWiring, which runs first): that problem explains it. Any other
+// input no source reaches (behind a transform without a stream input, or a
+// join whose optional inputs are all unwired) counts as reached by no source.
 func (v *validator[T]) checkJoinSources() {
 	for i := range v.g.Nodes {
 		if v.known[i] && IsJoin(v.types[i]) && !v.sameSources(i) {
@@ -518,7 +525,8 @@ func (v *validator[T]) checkJoinSources() {
 }
 
 // sameSources reports whether the same sources reach each wired stream input
-// of node i that some source reaches.
+// of node i, leaving out an input no source reaches behind a reported
+// unwired input.
 func (v *validator[T]) sameSources(i int) bool {
 	feeds := map[string][]int{} // wired stream input -> the nodes wired into it
 	for _, w := range v.wires {
@@ -528,8 +536,8 @@ func (v *validator[T]) sameSources(i int) bool {
 	}
 	var first map[int]bool
 	for _, from := range feeds {
-		sources := v.sourcesReaching(from)
-		if len(sources) == 0 {
+		sources, hitUnwired := v.sourcesReaching(from)
+		if len(sources) == 0 && hitUnwired {
 			continue
 		}
 		if first == nil {
@@ -542,9 +550,10 @@ func (v *validator[T]) sameSources(i int) bool {
 }
 
 // sourcesReaching returns the source nodes from which one of the nodes in
-// starts can be reached along stream wires, a start node included.
-func (v *validator[T]) sourcesReaching(starts []int) map[int]bool {
-	sources := map[int]bool{}
+// starts can be reached along stream wires, a start node included, and
+// whether the walk met a node with a reported unwired required stream input.
+func (v *validator[T]) sourcesReaching(starts []int) (sources map[int]bool, hitUnwired bool) {
+	sources = map[int]bool{}
 	seen := map[int]bool{}
 	queue := slices.Clone(starts)
 	for len(queue) > 0 {
@@ -557,13 +566,14 @@ func (v *validator[T]) sourcesReaching(starts []int) map[int]bool {
 		if v.types[u].Role == RoleSource {
 			sources[u] = true
 		}
+		hitUnwired = hitUnwired || v.unwired[u]
 		for _, w := range v.wires {
 			if w.to == u && w.fromPort.Stream {
 				queue = append(queue, w.from)
 			}
 		}
 	}
-	return sources
+	return sources, hitUnwired
 }
 
 func (v *validator[T]) hasOutgoing(node int, port string) bool {
