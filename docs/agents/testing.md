@@ -37,8 +37,12 @@ media libraries"). This is the one sanctioned exception to "never exclude a pack
 
 | Package | Tests (`make test`) | Coverage gate | Lint |
 |---|---|---|---|
-| `internal/ffmpegtranscode` | skipped (`MEDIA_PKGS`: `TestGetCmd` fails) | skipped (`COVERAGE_SKIP`; below 70%) | excluded (`.golangci.yaml` `exclusions.paths`) |
-| `internal/tmpl` | run | skipped (`COVERAGE_SKIP`) | excluded |
+| `internal/ffmpegtranscode` | skipped (`MEDIA_PKGS`: `TestGetCmd` fails) | skipped (`COVERAGE_SKIP`; below 70%) | linters excluded (`.golangci.yaml` `linters.exclusions.paths`); `gofmt` checked |
+| `internal/tmpl` | run | skipped (`COVERAGE_SKIP`) | linters excluded; `gofmt` checked |
+
+Both packages are excluded from the linters but still checked by `gofmt`: golangci-lint v2 applies
+`linters.exclusions.paths` to linters only, not to formatters. Both are `gofmt` clean, so keep them that way rather
+than excluding them from the formatter too.
 
 The lint findings behind the exclusion are gosec G204/G304 and govet's `reflect.Ptr`. `make benchmark` and
 `make cover-report` still run `./...`, media packages included. Fixing them means repairing the test, bringing

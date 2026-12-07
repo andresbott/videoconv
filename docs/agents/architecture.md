@@ -203,7 +203,8 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
 - Layer rules are documented and visualized, not enforced: depguard (or go-arch-lint) is planned in `TODO.md`.
 - CI does not call `make verify` — details and the planned fixes in [testing.md](testing.md).
 - The media packages (`internal/ffmpegtranscode`, `internal/tmpl`) are temporarily excluded from
-  the tests, the coverage gate and lint; repairing them and removing the exclusions is `TODO.md` → "Fix the media
+  the tests, the coverage gate and the linters (still checked by `gofmt`, as golangci-lint's formatters ignore
+  `linters.exclusions.paths`); repairing them and removing the exclusions is `TODO.md` → "Fix the media
   libraries" — [testing.md](testing.md).
 - Schema changes rely on GORM `AutoMigrate` only; there are no versioned migrations — [database.md](database.md).
 - `/health` and `/ready` always answer `OK` — [server-lifecycle.md](server-lifecycle.md).
