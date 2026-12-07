@@ -294,6 +294,7 @@ func encodeSettingsOf(settings map[string]any) encodeSettings {
 		Bitrate:       whole("bitrate"),
 		QualityLevel:  int(whole("qualityLevel")),
 		MaxHeight:     int(whole("maxHeight")),
+		H265Profile:   str(settings, "h265Profile"),
 	}
 }
 

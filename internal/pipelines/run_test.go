@@ -495,6 +495,40 @@ func TestReencodedPrediction(t *testing.T) {
 	}
 }
 
+// TestReencodedProfile predicts the H.265 profile and pixel format of the fake
+// movie's video track, an h264 High one in pixFmt, after a Re-encode with
+// each H.265 profile setting; a copied track keeps its own.
+func TestReencodedProfile(t *testing.T) {
+	source := func(pixFmt string) Media {
+		m := fakeMedia("movie.mkv")
+		m.Tracks[0].Profile, m.Tracks[0].PixelFormat = "High", pixFmt
+		return m
+	}
+	withProfile := func(e encodeSettings, p string) encodeSettings { e.H265Profile = p; return e }
+	tests := []struct {
+		name            string
+		pixFmt          string
+		e               encodeSettings
+		codec           string
+		profile, format string
+	}{
+		{"main from 10-bit", "yuv420p10le", withProfile(defaultEncodeSettings(), "main"), "hevc", "Main", "yuv420p"},
+		{"main10 from 8-bit", "yuv420p", withProfile(defaultEncodeSettings(), "main10"), "hevc", "Main 10", "yuv420p10le"},
+		{"auto from 8-bit", "yuv420p", defaultEncodeSettings(), "hevc", "Main", "yuv420p"},
+		{"auto from 10-bit", "yuv420p10le", defaultEncodeSettings(), "hevc", "Main 10", "yuv420p10le"},
+		{"copied keeps its own", "yuv420p", encodeSettings{Mode: modeFixedBitrate, Bitrate: 9000, H265Profile: "main10"},
+			"h264", "High", "yuv420p"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			v := mustReencode(t, source(tc.pixFmt), tc.e).Tracks[0]
+			if v.Codec != tc.codec || v.Profile != tc.profile || v.PixelFormat != tc.format {
+				t.Errorf("video = %s %q %s, want %s %q %s", v.Codec, v.Profile, v.PixelFormat, tc.codec, tc.profile, tc.format)
+			}
+		})
+	}
+}
+
 // TestQualityFactorFalls checks the mock curve keeps the whole bit rate at
 // level 0, half at the default 28, and falls with every level up to 51.
 func TestQualityFactorFalls(t *testing.T) {
@@ -521,7 +555,7 @@ func TestReencodeReadsDefaultsAndJSONNumbers(t *testing.T) {
 		}
 	}
 	want := encodeSettings{Mode: modeBitrateByHeight, BitrateSmall: 1500, BitrateMedium: 1900, BitrateHigh: 2200,
-		Bitrate: 2000, QualityLevel: 28}
+		Bitrate: 2000, QualityLevel: 28, H265Profile: "auto"}
 	if got := defaultEncodeSettings(); got != want {
 		t.Errorf("defaults: got %+v, want %+v", got, want)
 	}

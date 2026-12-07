@@ -186,10 +186,11 @@ const (
 // video track. Bit rates are kbps, as the user typed them.
 type encodeSettings struct {
 	Mode                                     string
-	BitrateSmall, BitrateMedium, BitrateHigh int64 // bitrate_by_height: below 720, 720–1079, 1080 and up
-	Bitrate                                  int64 // fixed_bitrate
-	QualityLevel                             int   // quality_level, 0–51
-	MaxHeight                                int   // 0 is none
+	BitrateSmall, BitrateMedium, BitrateHigh int64  // bitrate_by_height: below 720, 720–1079, 1080 and up
+	Bitrate                                  int64  // fixed_bitrate
+	QualityLevel                             int    // quality_level, 0–51
+	MaxHeight                                int    // 0 is none
+	H265Profile                              string // auto, main or main10; empty is auto
 }
 
 // targetKbps is the bit rate a video of the given height is re-encoded to,
@@ -213,6 +214,22 @@ func (e encodeSettings) targetKbps(height int) (int64, bool) {
 // at the default 28 to about 0.09 at 51.
 func qualityFactor(level int) float64 {
 	return 1 - float64(level)/56
+}
+
+// hevcProfile is the profile and pixel format, as ffprobe names them for
+// hevc, of a video in pixel format src re-encoded with e: main is 8-bit
+// yuv420p, main10 is yuv420p10le, and auto keeps src, in Main 10 when src is
+// 10-bit.
+func (e encodeSettings) hevcProfile(src string) (profile, pixFmt string) {
+	switch {
+	case e.H265Profile == "main":
+		return "Main", "yuv420p"
+	case e.H265Profile == "main10":
+		return "Main 10", "yuv420p10le"
+	case strings.Contains(src, "10"): // yuv420p10le, p010le and the like
+		return "Main 10", src
+	}
+	return "Main", src
 }
 
 // reencodedTrack predicts the video track t after a re-encode with e. In a
@@ -242,6 +259,7 @@ func (e encodeSettings) reencodedTrack(t Track, estimated bool) (Track, error) {
 		t.BitRate = int64(float64(t.BitRate) * qualityFactor(e.QualityLevel))
 	}
 	t.Codec = "hevc"
+	t.Profile, t.PixelFormat = e.hevcProfile(t.PixelFormat)
 	if taller {
 		t.Width = int(math.Round(float64(t.Width)*float64(e.MaxHeight)/float64(t.Height)/2)) * 2
 		t.Height = e.MaxHeight
