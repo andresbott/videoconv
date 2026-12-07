@@ -4,6 +4,7 @@ import { defineComponent, h } from 'vue'
 import { RouterView } from 'vue-router'
 import Toast from 'primevue/toast'
 import ConfirmDialog from 'primevue/confirmdialog'
+import Select from 'primevue/select'
 import PipelineEditorView from '@/views/PipelineEditorView.vue'
 import type { Graph, JobRun, Pipeline, PipelineValidation } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
@@ -555,6 +556,77 @@ describe('Pipeline editor', () => {
         cancel!.click()
         await flushPromises()
         expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+    })
+
+    describe('wires after a node edit', () => {
+        // A graph saved before Re-encode output video: its out still wired
+        // straight into Save's file input (edge 11), flagged by the server.
+        function staleWire(): Pipeline {
+            const g = userExample()
+            g.edges.push({
+                id: 'stale',
+                from: { node: 'high', port: 'out' },
+                to: { node: 'save', port: 'in' }
+            })
+            return pipeline({
+                graph: g,
+                valid: false,
+                problems: [{ pointer: '/graph/edges/11', detail: 'socket types differ' }]
+            })
+        }
+
+        function canvasEdge(w: VueWrapper, id: string) {
+            const edges = w.findComponent({ name: 'VueFlow' }).props('edges') as (FlowEdge & {
+                class?: string
+            })[]
+            return edges.find((e) => e.id === id)
+        }
+
+        async function editTag(w: VueWrapper, nodeId: string) {
+            w.findComponent({ name: 'VueFlow' }).vm.$emit('node-double-click', {
+                node: { id: nodeId }
+            })
+            await flushPromises()
+            typeIn('[data-test="node-edit-dialog"] [data-test="setting-tag"]', 'hq')
+            await flushPromises()
+            clickIn('[data-test="node-edit-apply"]')
+            await flushPromises()
+        }
+
+        it('keeps a wire that already did not fit, with its problem, when another node is edited', async () => {
+            vi.mocked(api.getPipeline).mockResolvedValue(staleWire())
+            const w = await mountEditor()
+            expect(canvasEdge(w, 'stale')?.class).toContain('edge-problem')
+
+            await editTag(w, 'low')
+            expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+            expect(canvasEdge(w, 'stale')?.class).toContain('edge-problem')
+        })
+
+        it('keeps a wire that already did not fit when its own node is edited', async () => {
+            vi.mocked(api.getPipeline).mockResolvedValue(staleWire())
+            const w = await mountEditor()
+            await editTag(w, 'high')
+            expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+            expect(canvasEdge(w, 'stale')?.class).toContain('edge-problem')
+        })
+
+        it('drops the wires a property’s type change breaks', async () => {
+            const w = await mountEditor()
+            expect(canvasEdge(w, 'e1')).toBeDefined()
+            w.findComponent({ name: 'VueFlow' }).vm.$emit('node-double-click', {
+                node: { id: 'prop' }
+            })
+            await flushPromises()
+            w.findAllComponents(Select)
+                .find((s) => s.props('inputId') === 'setting-type')!
+                .vm.$emit('update:modelValue', 'text')
+            await flushPromises()
+            clickIn('[data-test="node-edit-apply"]')
+            await flushPromises()
+            expect(canvasEdge(w, 'e1')).toBeUndefined()
+            expect(canvasEdge(w, 'e2')).toBeDefined()
+        })
     })
 
     it('adds a node from the palette', async () => {
