@@ -330,11 +330,9 @@ func (v *validator[T]) resolveEdges() {
 		if !v.known[from] || !v.known[to] {
 			continue // unknown types are already reported
 		}
-		out, okOut := findPort(v.types[from].Outputs, e.From.Port)
-		if okOut && v.types[from].Role == RoleProperty {
-			out.Type = string(propertyType(v.types[from], v.g.Nodes[from]))
-		}
+		out, okOut := v.outputPort(from, e.From.Port)
 		in, okIn := InputPort(v.types[to].Inputs, e.To.Port)
+		in.Type = PortType(v.types[to], v.g.Nodes[to], in)
 		switch {
 		case !okOut:
 			v.add(fmt.Sprintf("/edges/%d", j), "%q is not an output port of node %q", e.From.Port, e.From.Node)
@@ -346,6 +344,24 @@ func (v *validator[T]) resolveEdges() {
 			v.wires = append(v.wires, wire{idx: j, from: from, to: to, fromPort: out, toPort: in})
 		}
 	}
+}
+
+// outputPort returns the output port name of node i with its type resolved for
+// the node: a property's value output takes the node's own type (see
+// propertyType), any other port its PortType. The registry refuses TypeFrom on
+// value ports, so the two rules never meet.
+func (v *validator[T]) outputPort(i int, name string) (Port, bool) {
+	t, n := v.types[i], v.g.Nodes[i]
+	p, ok := findPort(t.Outputs, name)
+	if !ok {
+		return p, false
+	}
+	if t.Role == RoleProperty {
+		p.Type = string(propertyType(t, n))
+	} else {
+		p.Type = PortType(t, n, p)
+	}
+	return p, true
 }
 
 // checkCycles reports each edge that closes a cycle, found by depth-first

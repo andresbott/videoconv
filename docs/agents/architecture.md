@@ -167,6 +167,17 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   save node and broken ones through a join. A wired input with no item while another input got one is an unhandled
   failure (`input "p_1" got no item`), unless the source item already failed, handled or not (the earlier failure
   explains it). A done context stops the joins before the next call.
+- **A port may take its type from a select setting** (2026-12-07, `flowgraph.Port.TypeFrom`, `flowgraph.PortType`):
+  a stream port with `TypeFrom` has as its type the node's stored value of that setting when it is one of the
+  setting's options, else the setting's default; `Port.Type` must equal that default, so code that ignores
+  `TypeFrom` still sees a sensible type, and a repeatable input's instances share the rule. The registry refuses
+  `TypeFrom` on a value port (so a property's value output keeps its own rule) and a named setting that is missing,
+  is not a select, has no default, has a show-when rule or is shadowed by an optional input. The validator resolves
+  both ends of every edge with the nodes' settings before the exact type match, so a wire a Type change breaks is the
+  usual edge problem (`cannot connect video to audio`), and an invalid value is the select's own setting problem
+  while the ports take the default. The runner needs nothing: it does not check types. The engine knows no type
+  names; the catalogue's option values are the types (the Merge node's `type`). The Property node keeps its own
+  `type` setting rule (`propertyType`), resolved before this one.
 - **Load folder probes through `pipelines.Prober`** (2026-12-07): the interface is declared in `internal/pipelines`
   and returns the module's own `Media`; `FFProber` maps `libs/ffprobe`'s output onto it (`media.go`: which streams
   are tracks, what "has video" means), and `app/cmd` passes it in through `pipelines.Cfg.Prober`, so pipeline tests

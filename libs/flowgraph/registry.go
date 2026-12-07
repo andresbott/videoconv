@@ -173,7 +173,74 @@ func checkType[T any](t NodeType[T]) error {
 	if err := checkOptional(t); err != nil {
 		return err
 	}
+	if err := checkTypeFrom(t); err != nil {
+		return err
+	}
 	return checkSettings(t)
+}
+
+// PortType returns the type of port p on node n of type t: p.Type, or, when p
+// takes its type from a setting (Port.TypeFrom), n's stored value of that
+// setting when it is one of the setting's options, else the setting's default.
+func PortType[T any](t NodeType[T], n Node, p Port) string {
+	if p.TypeFrom == "" {
+		return p.Type
+	}
+	i := slices.IndexFunc(t.Settings, func(s Setting) bool { return s.Name == p.TypeFrom })
+	if i < 0 {
+		return p.Type
+	}
+	s := t.Settings[i]
+	if v, ok := n.Settings[s.Name].(string); ok && slices.Contains(s.Options, v) {
+		return v
+	}
+	if d, ok := s.Default.(string); ok {
+		return d
+	}
+	return p.Type
+}
+
+// checkTypeFrom checks the ports of t that take their type from a setting:
+// only stream ports may, and the setting must be a select of t with a default
+// equal to the port's Type, no show-when rule and no optional input shadowing
+// it. It runs after checkOptional.
+func checkTypeFrom[T any](t NodeType[T]) error {
+	for _, p := range append(append([]Port(nil), t.Inputs...), t.Outputs...) {
+		if p.TypeFrom == "" {
+			continue
+		}
+		if !p.Stream {
+			return fmt.Errorf("typeFrom on value port %q: only stream ports may take their type from a setting", p.Name)
+		}
+		if err := checkTypeFromSetting(t, p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkTypeFromSetting checks the setting the stream port p of t names in
+// TypeFrom.
+func checkTypeFromSetting[T any](t NodeType[T], p Port) error {
+	i := slices.IndexFunc(t.Settings, func(s Setting) bool { return s.Name == p.TypeFrom })
+	if i < 0 {
+		return fmt.Errorf("typeFrom names %q, which is not a setting of the type", p.TypeFrom)
+	}
+	s := t.Settings[i]
+	def, hasDefault := s.Default.(string)
+	switch {
+	case s.Kind != KindSelect:
+		return fmt.Errorf("typeFrom names %q, a %s setting, not a select", s.Name, s.Kind)
+	case !hasDefault:
+		return fmt.Errorf("typeFrom names %q, which has no default", s.Name)
+	case s.ShowWhen != nil:
+		return fmt.Errorf("typeFrom names %q, which has a show-when rule", s.Name)
+	case shadowed(t, s.Name):
+		return fmt.Errorf("typeFrom names %q, which an optional input shadows", s.Name)
+	case p.Type != def:
+		return fmt.Errorf("port %q has type %q, but its typeFrom default is %q", p.Name, p.Type, def)
+	}
+	return nil
 }
 
 // checkPortNames refuses a name that two inputs of t share, or two outputs:

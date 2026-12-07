@@ -74,6 +74,9 @@ func TestRegistryRejects(t *testing.T) {
 	for name, typ := range portNameCases() {
 		cases[name] = []NodeType[items]{typ.typ}
 	}
+	for name, typ := range typeFromCases() {
+		cases[name] = []NodeType[items]{typ.typ}
+	}
 	for name, types := range cases {
 		t.Run(name, func(t *testing.T) {
 			if _, err := NewRegistry(types...); err == nil {
@@ -147,6 +150,73 @@ func TestRegistryPortNameMessages(t *testing.T) {
 				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// typed returns a stream port whose type comes from the setting "kind".
+func typed(name, typ string) Port {
+	return Port{Name: name, Type: typ, Stream: true, TypeFrom: "kind"}
+}
+
+// mergeType returns a transform whose stream input "in" and output "out" take
+// their type from the select setting "kind" (options a and b, default a).
+func mergeType() NodeType[items] {
+	return NodeType[items]{ID: "merge", Role: RoleTransform, Process: process,
+		Inputs: []Port{typed("in", "a")}, Outputs: []Port{typed("out", "a")},
+		Settings: []Setting{{Name: "kind", Kind: KindSelect, Options: []string{"a", "b"}, Default: "a"}}}
+}
+
+// typeFromCases returns node types that misuse Port.TypeFrom, with the text the
+// registry's error must contain.
+func typeFromCases() map[string]struct {
+	typ  NodeType[items]
+	want string
+} {
+	with := func(change func(*NodeType[items])) NodeType[items] {
+		t := mergeType()
+		change(&t)
+		return t
+	}
+	return map[string]struct {
+		typ  NodeType[items]
+		want string
+	}{
+		"typeFrom names a missing setting": {with(func(t *NodeType[items]) { t.Inputs[0].TypeFrom = "nope" }),
+			`typeFrom names "nope", which is not a setting of the type`},
+		"typeFrom names a text setting": {with(func(t *NodeType[items]) {
+			t.Settings[0] = Setting{Name: "kind", Kind: KindText, Default: "a"}
+		}), `typeFrom names "kind", a text setting, not a select`},
+		"typeFrom names a select without a default": {with(func(t *NodeType[items]) { t.Settings[0].Default = nil }),
+			`typeFrom names "kind", which has no default`},
+		"port type differs from the default": {with(func(t *NodeType[items]) { t.Inputs[0].Type = "b" }),
+			`port "in" has type "b", but its typeFrom default is "a"`},
+		"typeFrom names a select with a show-when": {with(func(t *NodeType[items]) {
+			t.Settings = append(t.Settings, Setting{Name: "mode", Kind: KindSelect, Options: []string{"x"}})
+			t.Settings[0].ShowWhen = &ShowWhen{Setting: "mode", Values: []string{"x"}}
+		}), `typeFrom names "kind", which has a show-when rule`},
+		"typeFrom on a value port": {with(func(t *NodeType[items]) {
+			t.Inputs = append(t.Inputs, Port{Name: "v", Type: "text", TypeFrom: "kind"})
+		}), `typeFrom on value port "v": only stream ports may take their type from a setting`},
+		"typeFrom names a shadowed select": {with(func(t *NodeType[items]) {
+			t.Inputs = append(t.Inputs, Port{Name: "kind", Type: "text", Optional: true})
+		}), `typeFrom names "kind", which an optional input shadows`},
+	}
+}
+
+func TestRegistryTypeFromMessages(t *testing.T) {
+	for name, tc := range typeFromCases() {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewRegistry(tc.typ)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRegistryAcceptsTypeFrom(t *testing.T) {
+	if _, err := NewRegistry(mergeType()); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -76,6 +76,14 @@ type Port struct {
 	// failure is handled and the item continues on it. The validator does not
 	// require a wire on an error output.
 	Error bool
+	// TypeFrom names a KindSelect setting of the same node type whose value is
+	// the port's type: the node's stored value when it is one of the setting's
+	// options, else the setting's Default. Type must equal that default, so
+	// code that ignores TypeFrom still sees a sensible type. Only a stream port
+	// may have it; the registry also refuses a setting that is missing, is not
+	// a select, has no default, has a ShowWhen or is shadowed by an optional
+	// input. A repeatable input's instances share it. See PortType.
+	TypeFrom string
 }
 
 // SettingKind is the kind of a node setting.
