@@ -251,6 +251,12 @@ export interface NodeSetting {
     kind: NodeSettingKind
     // The allowed values of a select or multiSelect.
     options?: string[]
+    // A select's text to show per option, keyed by option; absent when it has
+    // none. An option without a label shows as itself; values stay the options.
+    // Key order means nothing: options gives the order.
+    optionLabels?: Record<string, string>
+    // A short text the editor shows under the setting's field; absent when none.
+    help?: string
     // Depends on kind; absent when there is none.
     default?: unknown
     required: boolean

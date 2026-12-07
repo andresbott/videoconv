@@ -181,12 +181,16 @@ type nodePortResponse struct {
 }
 
 type nodeSettingResponse struct {
-	Name     string   `json:"name"`
-	Label    string   `json:"label"`
-	Kind     string   `json:"kind"`
-	Options  []string `json:"options,omitempty"`
-	Default  any      `json:"default,omitempty"`
-	Required bool     `json:"required"`
+	Name    string   `json:"name"`
+	Label   string   `json:"label"`
+	Kind    string   `json:"kind"`
+	Options []string `json:"options,omitempty"`
+	// OptionLabels and Help are sent only when set; they are for display,
+	// values stay the raw options.
+	OptionLabels map[string]string `json:"optionLabels,omitempty"`
+	Help         string            `json:"help,omitempty"`
+	Default      any               `json:"default,omitempty"`
+	Required     bool              `json:"required"`
 	// Min, Max, Integer and ShowWhen are sent only when set, so a setting
 	// without rules reads as before.
 	Min      *float64                     `json:"min,omitempty"`
@@ -314,6 +318,7 @@ func toNodeTypeResponse(nt pipelines.NodeType) nodeTypeResponse {
 		}
 		settings = append(settings, nodeSettingResponse{
 			Name: s.Name, Label: s.Label, Kind: string(s.Kind), Options: s.Options,
+			OptionLabels: s.OptionLabels, Help: s.Help,
 			Default: s.Default, Required: s.Required,
 			Min: s.Min, Max: s.Max, Integer: s.Integer, ShowWhen: showWhen,
 		})

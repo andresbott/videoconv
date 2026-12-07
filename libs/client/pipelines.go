@@ -237,6 +237,13 @@ type NodeSetting struct {
 	Kind string `json:"kind"`
 	// Options are the allowed values of a select or multiSelect.
 	Options []string `json:"options,omitempty"`
+	// OptionLabels maps an option of a select to the text the editor shows
+	// for it; nil when the setting has none. An option without a label shows
+	// as itself; values are always the options, never their labels. Map order
+	// means nothing: Options gives the order.
+	OptionLabels map[string]string `json:"optionLabels,omitempty"`
+	// Help is a short text the editor shows under the setting's field; "" is none.
+	Help string `json:"help,omitempty"`
 	// Default depends on Kind; nil when there is none.
 	Default  any  `json:"default,omitempty"`
 	Required bool `json:"required"`
