@@ -2,6 +2,7 @@ package pipelines
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	fg "github.com/AndresBott/videoconv/libs/flowgraph"
@@ -137,10 +138,10 @@ func (a audioEncoder) bitRate(s audioSettings, n, rate int) int64 {
 		}
 		return int64(0.6 * float64(n*rate*16))
 	}
-	switch {
-	case n == 1:
+	switch n {
+	case 1:
 		return s.Mono * 1000
-	case n == 2:
+	case 2:
 		return s.Stereo * 1000
 	}
 	return s.Surround * 1000
@@ -239,4 +240,24 @@ func copyAudio() NodeType {
 			return v, "", nil
 		},
 	}
+}
+
+// mp4Audio are the audio codecs, as ffprobe names them, an MP4 file can hold.
+// The list is strict: a codec a recent ffmpeg might still put into MP4 (DTS,
+// PCM) is left out rather than guessed.
+var mp4Audio = map[string]bool{"aac": true, "mp3": true, "ac3": true, "eac3": true, "opus": true, "flac": true,
+	"alac": true}
+
+// audioFits fails when container c cannot hold one of m's audio tracks: MP4
+// takes the codecs of mp4Audio only, MKV takes any.
+func (m Media) audioFits(c string) error {
+	if c != "mp4" {
+		return nil
+	}
+	for _, t := range m.Tracks {
+		if t.Kind == TrackAudio && !mp4Audio[t.Codec] {
+			return fmt.Errorf("container: audio codec %s cannot go into MP4; use MKV or re-encode the audio", t.Codec)
+		}
+	}
+	return nil
 }

@@ -319,3 +319,71 @@ func TestPreviewWithAudio(t *testing.T) {
 		t.Errorf("outputs = %v, errors = %v, want %v", res.Outputs, res.Errors, want)
 	}
 }
+
+func TestAudioFits(t *testing.T) {
+	with := func(codec string) Media { return Media{Tracks: []Track{{Kind: TrackAudio, Codec: codec}}} }
+	for _, c := range []string{"aac", "mp3", "ac3", "eac3", "opus", "flac", "alac"} {
+		if err := with(c).audioFits("mp4"); err != nil {
+			t.Errorf("%s in mp4: %v", c, err)
+		}
+	}
+	for _, c := range []string{"truehd", "dts", "vorbis", "pcm_s16le"} {
+		if err := with(c).audioFits("mkv"); err != nil {
+			t.Errorf("%s in mkv: %v", c, err)
+		}
+	}
+	want := "container: audio codec truehd cannot go into MP4; use MKV or re-encode the audio"
+	if err := with("truehd").audioFits("mp4"); err == nil || err.Error() != want {
+		t.Errorf("truehd in mp4: %v, want %q", err, want)
+	}
+	if err := (Media{}).audioFits("mp4"); err != nil {
+		t.Errorf("unknown media: %v", err)
+	}
+}
+
+// TestCopyTrueHDIntoMP4: Copy audio of a TrueHD track into an mp4 Container
+// is an unhandled item error at the Container, in a run and a preview, with
+// no output; into an mkv Container the file is written.
+func TestCopyTrueHDIntoMP4(t *testing.T) {
+	m := fakeMedia("movie.mkv")
+	m.Tracks = slices.Clone(m.Tracks)
+	m.Tracks[2].Codec = "truehd"
+	prober := fakeProber{media: map[string]Media{"movie.mkv": m}}
+	dir := videoDir(t, "movie.mkv")
+	doc := audioChain(dir, node("a", "mock.audio_copy", nil, nil), "mp4")
+	modes := []struct {
+		name string
+		run  func() ([]ItemError, int, error)
+	}{
+		{"preview", func() ([]ItemError, int, error) {
+			res, err := PreviewDocument(context.Background(), doc, nil, prober)
+			return res.Errors, len(res.Outputs), err
+		}},
+		{"run", func() ([]ItemError, int, error) {
+			res, err := RunDocument(context.Background(), doc, nil, prober)
+			return res.Errors, len(res.Outputs), err
+		}},
+	}
+	msg := "container: audio codec truehd cannot go into MP4; use MKV or re-encode the audio"
+	for _, md := range modes {
+		t.Run(md.name, func(t *testing.T) {
+			errs, outputs, err := md.run()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(errs) != 1 || errs[0].NodeID != "c" || errs[0].Msg != msg || errs[0].Handled {
+				t.Errorf("errors = %+v", errs)
+			}
+			if outputs != 0 {
+				t.Errorf("%d outputs, want none", outputs)
+			}
+		})
+	}
+	res, err := RunDocument(context.Background(), audioChain(dir, node("a", "mock.audio_copy", nil, nil), "mkv"), nil, prober)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/out/movie.mkv"}; !slices.Equal(res.Outputs, want) || len(res.Errors) != 0 {
+		t.Errorf("mkv: outputs = %v, errors = %v, want %v", res.Outputs, res.Errors, want)
+	}
+}

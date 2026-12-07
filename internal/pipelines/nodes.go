@@ -469,8 +469,9 @@ func container() NodeType {
 // Container's input instances: its name, tags, source and error come from the
 // video input of the lowest index; its media holds the tracks of each input's
 // kind, video inputs first, then audio, then subtitle, each group in index
-// order (composed). It fails without a video input or on an input that is
-// none of the Container's.
+// order (composed). It fails without a video input, on an input that is
+// none of the Container's, or when c cannot hold one of the audio tracks
+// (Media.audioFits).
 func contained(c string, in map[string]video) (video, error) {
 	type part struct {
 		group, n int // the index of the group in containerInputs, the instance number
@@ -496,6 +497,9 @@ func contained(c string, in map[string]video) (video, error) {
 	v := in[parts[0].name]
 	v.Ext = "." + c
 	v.Media = composed(c, media)
+	if err := v.Media.audioFits(c); err != nil {
+		return video{}, err
+	}
 	return v, nil
 }
 
