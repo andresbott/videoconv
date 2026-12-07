@@ -176,11 +176,11 @@ func listVideos(folder string, exts []string) ([]string, error) {
 // failed, where a wire makes it a handled failure and no wire an unhandled one
 // that ends its path. When the prober cannot probe at all (even with no file
 // listed), or the run's context is done, the whole source fails and nothing is
-// emitted. Its optional
-// extensions input shadows the extensions setting: a wired list replaces it
-// for the run, unchecked against the setting's options, and listVideos
-// normalizes it. The web editor lists a node's sockets and its edit dialog's
-// fields in the order of its inputs, so extensions comes first in both.
+// emitted. Its optional extensions input shadows the extensions setting: a
+// wired list replaces it for the run, unchecked against the setting's options,
+// and listVideos normalizes it. The web editor lists a node's sockets and its
+// edit dialog's fields in the order of its inputs, so extensions comes first
+// in both.
 func loadFolder(env *execEnv) NodeType {
 	return NodeType{
 		ID: "mock.load_folder", Label: "Load videos from folder", Category: "Sources", Role: fg.RoleSource,
@@ -226,8 +226,7 @@ func loadFolder(env *execEnv) NodeType {
 // "failed", with no media and the reason in Err, when the probe fails or the
 // file holds no video track. The reason starts with the file's path, as it is
 // all an item error tells about the file. In a preview it logs the file as an
-// input either way. It fails, failing the whole source, when the prober cannot
-// probe at all (ErrProberUnavailable) or ctx is done.
+// input either way. It fails, failing the whole source, when ctx is done.
 func loadVideo(ctx context.Context, env *execEnv, folder, f string) (fg.Emitted[video], error) {
 	ext := filepath.Ext(f)
 	v := video{Name: strings.TrimSuffix(f, ext), Ext: ext, Source: filepath.Join(folder, f)}
@@ -235,8 +234,6 @@ func loadVideo(ctx context.Context, env *execEnv, folder, f string) (fg.Emitted[
 	m, err := env.prober.Probe(pctx, v.Source)
 	cancel()
 	switch {
-	case errors.Is(err, ErrProberUnavailable):
-		return fg.Emitted[video]{}, err
 	case ctx.Err() != nil:
 		return fg.Emitted[video]{}, ctx.Err()
 	case err != nil:

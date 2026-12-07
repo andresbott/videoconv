@@ -139,8 +139,8 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   item error names no file otherwise). A prober that cannot probe at all (`ErrProberUnavailable`: ffprobe missing,
   or a service built without a prober) fails load folder as a whole source, as no file can be judged and one
   failure is clearer than one per file; it does so after listing the folder (a folder error comes first) and also
-  when no file matched, so a broken setup never passes as an empty folder. Each probe has a 60 second timeout on top of the run's context, so a hung
-  probe fails one file instead of blocking the run.
+  when no file matched, so a broken setup never passes as an empty folder. Each probe has a 60 second timeout on
+  top of the run's context, so a hung probe fails one file instead of blocking the run.
 - **A pipeline runs as a job** (2026-11-30, scheduled 2026-12-01): `internal/jobs` has a hidden job `pipeline` (not
   listed, triggered or scheduled by name) whose run params carry the pipeline id and property values; it calls the
   `jobs.PipelineExecutor` interface, which `pipelines.Service.Execute` satisfies and `app/cmd` passes in. So a
