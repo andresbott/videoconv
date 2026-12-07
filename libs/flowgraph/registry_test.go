@@ -9,10 +9,12 @@ import (
 
 type items = []string
 
-func emit(context.Context, NodeContext) ([]items, error)               { return nil, nil }
-func process(_ context.Context, _ NodeContext, i items) (items, error) { return i, nil }
-func consume(context.Context, NodeContext, items) error                { return nil }
-func stream(name, typ string) Port                                     { return Port{Name: name, Type: typ, Stream: true} }
+func emit(context.Context, NodeContext) ([]Emitted[items], error) { return nil, nil }
+func process(_ context.Context, _ NodeContext, i items) (items, string, error) {
+	return i, "", nil
+}
+func consume(context.Context, NodeContext, items) error { return nil }
+func stream(name, typ string) Port                      { return Port{Name: name, Type: typ, Stream: true} }
 func srcType() NodeType[items] {
 	return NodeType[items]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")}, Emit: emit}
 }

@@ -174,20 +174,20 @@ func loadFolder(env *execEnv) NodeType {
 			{Name: "extensions", Label: "Extensions", Kind: fg.KindMultiSelect, Options: slices.Clone(videoExtensions),
 				Default: []string{"mkv", "mp4"}, Required: true},
 		},
-		Emit: func(_ context.Context, nc fg.NodeContext) ([]video, error) {
+		Emit: func(_ context.Context, nc fg.NodeContext) ([]fg.Emitted[video], error) {
 			folder := str(nc.Values, "folder")
 			files, err := listVideos(folder, textList(nc.Settings["extensions"]))
 			if err != nil {
 				return nil, err
 			}
-			items := make([]video, 0, len(files))
+			items := make([]fg.Emitted[video], 0, len(files))
 			for _, f := range files {
 				ext := filepath.Ext(f)
 				v := video{Name: strings.TrimSuffix(f, ext), Ext: ext, Source: filepath.Join(folder, f), Media: mockMedia(f)}
 				if env.preview {
 					env.inputs.add(PreviewFile{Path: v.Source, Media: v.Media})
 				}
-				items = append(items, v)
+				items = append(items, fg.Emitted[video]{Item: v})
 			}
 			return items, nil
 		},
@@ -202,14 +202,14 @@ func reencode() NodeType {
 			{Name: "quality", Label: "Quality", Kind: fg.KindSelect, Options: []string{"high", "low"}, Default: "high"},
 			{Name: "tag", Label: "Tag", Kind: fg.KindText, Default: ""},
 		},
-		Process: func(_ context.Context, nc fg.NodeContext, v video) (video, error) {
+		Process: func(_ context.Context, nc fg.NodeContext, v video) (video, string, error) {
 			tag := str(nc.Settings, "tag")
 			if tag == "" {
 				tag = str(nc.Settings, "quality")
 			}
 			v.Tags = append(slices.Clone(v.Tags), tag)
 			v.Media = v.Media.reencoded(str(nc.Settings, "quality"))
-			return v, nil
+			return v, "", nil
 		},
 	}
 }
@@ -221,11 +221,11 @@ func container() NodeType {
 		Settings: []fg.Setting{
 			{Name: "container", Label: "Container", Kind: fg.KindSelect, Options: []string{"mp4", "mkv"}, Default: "mp4"},
 		},
-		Process: func(_ context.Context, nc fg.NodeContext, v video) (video, error) {
+		Process: func(_ context.Context, nc fg.NodeContext, v video) (video, string, error) {
 			c := str(nc.Settings, "container")
 			v.Ext = "." + c
 			v.Media = v.Media.remuxed(c)
-			return v, nil
+			return v, "", nil
 		},
 	}
 }

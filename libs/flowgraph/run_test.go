@@ -29,27 +29,27 @@ type rig struct {
 
 func (r *rig) registry(t *testing.T) *Registry[thing] {
 	t.Helper()
-	tag := func(nc NodeContext, it thing) (thing, error) {
+	tag := func(nc NodeContext, it thing) (thing, string, error) {
 		r.called = append(r.called, nc.NodeID)
 		if r.failOn[0] == nc.NodeID && r.failOn[1] == it.Name {
-			return it, errors.New("boom")
+			return it, "", errors.New("boom")
 		}
 		if r.cancels == nc.NodeID {
 			r.cancel()
 		}
-		return thing{Name: it.Name, Tags: append(slices.Clone(it.Tags), nc.NodeID)}, nil
+		return thing{Name: it.Name, Tags: append(slices.Clone(it.Tags), nc.NodeID)}, "", nil
 	}
 	reg, err := NewRegistry(
 		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")},
-			Emit: func(_ context.Context, nc NodeContext) ([]thing, error) {
+			Emit: func(_ context.Context, nc NodeContext) ([]Emitted[thing], error) {
 				r.called = append(r.called, nc.NodeID)
 				if nc.NodeID == "bad" {
 					return nil, errors.New("no emit")
 				}
-				return []thing{{Name: "a"}, {Name: "b"}}, nil
+				return []Emitted[thing]{{Item: thing{Name: "a"}}, {Item: thing{Name: "b"}}}, nil
 			}},
 		NodeType[thing]{ID: "step", Role: RoleTransform, Inputs: []Port{stream("x", "x")}, Outputs: []Port{stream("x", "x")},
-			Process: func(_ context.Context, nc NodeContext, it thing) (thing, error) { return tag(nc, it) }},
+			Process: func(_ context.Context, nc NodeContext, it thing) (thing, string, error) { return tag(nc, it) }},
 		NodeType[thing]{ID: "sink", Role: RoleSink,
 			Inputs:   []Port{stream("x", "x"), {Name: "dir", Type: "path"}, {Name: "n", Type: "number"}},
 			Settings: []Setting{{Name: "mode", Kind: KindText, Default: "fast"}},
@@ -322,7 +322,9 @@ func TestCancelInLastNodeOfLastItemIsReported(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	reg, err := NewRegistry(
 		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")},
-			Emit: func(context.Context, NodeContext) ([]thing, error) { return []thing{{Name: "a"}}, nil }},
+			Emit: func(context.Context, NodeContext) ([]Emitted[thing], error) {
+				return []Emitted[thing]{{Item: thing{Name: "a"}}}, nil
+			}},
 		NodeType[thing]{ID: "sink", Role: RoleSink, Inputs: []Port{stream("x", "x")},
 			Consume: func(ctx context.Context, _ NodeContext, _ thing) error { cancel(); return ctx.Err() }},
 	)
@@ -340,7 +342,9 @@ func TestNodeContextMapsArePerCall(t *testing.T) {
 	var seen []map[string]any
 	reg, err := NewRegistry(
 		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")},
-			Emit: func(context.Context, NodeContext) ([]thing, error) { return []thing{{Name: "a"}, {Name: "b"}}, nil }},
+			Emit: func(context.Context, NodeContext) ([]Emitted[thing], error) {
+				return []Emitted[thing]{{Item: thing{Name: "a"}}, {Item: thing{Name: "b"}}}, nil
+			}},
 		NodeType[thing]{ID: "sink", Role: RoleSink, Inputs: []Port{stream("x", "x")},
 			Settings: []Setting{{Name: "mode", Kind: KindText, Default: "fast"}},
 			Consume: func(_ context.Context, nc NodeContext, _ thing) error {
@@ -418,7 +422,9 @@ func TestOptionalInputShadowsItsSetting(t *testing.T) {
 	var seen []string
 	reg, err := NewRegistry(
 		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")},
-			Emit: func(context.Context, NodeContext) ([]thing, error) { return []thing{{Name: "a"}, {Name: "b"}}, nil }},
+			Emit: func(context.Context, NodeContext) ([]Emitted[thing], error) {
+				return []Emitted[thing]{{Item: thing{Name: "a"}}, {Item: thing{Name: "b"}}}, nil
+			}},
 		NodeType[thing]{ID: "sink", Role: RoleSink,
 			Inputs:   []Port{stream("x", "x"), {Name: "exts", Type: "list", Optional: true}},
 			Settings: []Setting{{Name: "exts", Kind: KindTextList, Default: []string{"a"}}},
@@ -477,7 +483,9 @@ func TestListSettingsArePerCall(t *testing.T) {
 	var seen []string
 	reg, err := NewRegistry(
 		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")},
-			Emit: func(context.Context, NodeContext) ([]thing, error) { return []thing{{Name: "a"}, {Name: "b"}}, nil }},
+			Emit: func(context.Context, NodeContext) ([]Emitted[thing], error) {
+				return []Emitted[thing]{{Item: thing{Name: "a"}}, {Item: thing{Name: "b"}}}, nil
+			}},
 		NodeType[thing]{ID: "sink", Role: RoleSink, Inputs: []Port{stream("x", "x")},
 			Settings: []Setting{{Name: "exts", Kind: KindMultiSelect, Options: []string{"mkv", "mp4", "avi"}, Default: def}},
 			Consume: func(_ context.Context, nc NodeContext, _ thing) error {

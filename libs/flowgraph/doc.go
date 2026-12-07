@@ -9,4 +9,6 @@
 // the same name, which applies until a wire replaces it (see Port.Optional).
 // A node may have several stream outputs and sends each item down one of
 // them; an error output carries the items the node failed (see Port.Error).
+// A failed item on a wired error output continues there as a handled
+// failure, which does not make the report fail (see NodeType and Report).
 package flowgraph

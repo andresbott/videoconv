@@ -115,16 +115,43 @@ type NodeContext struct {
 	Values map[string]any
 }
 
+// Emitted is one entry a source emits: the item, the stream output it takes
+// ("" for the node's default output) and the failure of this item only (nil
+// when it has none). It is routed like a transform's result (see NodeType).
+type Emitted[T any] struct {
+	Item T
+	Out  string
+	Err  error
+}
+
 // NodeType describes a kind of node. A source sets Emit, a transform sets
 // Process, a sink sets Consume and a property sets none of them.
+//
+// Emit returns the source's entries, each routed on its own, and an error
+// when the whole source fails: then nothing is emitted. Process returns the
+// item, the name of the stream output it takes ("" for the default output, the
+// first stream output that is not an error output) and the item's failure.
+// The runner routes each result:
+//
+//  1. No error: the item takes the named output, or the default one. Naming
+//     an unknown output or an error output is a node bug, recorded as an
+//     unhandled failure; the item's path ends.
+//  2. An error, with an error output named, or none named and the node has
+//     one (the first is used): when that output has a wire the item continues
+//     there and the failure is handled; unwired, the path ends and the failure
+//     is unhandled.
+//  3. Any other error is unhandled and ends the item's path.
+//
+// On a handled failure the returned item continues, so a node with an error
+// output must return the real item, not a zero value, together with the error.
 type NodeType[T any] struct {
 	ID, Label, Category string
 	Role                Role
 	Inputs, Outputs     []Port
 	Settings            []Setting
 
-	Emit    func(ctx context.Context, nc NodeContext) ([]T, error)
-	Process func(ctx context.Context, nc NodeContext, item T) (T, error)
+	Emit    func(ctx context.Context, nc NodeContext) ([]Emitted[T], error)
+	Process func(ctx context.Context, nc NodeContext, item T) (T, string, error)
 	Consume func(ctx context.Context, nc NodeContext, item T) error
 }
 

@@ -74,6 +74,16 @@ func defaultOutput(ports []Port) (Port, bool) {
 	return Port{}, false
 }
 
+// firstErrorOutput returns the first error output among ports.
+func firstErrorOutput(ports []Port) (Port, bool) {
+	for _, p := range ports {
+		if p.Stream && p.Error {
+			return p, true
+		}
+	}
+	return Port{}, false
+}
+
 // nodeIndex returns the index of the node with the given id, or -1.
 func (v *validator[T]) nodeIndex(id string) int {
 	return slices.IndexFunc(v.g.Nodes, func(n Node) bool { return n.ID == id })

@@ -115,6 +115,15 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   kind holds its type. Wiring is an exact type match. Load folder's `extensions` is the first one: a wired `list`
   property picks the extensions of a run or preview, normalized by `listVideos`. Old graphs, with no such wire,
   keep their setting and stay valid.
+- **A node may have several stream outputs and error outputs** (2026-12-07, `flowgraph.Port.Error`): each item a
+  node produces takes exactly one output, chosen by the node (`Process` returns the item, the output and an error;
+  `Emit` returns one `flowgraph.Emitted` per item, plus an error for the whole source); the default output, taken
+  when the node names none, is its first stream output that is not an error output, and a source or transform must
+  have one. A failed item sent to a wired error output continues there as a handled failure
+  (`ItemError.Handled`), which does not count in `Report.Failed`; unwired, or on a node without an error output, the
+  failure is unhandled and ends the item's path, as before. Naming an unknown output, or an error output without an
+  error, is an unhandled failure. The validator does not require a wire on an error output; an unwired ordinary
+  stream output of a non-sink is still a problem. The runner keeps successors per (node, output port).
 - **A pipeline runs as a job** (2026-11-30, scheduled 2026-12-01): `internal/jobs` has a hidden job `pipeline` (not
   listed, triggered or scheduled by name) whose run params carry the pipeline id and property values; it calls the
   `jobs.PipelineExecutor` interface, which `pipelines.Service.Execute` satisfies and `app/cmd` passes in. So a

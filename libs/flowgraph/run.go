@@ -37,43 +37,62 @@ const (
 
 // Event is a progress notification. Source is the id of the source node and
 // Item the item's index within that source. NodeID and Err are set where they
-// apply.
+// apply; Handled is set on an ItemFailed whose item continued on a wired
+// error output.
 type Event struct {
-	Kind   EventKind
-	Source string
-	Item   int
-	NodeID string
-	Err    error
+	Kind    EventKind
+	Source  string
+	Item    int
+	NodeID  string
+	Err     error
+	Handled bool
 }
 
 // Observer receives events while a graph runs. It may be nil.
 type Observer func(Event)
 
 // ItemError is a node failure for one item. Item is -1 when the source itself
-// failed to emit.
+// failed to emit. Handled is true when the item continued on a wired error
+// output; an unhandled failure ended the item's path.
 type ItemError struct {
-	Source string
-	Item   int
-	NodeID string
-	Err    error
+	Source  string
+	Item    int
+	NodeID  string
+	Err     error
+	Handled bool
 }
 
-// Report summarises a run: the number of items emitted by all sources and the
-// failures.
+// Report summarises a run: the number of items emitted by all sources (failed
+// entries of a source included) and the failures, handled or not.
 type Report struct {
 	Items  int
 	Errors []ItemError
 }
 
-// Failed reports whether any node failed.
-func (r Report) Failed() bool { return len(r.Errors) > 0 }
+// Failed reports whether an unhandled failure happened.
+func (r Report) Failed() bool {
+	return slices.ContainsFunc(r.Errors, func(e ItemError) bool { return !e.Handled })
+}
+
+// Handled returns the number of handled failures.
+func (r Report) Handled() int {
+	n := 0
+	for _, e := range r.Errors {
+		if e.Handled {
+			n++
+		}
+	}
+	return n
+}
 
 // Run validates g and runs it: sources in node order, each item pushed depth
-// first through the outgoing stream edges, in edge order, before the next
-// item starts. props supplies property values by name. A node error is
-// recorded in the report and ends that item's path only. When ctx is done the
-// run stops before the next node call, or after a node call that failed with
-// ctx done, and returns ctx.Err() with the report so far.
+// first through the stream edges of the output its node chose, in edge order,
+// before the next item starts. props supplies property values by name. A
+// failure is recorded in the report; it ends that item's path unless the node
+// sent the item to a wired error output (see NodeType for the routing rules).
+// When ctx is done the run stops before the next node call, or after a node
+// call that failed with ctx done, and returns ctx.Err() with the report so
+// far.
 func (r *Registry[T]) Run(ctx context.Context, g Graph, props map[string]any, obs Observer) (Report, error) {
 	if ps := r.Validate(g); len(ps) > 0 {
 		return Report{}, &InvalidGraphError{Problems: ps}
@@ -99,20 +118,21 @@ type runner[T any] struct {
 	report Report
 
 	byID map[string]int
-	outs [][]int // stream successors by node, in edge order
+	outs []map[string][]int // stream successors by node and output port, in edge order
 	ncs  []NodeContext
 
 	source string // id of the source being run
 	item   int    // index of the item being run
 }
 
-// index resolves node ids and collects the stream successors of every node.
+// index resolves node ids and collects the stream successors of every node,
+// by output port.
 func (rn *runner[T]) index() {
 	rn.byID = make(map[string]int, len(rn.g.Nodes))
 	for i, n := range rn.g.Nodes {
 		rn.byID[n.ID] = i
 	}
-	rn.outs = make([][]int, len(rn.g.Nodes))
+	rn.outs = make([]map[string][]int, len(rn.g.Nodes))
 	for _, e := range rn.g.Edges {
 		from, okFrom := rn.byID[e.From.Node]
 		to, okTo := rn.byID[e.To.Node]
@@ -120,7 +140,10 @@ func (rn *runner[T]) index() {
 			continue // Validate refuses such graphs; never attach to node 0
 		}
 		if p, _ := findPort(rn.types[from].Outputs, e.From.Port); p.Stream {
-			rn.outs[from] = append(rn.outs[from], to)
+			if rn.outs[from] == nil {
+				rn.outs[from] = map[string][]int{}
+			}
+			rn.outs[from][p.Name] = append(rn.outs[from][p.Name], to)
 		}
 	}
 }
@@ -235,15 +258,18 @@ func cloneList(v any) any {
 	return v
 }
 
-func (rn *runner[T]) notify(kind EventKind, nodeID string, err error) {
+// notify sends ev, stamped with the current source and item, to the observer.
+func (rn *runner[T]) notify(ev Event) {
 	if rn.obs != nil {
-		rn.obs(Event{Kind: kind, Source: rn.source, Item: rn.item, NodeID: nodeID, Err: err})
+		ev.Source, ev.Item = rn.source, rn.item
+		rn.obs(ev)
 	}
 }
 
-func (rn *runner[T]) fail(nodeID string, err error) {
-	rn.report.Errors = append(rn.report.Errors, ItemError{Source: rn.source, Item: rn.item, NodeID: nodeID, Err: err})
-	rn.notify(ItemFailed, nodeID, err)
+func (rn *runner[T]) fail(nodeID string, err error, handled bool) {
+	rn.report.Errors = append(rn.report.Errors,
+		ItemError{Source: rn.source, Item: rn.item, NodeID: nodeID, Err: err, Handled: handled})
+	rn.notify(Event{Kind: ItemFailed, NodeID: nodeID, Err: err, Handled: handled})
 }
 
 func (rn *runner[T]) runSources(ctx context.Context) error {
@@ -258,54 +284,113 @@ func (rn *runner[T]) runSources(ctx context.Context) error {
 	return nil
 }
 
+// runSource runs source node i and routes each entry it emits, one item to
+// its end before the next. A whole-source failure is recorded as item -1.
 func (rn *runner[T]) runSource(ctx context.Context, i int) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	id := rn.g.Nodes[i].ID
 	rn.source, rn.item = id, -1
-	items, err := rn.types[i].Emit(ctx, rn.callContext(i))
+	entries, err := rn.types[i].Emit(ctx, rn.callContext(i))
 	if err != nil {
-		rn.fail(id, err)
-		return nil
+		rn.fail(id, err, false)
+		return ctx.Err()
 	}
-	rn.report.Items += len(items)
-	for k, it := range items {
+	rn.report.Items += len(entries)
+	for k, en := range entries {
 		rn.item = k
-		rn.notify(ItemStarted, "", nil)
-		rn.notify(NodeDone, id, nil)
-		for _, next := range rn.outs[i] {
-			if err := rn.visit(ctx, next, it); err != nil {
-				return err
-			}
+		rn.notify(Event{Kind: ItemStarted})
+		if err := rn.forward(ctx, i, en.Item, en.Out, en.Err); err != nil {
+			return err
 		}
-		rn.notify(ItemFinished, "", nil)
+		rn.notify(Event{Kind: ItemFinished})
 	}
 	return nil
 }
 
 // visit runs node i on item and then its successors. Only a done context is
-// returned as an error; node errors are recorded and end the path.
+// returned as an error; node failures are recorded.
 func (rn *runner[T]) visit(ctx context.Context, i int, item T) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	t, nc, id := rn.types[i], rn.callContext(i), rn.g.Nodes[i].ID
+	t, nc := rn.types[i], rn.callContext(i)
+	var out string
 	var err error
 	if t.Role == RoleSink {
 		err = t.Consume(ctx, nc, item)
 	} else {
-		item, err = t.Process(ctx, nc, item)
+		item, out, err = t.Process(ctx, nc, item)
 	}
-	if err != nil {
-		rn.fail(id, err)
-		return ctx.Err()
+	return rn.forward(ctx, i, item, out, err)
+}
+
+// forward routes node i's result (item, the output it named and its error)
+// and visits the successors on the output the item takes. A failure is
+// recorded without a NodeDone; when ctx is done after it, the run stops before
+// any successor runs.
+func (rn *runner[T]) forward(ctx context.Context, i int, item T, out string, err error) error {
+	id := rn.g.Nodes[i].ID
+	port, handled, failure := rn.route(i, out, err)
+	if failure != nil {
+		rn.fail(id, failure, handled)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	} else {
+		rn.notify(Event{Kind: NodeDone, NodeID: id})
 	}
-	rn.notify(NodeDone, id, nil)
-	for _, next := range rn.outs[i] {
+	for _, next := range rn.outs[i][port] {
 		if err := rn.visit(ctx, next, item); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// route applies the routing rules (see NodeType) to node i's result. It
+// returns the output port the item continues on ("" when its path ends),
+// whether the failure is handled, and the failure to record (nil when none).
+func (rn *runner[T]) route(i int, out string, err error) (port string, handled bool, failure error) {
+	if err == nil {
+		port, failure = rn.routeItem(i, out)
+		return port, false, failure
+	}
+	return rn.routeFailure(i, out, err)
+}
+
+// routeItem is rule 1: an item without an error takes the named output, or
+// the default output; naming an unknown or an error output is a node bug. A
+// sink has no outputs, so its items take none.
+func (rn *runner[T]) routeItem(i int, out string) (string, error) {
+	outputs := rn.types[i].Outputs
+	if out == "" {
+		p, _ := defaultOutput(outputs)
+		return p.Name, nil
+	}
+	p, ok := findPort(outputs, out)
+	switch {
+	case !ok || !p.Stream:
+		return "", fmt.Errorf("node returned unknown output %q", out)
+	case p.Error:
+		return "", fmt.Errorf("node sent an item to error output %q without an error", out)
+	}
+	return p.Name, nil
+}
+
+// routeFailure is rules 2 and 3: a failed item continues on the error output
+// it names, or on the node's first one when it names none, while that output
+// has a wire; otherwise its path ends and the failure is unhandled.
+func (rn *runner[T]) routeFailure(i int, out string, err error) (port string, handled bool, failure error) {
+	outputs := rn.types[i].Outputs
+	target, ok := firstErrorOutput(outputs)
+	if out != "" {
+		target, ok = findPort(outputs, out)
+		ok = ok && target.Stream && target.Error
+	}
+	if !ok || len(rn.outs[i][target.Name]) == 0 {
+		return "", false, err
+	}
+	return target.Name, true, err
 }
