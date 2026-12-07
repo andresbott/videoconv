@@ -136,6 +136,44 @@ describe('NodeEditDialog', () => {
             apply()
             expect(w.emitted('apply')).toEqual([[{ mode: 'a', x: 5 }, {}]])
         })
+
+        it('Apply on an old Re-encode node stores the defaults and its tag, without quality', async () => {
+            const reencode = nodeTypes.find((t) => t.id === 'mock.reencode') as NodeType
+            const node = toFlow({
+                version: 1,
+                nodes: [
+                    {
+                        id: 're',
+                        type: reencode.id,
+                        position: { x: 0, y: 0 },
+                        settings: { quality: 'high', tag: 'hq' },
+                        inputs: {}
+                    }
+                ],
+                edges: []
+            }).nodes[0]!
+            const w = mount(NodeEditDialog, {
+                props: { visible: true, node, nodeType: reencode, title: 'Re-encode', wired: [] },
+                global: { plugins: [PrimeVue], stubs: { transition: false } }
+            })
+            await flushPromises()
+            apply()
+            expect(w.emitted('apply')).toEqual([
+                [
+                    {
+                        encoder: 'vaapi',
+                        codec: 'h265',
+                        qualityMode: 'bitrate_by_height',
+                        bitrateSmall: 1500,
+                        bitrateMedium: 1900,
+                        bitrateHigh: 2200,
+                        h265Profile: 'auto',
+                        tag: 'hq'
+                    },
+                    {}
+                ]
+            ])
+        })
     })
 
     it('applies a list default trimmed when the options field blurs before Apply', async () => {
