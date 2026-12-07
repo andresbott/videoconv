@@ -356,10 +356,7 @@ func (m Media) reencoded(c videoCodec, e encodeSettings) (Media, error) {
 // nothing is left. A file of unknown bit rate takes its size over its
 // duration. It is a prediction only; the probed media keep 0.
 func (m Media) unknownVideoRate() int64 {
-	file := m.BitRate
-	if file == 0 && m.SizeBytes > 0 && m.DurationSec > 0 {
-		file = int64(float64(m.SizeBytes) * 8 / m.DurationSec)
-	}
+	file := m.fileRate()
 	var known, unknown int64
 	for _, t := range m.Tracks {
 		switch {
@@ -373,6 +370,57 @@ func (m Media) unknownVideoRate() int64 {
 		return 0
 	}
 	return (file - known) / unknown
+}
+
+// fileRate is m's bit rate in bits per second, else its size over its
+// duration, else 0.
+func (m Media) fileRate() int64 {
+	if m.BitRate == 0 && m.SizeBytes > 0 && m.DurationSec > 0 {
+		return int64(float64(m.SizeBytes) * 8 / m.DurationSec)
+	}
+	return m.BitRate
+}
+
+// mainVideo returns m's first video track that is not a still picture, the
+// one Re-encode and the If node look at, and false when m has none.
+func (m Media) mainVideo() (Track, bool) {
+	i := slices.IndexFunc(m.Tracks, func(t Track) bool { return t.Kind == TrackVideo && !t.AttachedPic })
+	if i < 0 {
+		return Track{}, false
+	}
+	return m.Tracks[i], true
+}
+
+// measure returns the If node's measure what of m: the height or width in px
+// of the main video (mainVideo), its bit rate in kbps (else the estimate of
+// unknownVideoRate), or the file's bit rate in kbps (else its size over its
+// duration). Every measure needs a main video, so a file with no media (one
+// that failed the probe) fails; so does a bit rate that stays unknown.
+func (m Media) measure(what string) (float64, error) {
+	v, ok := m.mainVideo()
+	if !ok {
+		return 0, errors.New("no video track to test")
+	}
+	var bps int64
+	switch what {
+	case measureHeight:
+		return float64(v.Height), nil
+	case measureWidth:
+		return float64(v.Width), nil
+	case measureVideoBitrate:
+		bps = v.BitRate
+		if bps == 0 {
+			bps = m.unknownVideoRate()
+		}
+	case measureFileBitrate:
+		bps = m.fileRate()
+	default:
+		return 0, fmt.Errorf("unknown measure %q", what)
+	}
+	if bps <= 0 {
+		return 0, errors.New("bit rate unknown, cannot test it")
+	}
+	return float64(bps) / 1000, nil
 }
 
 // subtitleCodec is the text subtitle codec each container takes.

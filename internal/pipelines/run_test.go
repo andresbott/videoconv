@@ -51,7 +51,8 @@ func exampleDir(t *testing.T) string { return videoDir(t, "movie.mkv", "show.mp4
 // re-encodes each to H.265 at 5 000 kbps tagged high and to H.264 at 3 000
 // kbps tagged low, puts each video into an mp4 and an mkv Container, also
 // re-encodes each to AV1 at 1 400 kbps tagged av1 into an mkv Container, and
-// saves all five files into /out.
+// saves all five files into /out. The AV1 branch starts at an If (height at
+// least 0) whose Then every file takes; its Else goes straight to the save.
 func userExample() Document {
 	return Document{
 		Version: DocVersion,
@@ -67,6 +68,7 @@ func userExample() Document {
 			node("av", "mock.reencode_av1", fixedBitrate(1400, "av1"), nil),
 			node("avk", "mock.container", map[string]any{"container": "mkv"}, nil),
 			node("save", "mock.save_folder", nil, map[string]any{"folder": "/out"}),
+			node("if", "mock.if", map[string]any{"measure": "height", "operator": "ge", "value": float64(0)}, nil),
 		},
 		Edges: []DocEdge{
 			edge("e0", "in", "value", "load", "folder"),
@@ -80,9 +82,11 @@ func userExample() Document {
 			edge("e8", "hik", "out", "save", "in"),
 			edge("e9", "lo4", "out", "save", "in"),
 			edge("e10", "lok", "out", "save", "in"),
-			edge("e11", "load", "files", "av", "in"),
+			edge("e11", "load", "files", "if", "in"),
 			edge("e12", "av", "out", "avk", "video_1"),
 			edge("e13", "avk", "out", "save", "in"),
+			edge("e14", "if", "then", "av", "in"),
+			edge("e15", "if", "else", "save", "in"),
 		},
 	}
 }
@@ -459,7 +463,8 @@ func TestProblemsArePrefixed(t *testing.T) {
 func TestCatalogueOrderAndIDs(t *testing.T) {
 	want := []string{
 		"property",
-		"mock.load_folder", "mock.reencode", "mock.reencode_h264", "mock.reencode_av1", "mock.container", "mock.save_folder",
+		"mock.load_folder", "mock.reencode", "mock.reencode_h264", "mock.reencode_av1", "mock.container", "mock.if",
+		"mock.save_folder",
 	}
 	var got []string
 	for _, nt := range Catalogue() {
