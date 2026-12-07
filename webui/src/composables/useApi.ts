@@ -5,11 +5,9 @@ import {
     createJobSchedule,
     createPipeline,
     createPipelineSchedule,
-    createProfile,
     deleteJobSchedule,
     deletePipeline,
     deletePipelineSchedule,
-    deleteProfile,
     getInfo,
     getJobRunLog,
     getPipeline,
@@ -21,7 +19,6 @@ import {
     listPipelineRuns,
     listPipelineSchedules,
     listPipelines,
-    listProfiles,
     previewPipeline,
     runJob,
     runPipeline,
@@ -30,7 +27,6 @@ import {
     updateJobSchedule,
     updatePipeline,
     updatePipelineSchedule,
-    updateProfile,
     validatePipelineGraph
 } from '@/lib/api/api'
 import type {
@@ -40,8 +36,7 @@ import type {
     JobSchedulePatch,
     Pipeline,
     PipelineDefaultsInput,
-    PipelineInput,
-    ProfileInput
+    PipelineInput
 } from '@/lib/api/types'
 import { apiErrorStatus } from '@/lib/apiError'
 import { hasActiveRuns, isActiveStatus } from '@/lib/jobs'
@@ -65,7 +60,6 @@ export const queryKeys = {
     jobRunLog: (id: string) => ['jobs', 'runs', id, 'log'] as const,
     // A pipeline's runs sit under the runs key, so a cancel refetches them too.
     pipelineRuns: (id: string) => ['jobs', 'runs', 'pipeline', id] as const,
-    profiles: ['profiles'] as const,
     // A pipeline sits under the list key, so invalidating the list covers it.
     pipelines: ['pipelines'] as const,
     pipeline: (id: string) => ['pipelines', id] as const,
@@ -231,40 +225,6 @@ export function usePipelineSchedules(
             qc.invalidateQueries({ queryKey: queryKeys.pipelineSchedules(owner), exact: true })
     )
     return { schedules, mutations, query }
-}
-
-// The conversion profiles; every profile change refetches the list.
-export function useProfiles() {
-    return useQuery({ queryKey: queryKeys.profiles, queryFn: listProfiles })
-}
-
-function profilesChanged(qc: QueryClient) {
-    return qc.invalidateQueries({ queryKey: queryKeys.profiles })
-}
-
-export function useCreateProfile() {
-    const qc = useQueryClient()
-    return useMutation({
-        mutationFn: (input: ProfileInput) => createProfile(input),
-        onSuccess: () => profilesChanged(qc)
-    })
-}
-
-export function useUpdateProfile() {
-    const qc = useQueryClient()
-    return useMutation({
-        mutationFn: ({ id, input }: { id: string; input: ProfileInput }) =>
-            updateProfile(id, input),
-        onSuccess: () => profilesChanged(qc)
-    })
-}
-
-export function useDeleteProfile() {
-    const qc = useQueryClient()
-    return useMutation({
-        mutationFn: (id: string) => deleteProfile(id),
-        onSuccess: () => profilesChanged(qc)
-    })
 }
 
 // The pipelines (without their graphs), each with its last run; polled every

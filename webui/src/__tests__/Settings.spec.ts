@@ -61,10 +61,16 @@ describe('Settings', () => {
         const w = await mountWithApp(SettingsSidebar)
         expect(w.findAll('[data-test^="nav-settings-"]').map((l) => l.text())).toEqual([
             'Appearance',
-            'Profiles',
             'Jobs',
             'About'
         ])
+    })
+
+    // The profiles' encoding settings moved onto the Re-encode node (2026-12-07).
+    it('the settings sidebar has no Profiles entry', async () => {
+        const w = await mountWithApp(SettingsSidebar)
+        expect(w.findAll('a').map((l) => l.text())).not.toContain('Profiles')
+        expect(w.find('[data-test="nav-settings-profiles"]').exists()).toBe(false)
     })
 
     it('marks the open page in the sidebar', async () => {

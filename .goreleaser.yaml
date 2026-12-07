@@ -139,6 +139,10 @@ nfpms:
       Ships as a single static binary with the web UI embedded.
     formats:
       - deb
+    # ffprobe, which load folder probes its files with, comes with ffmpeg; the
+    # transcode job will run ffmpeg itself.
+    dependencies:
+      - ffmpeg
 
     contents:
       - src: README.md

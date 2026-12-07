@@ -2,9 +2,13 @@ package router
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,9 +33,9 @@ func TestClientAgainstRouter(t *testing.T) {
 		t.Fatalf("info: %v", err)
 	}
 	testJobsClient(ctx, t, c)
-	testProfilesClient(ctx, t, c)
 	testPipelinesClient(ctx, t, c, videoFolder(t))
 	testListPropertyClient(ctx, t, c)
+	testErrorOutputClient(ctx, t, c)
 	testFoldersClient(ctx, t, c, deps.filesRoot)
 }
 
@@ -84,6 +88,72 @@ func testListPropertyClient(ctx context.Context, t *testing.T, c *client.Client)
 	}
 	if err := c.DeletePipeline(ctx, p.ID); err != nil {
 		t.Errorf("delete: %v", err)
+	}
+}
+
+// testErrorOutputClient reads load folder's error output failed from the
+// catalogue, then previews a pipeline that wires it over a folder holding a file
+// the fake prober fails, and reads that failure as handled, through the client.
+func testErrorOutputClient(ctx context.Context, t *testing.T, c *client.Client) {
+	t.Helper()
+	types, err := c.PipelineNodeTypes(ctx)
+	if err != nil {
+		t.Fatalf("node types: %v", err)
+	}
+	var outputs []string
+	for _, nt := range types {
+		if nt.ID == "mock.load_folder" {
+			for _, p := range nt.Outputs {
+				outputs = append(outputs, fmt.Sprintf("%s:%v", p.Name, p.Error))
+			}
+		}
+	}
+	if want := []string{"files:false", "failed:true"}; !slices.Equal(outputs, want) {
+		t.Errorf("load folder outputs: got %v, want %v", outputs, want)
+	}
+
+	var in client.PipelineInput
+	if err := json.Unmarshal([]byte(failedWiredPipeline), &in); err != nil {
+		t.Fatal(err)
+	}
+	p, err := c.CreatePipeline(ctx, in)
+	if err != nil || !p.Valid {
+		t.Fatalf("create: got %+v, %v; want a valid pipeline", p, err)
+	}
+	folder := t.TempDir()
+	if err := os.WriteFile(filepath.Join(folder, "broken.mkv"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := c.PreviewPipeline(ctx, p.ID, map[string]any{"in": folder})
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	waitClientRun(ctx, t, c, run.ID, "complete")
+	pv, err := c.PipelinePreview(ctx, p.ID, run.ID)
+	if err != nil || len(pv.Errors) != 1 || !pv.Errors[0].Handled {
+		t.Errorf("preview errors: got %+v, %v; want one handled failure", pv.Errors, err)
+	}
+	if err := c.DeletePipeline(ctx, p.ID); err != nil {
+		t.Errorf("delete: %v", err)
+	}
+}
+
+// waitClientRun polls the run through the client until it has the status.
+func waitClientRun(ctx context.Context, t *testing.T, c *client.Client, id, status string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got, err := c.JobRun(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status == status {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("run did not end %s: %+v", status, got)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -165,46 +235,13 @@ func testJobsClient(ctx context.Context, t *testing.T, c *client.Client) {
 	}
 }
 
-// testProfilesClient drives every profiles operation of the client.
-func testProfilesClient(ctx context.Context, t *testing.T, c *client.Client) {
-	t.Helper()
-	list, err := c.Profiles(ctx)
-	if err != nil || len(list) != 2 || list[0].Name != "H.265 NVENC" || list[1].Name != "H.265 VAAPI" {
-		t.Fatalf("profiles: got %+v, %v", list, err)
-	}
-	br := int64(2000000)
-	in := client.ProfileInput{Name: "Client", VideoCodec: "h265", Encoder: "vaapi", Container: "mkv",
-		QualityMode: "fixed_bitrate", Bitrate: &br, CopySubtitles: true}
-	p, err := c.CreateProfile(ctx, in)
-	if err != nil || p.ID == "" || p.H265Profile != "auto" {
-		t.Fatalf("create profile: got %+v, %v", p, err)
-	}
-	if got, err := c.Profile(ctx, p.ID); err != nil || got.Bitrate == nil || *got.Bitrate != br {
-		t.Errorf("get profile: got %+v, %v", got, err)
-	}
-	in.Container, in.CopySubtitles = "mp4", false
-	if got, err := c.UpdateProfile(ctx, p.ID, in); err != nil || got.Container != "mp4" {
-		t.Errorf("update profile: got %+v, %v", got, err)
-	}
-	in.CopySubtitles = true
-	if _, err := c.UpdateProfile(ctx, p.ID, in); !errors.Is(err, client.ErrValidation) {
-		t.Errorf("mp4 with subtitles: got %v, want ErrValidation", err)
-	}
-	if err := c.DeleteProfile(ctx, p.ID); err != nil {
-		t.Errorf("delete profile: %v", err)
-	}
-	if _, err := c.Profile(ctx, p.ID); !errors.Is(err, client.ErrNotFound) {
-		t.Errorf("deleted profile: got %v, want ErrNotFound", err)
-	}
-}
-
 // testPipelinesClient drives every pipelines operation of the client; runs
 // and previews load the videos of folder.
 func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client, folder string) {
 	t.Helper()
 	types, err := c.PipelineNodeTypes(ctx)
-	if err != nil || len(types) != 5 {
-		t.Fatalf("node types: got %d, %v; want 5", len(types), err)
+	if err != nil || len(types) != 7 {
+		t.Fatalf("node types: got %d, %v; want 7", len(types), err)
 	}
 	p, err := c.CreatePipeline(ctx, client.PipelineInput{Name: "Client pipeline"})
 	if err != nil || p.ID == "" || p.Valid || len(p.Problems) == 0 {
@@ -225,13 +262,15 @@ func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client, fo
 		Nodes: []client.GraphNode{
 			node("in", "property", map[string]any{"name": "in", "type": "path"}, map[string]any{}),
 			node("load", "mock.load_folder", map[string]any{"extensions": []any{"mkv", "mp4"}}, map[string]any{}),
+			node("re", "mock.reencode", map[string]any{"qualityMode": "fixed_bitrate", "bitrate": 3000}, map[string]any{}),
 			node("box", "mock.container", map[string]any{}, map[string]any{}),
 			node("save", "mock.save_folder", map[string]any{}, map[string]any{"folder": "/out"}),
 		},
 		Edges: []client.GraphEdge{
 			edge("e1", "in", "value", "load", "folder"),
-			edge("e2", "load", "files", "box", "in"),
-			edge("e3", "box", "out", "save", "in"),
+			edge("e2", "load", "files", "re", "in"),
+			edge("e3", "re", "out", "box", "video_1"),
+			edge("e4", "box", "out", "save", "in"),
 		}}
 	v, err := c.ValidatePipelineGraph(ctx, *graph)
 	if err != nil || !v.Valid || v.Problems == nil || len(v.Problems) != 0 {
@@ -244,11 +283,11 @@ func testPipelinesClient(ctx context.Context, t *testing.T, c *client.Client, fo
 		t.Errorf("validate graph version 2: got %v, want ErrValidation", err)
 	}
 	put, err := c.UpdatePipeline(ctx, p.ID, client.PipelineInput{Name: "Client pipeline", Graph: graph})
-	if err != nil || !put.Valid || len(put.Problems) != 0 || len(put.Graph.Nodes) != 4 {
+	if err != nil || !put.Valid || len(put.Problems) != 0 || len(put.Graph.Nodes) != 5 {
 		t.Fatalf("update pipeline: got %+v, %v; want a valid pipeline", put, err)
 	}
-	if got, err := c.Pipeline(ctx, p.ID); err != nil || !got.Valid || got.Graph.Edges[2].To.Node != "save" ||
-		got.Graph.Nodes[3].Inputs["folder"] != "/out" {
+	if got, err := c.Pipeline(ctx, p.ID); err != nil || !got.Valid || got.Graph.Edges[2].To.Port != "video_1" ||
+		got.Graph.Edges[3].To.Node != "save" || got.Graph.Nodes[4].Inputs["folder"] != "/out" {
 		t.Errorf("get pipeline: got %+v, %v", got, err)
 	}
 	if err := c.SetPipelineDefaults(ctx, p.ID, map[string]any{"in": "/defaults"}); err != nil {

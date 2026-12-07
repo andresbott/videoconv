@@ -367,3 +367,24 @@ func TestRunServerWiresTheRouter(t *testing.T) {
 		t.Fatalf("got %v, want the bind error of the main server", err)
 	}
 }
+
+// TestGetAppCfgTools covers the Tools section: no ffprobe path by default
+// (ffprobe on PATH), and a path from the env var, trimmed.
+func TestGetAppCfgTools(t *testing.T) {
+	cfg, err := getAppCfg("", false)
+	if err != nil {
+		t.Fatalf("getAppCfg: %v", err)
+	}
+	if cfg.Tools.Ffprobe != "" {
+		t.Errorf("default Ffprobe: got %q, want empty", cfg.Tools.Ffprobe)
+	}
+
+	t.Setenv(EnvVarPrefix+"_TOOLS_FFPROBE", " /opt/ffprobe ")
+	cfg, err = getAppCfg("", false)
+	if err != nil {
+		t.Fatalf("getAppCfg: %v", err)
+	}
+	if cfg.Tools.Ffprobe != "/opt/ffprobe" {
+		t.Errorf("Ffprobe from the env: got %q, want /opt/ffprobe", cfg.Tools.Ffprobe)
+	}
+}

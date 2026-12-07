@@ -13,7 +13,7 @@ func TestUIIsTheCatchAllOutsideTheAPI(t *testing.T) {
 	ui := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ui"))
 	})
-	h, err := New(Cfg{Jobs: deps.jobs, Profiles: deps.profiles, Pipelines: deps.pipelines, Folders: deps.folders, UI: ui})
+	h, err := New(Cfg{Jobs: deps.jobs, Pipelines: deps.pipelines, Folders: deps.folders, UI: ui})
 	if err != nil {
 		t.Fatal(err)
 	}

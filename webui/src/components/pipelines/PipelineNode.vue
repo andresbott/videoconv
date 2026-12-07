@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { Handle, Position } from '@vue-flow/core'
+import { computed, watch } from 'vue'
+import { Handle, Position, useVueFlow } from '@vue-flow/core'
 import type { NodePort, NodeType } from '@/lib/api/types'
-import { displayValue, nodeTitle, outputsOf, type FlowNode } from '@/lib/pipelines'
+import { displayValue, inputHandles, nodeTitle, outputsOf, type FlowNode } from '@/lib/pipelines'
 
 // One node on the canvas: a handle per port, coloured by the port's type (a
-// property's by the type it is set to), and the value of each value input
+// property's by the type it is set to), a repeatable input as its wired
+// instances plus one free one (inputHandles), and the value of each value input
 // nothing is wired into, read only (an optional input has none: unwired, the
-// node's setting of the same name applies). A double click opens the edit dialog.
+// node's setting of the same name applies). An error output, where the node
+// sends the items it fails, has its label in the danger colour with a tooltip;
+// its socket keeps its type's colour, as it wires like any output of its type.
+// A double click opens the edit dialog.
 const props = defineProps<{
     id: string
     data: FlowNode['data']
@@ -19,9 +23,23 @@ const props = defineProps<{
 }>()
 
 const title = computed(() => nodeTitle(props.nodeType, props.data.settings, props.data.nodeType))
+const inputs = computed(() => (props.nodeType ? inputHandles(props.nodeType, props.wired) : []))
 const outputs = computed(() =>
     props.nodeType ? outputsOf(props.nodeType, props.data.settings) : []
 )
+
+// Vue Flow measures a node's handles when the node mounts or resizes; when an
+// instance of a repeatable input is added or removed it is told to measure this
+// node again, once the handles are rendered, so a wire reaches a new handle and
+// none snaps to a removed one.
+const { updateNodeInternals } = useVueFlow()
+watch(
+    () => inputs.value.map((i) => i.name).join(' '),
+    () => updateNodeInternals([props.id]),
+    { flush: 'post' }
+)
+
+const errorOutputHint = 'Error output: the items this node fails leave here'
 
 function inline(p: NodePort) {
     return !p.stream && !p.optional && !props.wired.includes(p.name)
@@ -38,20 +56,27 @@ function inline(p: NodePort) {
             <span>{{ title }}</span>
             <i v-if="problems.length" class="pi pi-exclamation-circle" aria-label="Has problems" />
         </header>
-        <div v-for="p in nodeType?.inputs ?? []" :key="`in-${p.name}`" class="port in">
+        <div v-for="i in inputs" :key="`in-${i.name}`" class="port in">
             <Handle
-                :id="p.name"
+                :id="i.name"
                 type="target"
                 :position="Position.Left"
-                :class="['handle', `port-${p.type}`]"
+                :class="['handle', `port-${i.port.type}`]"
             />
-            <span class="port-label">{{ p.label }}</span>
-            <span v-if="inline(p)" class="inline-value" :data-test="`inline-${p.name}`">
-                {{ displayValue(data.inputs[p.name]) }}
+            <span class="port-label">{{ i.label }}</span>
+            <span v-if="inline(i.port)" class="inline-value" :data-test="`inline-${i.name}`">
+                {{ displayValue(data.inputs[i.name]) }}
             </span>
         </div>
-        <div v-for="p in outputs" :key="`out-${p.name}`" class="port out">
-            <span class="port-label">{{ p.label }}</span>
+        <div
+            v-for="p in outputs"
+            :key="`out-${p.name}`"
+            class="port out"
+            :class="{ 'error-output': p.error }"
+        >
+            <span class="port-label" :title="p.error ? errorOutputHint : undefined">{{
+                p.label
+            }}</span>
             <Handle
                 :id="p.name"
                 type="source"
@@ -114,6 +139,9 @@ function inline(p: NodePort) {
 .port-label {
     color: var(--app-text-muted);
 }
+.port.out.error-output .port-label {
+    color: var(--app-danger);
+}
 .inline-value {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -144,5 +172,14 @@ function inline(p: NodePort) {
 }
 .port-list {
     background: var(--c-orange-500);
+}
+.port-video {
+    background: var(--c-indigo-500);
+}
+.port-audio {
+    background: var(--c-lime-500);
+}
+.port-subtitle {
+    background: var(--c-fuchsia-500);
 }
 </style>

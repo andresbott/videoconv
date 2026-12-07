@@ -15,9 +15,7 @@ import type {
     PipelineListItem,
     PipelinePreview,
     PipelineValidation,
-    PipelineValidationInput,
-    Profile,
-    ProfileInput
+    PipelineValidationInput
 } from './types'
 
 export async function getInfo(): Promise<Info> {
@@ -83,23 +81,6 @@ export async function updateJobSchedule(
 
 export async function deleteJobSchedule(jobName: string, id: string): Promise<void> {
     await apiClient.delete(`${schedulesPath(jobName)}/${encodeURIComponent(id)}`)
-}
-
-export async function listProfiles(): Promise<Profile[]> {
-    return (await apiClient.get<{ items: Profile[] }>('/profiles')).data.items
-}
-
-export async function createProfile(input: ProfileInput): Promise<Profile> {
-    return (await apiClient.post<Profile>('/profiles', input)).data
-}
-
-// Replaces every setting of the profile.
-export async function updateProfile(id: string, input: ProfileInput): Promise<Profile> {
-    return (await apiClient.put<Profile>(`/profiles/${encodeURIComponent(id)}`, input)).data
-}
-
-export async function deleteProfile(id: string): Promise<void> {
-    await apiClient.delete(`/profiles/${encodeURIComponent(id)}`)
 }
 
 export async function listPipelines(): Promise<PipelineListItem[]> {

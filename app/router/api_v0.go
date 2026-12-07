@@ -107,13 +107,6 @@ func attachApiV0(m apiMount, cfg Cfg, problems *problemjson.Writer, logger *slog
 	m.handle(http.MethodPost, "/job-runs/{runId}/cancel", http.HandlerFunc(jh.CancelRun))
 	m.handle(http.MethodGet, "/job-runs/{runId}/log", http.HandlerFunc(jh.RunLog))
 
-	ph := &handlers.ProfilesHandler{Profiles: cfg.Profiles, Problems: problems, Logger: logger}
-	m.handle(http.MethodGet, "/profiles", http.HandlerFunc(ph.List))
-	m.handle(http.MethodPost, "/profiles", http.HandlerFunc(ph.Create))
-	m.handle(http.MethodGet, "/profiles/{profileId}", http.HandlerFunc(ph.Get))
-	m.handle(http.MethodPut, "/profiles/{profileId}", http.HandlerFunc(ph.Update))
-	m.handle(http.MethodDelete, "/profiles/{profileId}", http.HandlerFunc(ph.Delete))
-
 	pl := &handlers.PipelinesHandler{Pipelines: cfg.Pipelines, Runs: cfg.Jobs, Problems: problems, Logger: logger}
 	m.handle(http.MethodGet, "/pipelines", http.HandlerFunc(pl.List))
 	m.handle(http.MethodPost, "/pipelines", http.HandlerFunc(pl.Create))

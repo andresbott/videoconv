@@ -1,6 +1,14 @@
 // Pure helpers of the preview result (`PipelinePreviewResult`): how a file's
-// size, length, bit rate and tracks read.
-import type { MediaTrack } from '@/lib/api/types'
+// size, length, bit rate and tracks read, and whether its media is known.
+import type { MediaInfo, MediaTrack } from '@/lib/api/types'
+
+/**
+ * Whether nothing is known about a file's media: no container and no tracks,
+ * as for an input whose probe failed. Its zero size and length mean "unknown".
+ */
+export function unknownMedia(m: MediaInfo): boolean {
+    return m.container === '' && m.tracks.length === 0
+}
 
 /** The last segment of a path: the file's name. */
 export function fileName(path: string): string {

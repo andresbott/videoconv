@@ -3,7 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { defineComponent, h, ref } from 'vue'
 import JobRunLogDialog from '@/components/jobs/JobRunLogDialog.vue'
 import PipelinePreviewResult from '@/components/pipelines/PipelinePreviewResult.vue'
-import type { JobRun } from '@/lib/api/types'
+import type { JobRun, MediaInfo } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
 import {
     channelLabel,
@@ -12,12 +12,22 @@ import {
     formatBytes,
     formatDuration,
     shownOf,
-    trackDetail
+    trackDetail,
+    unknownMedia
 } from '@/lib/previews'
 import { mountWithApp, problem } from './helpers'
 import { previewFixture } from './pipelineFixtures'
 
 vi.mock('@/lib/api/api')
+
+// What a preview knows of a file whose probe failed: nothing.
+const noMedia: MediaInfo = {
+    container: '',
+    durationSeconds: 0,
+    sizeBytes: 0,
+    bitRate: 0,
+    tracks: []
+}
 
 describe('preview formatters', () => {
     it('takes the file name from a path', () => {
@@ -62,6 +72,11 @@ describe('preview formatters', () => {
     it('says how much of a cut list is shown', () => {
         expect(shownOf(2, 2)).toBe('')
         expect(shownOf(1000, 1500)).toBe('showing 1000 of 1500')
+    })
+
+    it('tells a file whose media is unknown', () => {
+        expect(unknownMedia(noMedia)).toBe(true)
+        expect(unknownMedia(previewFixture().inputs[0].media)).toBe(false)
     })
 })
 
@@ -208,7 +223,15 @@ describe('Pipeline preview result', () => {
                 error: 'folder /videos: no such folder',
                 outputs: [],
                 outputsTotal: 0,
-                errors: [{ source: 'load', item: 1, node: 'high', message: 'unreadable file' }]
+                errors: [
+                    {
+                        source: 'load',
+                        item: 1,
+                        node: 'high',
+                        message: 'unreadable file',
+                        handled: false
+                    }
+                ]
             })
         )
         await mountResult({ ...complete, status: 'failed' })
@@ -218,6 +241,49 @@ describe('Pipeline preview result', () => {
         expect(text('[data-test="preview-item-errors"]')).toBe('high (item 2): unreadable file')
         expect($$('[data-test="preview-inputs"] button')).toHaveLength(2)
         expect(text('[data-test="preview-outputs"]')).toContain('No files would be written.')
+    })
+
+    it('marks an item error sent to the error output', async () => {
+        vi.mocked(api.getPipelinePreview).mockResolvedValue(
+            previewFixture({
+                errors: [
+                    {
+                        source: 'load',
+                        item: 0,
+                        node: 'load',
+                        message: 'ffprobe /v/broken.mkv: invalid data found when processing input',
+                        handled: true
+                    },
+                    {
+                        source: 'load',
+                        item: 1,
+                        node: 'high',
+                        message: 'unreadable file',
+                        handled: false
+                    }
+                ]
+            })
+        )
+        await mountResult()
+        const items = $$('[data-test="preview-item-errors"] li').map((li) => squash(li.textContent))
+        expect(items).toHaveLength(2)
+        expect(items[0]).toContain('(sent to error output)')
+        expect(items[1]).toBe('high (item 2): unreadable file')
+    })
+
+    it('says an input with unknown media is unknown', async () => {
+        vi.mocked(api.getPipelinePreview).mockResolvedValue(
+            previewFixture({ inputs: [{ path: '/videos/broken.mkv', media: noMedia }] })
+        )
+        await mountResult()
+        expect(text('[data-test="preview-input-0"] .file-meta')).toBe('media unknown')
+
+        await click('[data-test="preview-input-0"]')
+        expect(text('[data-test="preview-media-unknown"]')).toBe(
+            "Nothing is known about this file's media."
+        )
+        expect($('[data-test="preview-details"] dl.summary')).toBeNull()
+        expect(text('[data-test="preview-tracks"] tbody')).toBe('No tracks.')
     })
 
     it('says a preview that ended before it started has no result, and does not ask for it', async () => {

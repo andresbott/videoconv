@@ -49,6 +49,11 @@ Files:
   Roots: []
   # Disabled: true
 
+# External tools: the package depends on ffmpeg, so ffprobe is on PATH; empty
+# means "ffprobe" on PATH. Set a path to use another build.
+Tools:
+  Ffprobe: ""
+
 Env:
   LogLevel: "info"
   Production: true

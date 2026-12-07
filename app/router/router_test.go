@@ -40,7 +40,6 @@ func TestMiddlewareCoversUnmatchedRoutes(t *testing.T) {
 	h, err := New(Cfg{
 		Logger:    slog.New(slog.NewJSONHandler(&logs, nil)),
 		Jobs:      deps.jobs,
-		Profiles:  deps.profiles,
 		Pipelines: deps.pipelines,
 		Folders:   deps.folders,
 
@@ -111,7 +110,6 @@ func newLoggedRouter(t *testing.T, cfg Cfg) (http.Handler, *bytes.Buffer) {
 	var logs bytes.Buffer
 	cfg.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
 	cfg.Jobs = deps.jobs
-	cfg.Profiles = deps.profiles
 	cfg.Pipelines = deps.pipelines
 	cfg.Folders = deps.folders
 	h, err := New(cfg)
@@ -227,10 +225,28 @@ func TestIdentityHeadersMeanNothing(t *testing.T) {
 	}
 }
 
+// TestProfilesRouteIsGone checks the conversion profiles left the API
+// (2026-12-07): their settings moved onto the Re-encode node, so every
+// /profiles route answers 404 like any unknown path.
+func TestProfilesRouteIsGone(t *testing.T) {
+	h, _ := newLoggedRouter(t, Cfg{})
+	for _, rq := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v0/profiles"},
+		{http.MethodPost, "/api/v0/profiles"},
+		{http.MethodGet, "/api/v0/profiles/x"},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(rq.method, rq.path, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s %s: got %d, want 404", rq.method, rq.path, rec.Code)
+		}
+	}
+}
+
 // TestNewRequiresFolders checks a missing folder lister fails the wiring.
 func TestNewRequiresFolders(t *testing.T) {
 	deps := newDeps(t)
-	_, err := New(Cfg{Jobs: deps.jobs, Profiles: deps.profiles, Pipelines: deps.pipelines})
+	_, err := New(Cfg{Jobs: deps.jobs, Pipelines: deps.pipelines})
 	if err == nil || !strings.Contains(err.Error(), "Folders") {
 		t.Fatalf("got %v, want an error naming Folders", err)
 	}
@@ -242,7 +258,7 @@ func TestNewRequiresFolders(t *testing.T) {
 func TestFoldersInternalErrorLogsTheQueryPath(t *testing.T) {
 	var logs bytes.Buffer
 	h, err := New(Cfg{Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Jobs: failingJobs{},
-		Profiles: failingProfiles{}, Pipelines: failingPipelines{}, Folders: failingFolders{}})
+		Pipelines: failingPipelines{}, Folders: failingFolders{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +411,7 @@ func TestDeletePipelineScheduleCleanupFailure(t *testing.T) {
 	deps := newDeps(t)
 	var logs bytes.Buffer
 	h, err := New(Cfg{Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Jobs: failingJobs{},
-		Profiles: deps.profiles, Pipelines: deps.pipelines, Folders: deps.folders})
+		Pipelines: deps.pipelines, Folders: deps.folders})
 	if err != nil {
 		t.Fatal(err)
 	}

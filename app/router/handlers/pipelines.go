@@ -176,15 +176,34 @@ type nodePortResponse struct {
 	Stream bool   `json:"stream"`
 	// Optional is sent only when true, so the ports of older catalogues read the same.
 	Optional bool `json:"optional,omitempty"`
+	// Error is required, so it is sent on every port, false included.
+	Error bool `json:"error"`
+	// Repeat is required, so it is sent on every port, false included.
+	Repeat bool `json:"repeat"`
 }
 
 type nodeSettingResponse struct {
-	Name     string   `json:"name"`
-	Label    string   `json:"label"`
-	Kind     string   `json:"kind"`
-	Options  []string `json:"options,omitempty"`
-	Default  any      `json:"default,omitempty"`
-	Required bool     `json:"required"`
+	Name    string   `json:"name"`
+	Label   string   `json:"label"`
+	Kind    string   `json:"kind"`
+	Options []string `json:"options,omitempty"`
+	// OptionLabels and Help are sent only when set; they are for display,
+	// values stay the raw options.
+	OptionLabels map[string]string `json:"optionLabels,omitempty"`
+	Help         string            `json:"help,omitempty"`
+	Default      any               `json:"default,omitempty"`
+	Required     bool              `json:"required"`
+	// Min, Max, Integer and ShowWhen are sent only when set, so a setting
+	// without rules reads as before.
+	Min      *float64                     `json:"min,omitempty"`
+	Max      *float64                     `json:"max,omitempty"`
+	Integer  bool                         `json:"integer,omitempty"`
+	ShowWhen *nodeSettingShowWhenResponse `json:"showWhen,omitempty"`
+}
+
+type nodeSettingShowWhenResponse struct {
+	Setting string   `json:"setting"`
+	Values  []string `json:"values"`
 }
 
 type nodeTypeListResponse struct {
@@ -287,7 +306,7 @@ func toNodePorts(ports []fg.Port) []nodePortResponse {
 	out := make([]nodePortResponse, 0, len(ports))
 	for _, p := range ports {
 		out = append(out, nodePortResponse{Name: p.Name, Label: p.Label, Type: p.Type, Stream: p.Stream,
-			Optional: p.Optional})
+			Optional: p.Optional, Error: p.Error, Repeat: p.Repeat})
 	}
 	return out
 }
@@ -295,9 +314,15 @@ func toNodePorts(ports []fg.Port) []nodePortResponse {
 func toNodeTypeResponse(nt pipelines.NodeType) nodeTypeResponse {
 	settings := make([]nodeSettingResponse, 0, len(nt.Settings))
 	for _, s := range nt.Settings {
+		var showWhen *nodeSettingShowWhenResponse
+		if s.ShowWhen != nil {
+			showWhen = &nodeSettingShowWhenResponse{Setting: s.ShowWhen.Setting, Values: s.ShowWhen.Values}
+		}
 		settings = append(settings, nodeSettingResponse{
 			Name: s.Name, Label: s.Label, Kind: string(s.Kind), Options: s.Options,
+			OptionLabels: s.OptionLabels, Help: s.Help,
 			Default: s.Default, Required: s.Required,
+			Min: s.Min, Max: s.Max, Integer: s.Integer, ShowWhen: showWhen,
 		})
 	}
 	return nodeTypeResponse{

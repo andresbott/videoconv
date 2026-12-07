@@ -1,0 +1,26 @@
+{
+    "streams": [
+        {
+            "index": 0,
+            "codec_name": "mpeg2video",
+            "codec_type": "video",
+            "width": 720,
+            "height": 576,
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "bit_rate": "N/A",
+            "sample_rate": "N/A",
+            "disposition": {
+                "default": 0,
+                "forced": 0,
+                "attached_pic": 0
+            }
+        }
+    ],
+    "format": {
+        "filename": "stream.ts",
+        "nb_streams": 1,
+        "format_name": "mpegts",
+        "size": "N/A"
+    }
+}

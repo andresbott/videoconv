@@ -3,6 +3,7 @@ package flowgraph
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -154,6 +155,9 @@ func checkType[T any](t NodeType[T]) error {
 	if t.ID == "" {
 		return errors.New("empty id")
 	}
+	if err := checkPortNames(t); err != nil {
+		return err
+	}
 	if err := checkRole(t); err != nil {
 		return err
 	}
@@ -163,28 +167,217 @@ func checkType[T any](t NodeType[T]) error {
 	if err := checkValuePorts(t); err != nil {
 		return err
 	}
-	return checkOptional(t)
+	if err := checkErrorPorts(t); err != nil {
+		return err
+	}
+	if err := checkOptional(t); err != nil {
+		return err
+	}
+	return checkSettings(t)
 }
 
+// checkPortNames refuses a name that two inputs of t share, or two outputs:
+// a port is found by its name. An input and an output may share a name, as an
+// edge names the side of each of its ends.
+func checkPortNames[T any](t NodeType[T]) error {
+	for _, side := range []struct {
+		what  string
+		ports []Port
+	}{{"input", t.Inputs}, {"output", t.Outputs}} {
+		seen := make(map[string]bool, len(side.ports))
+		for _, p := range side.ports {
+			if seen[p.Name] {
+				return fmt.Errorf("%s %q is repeated", side.what, p.Name)
+			}
+			seen[p.Name] = true
+		}
+	}
+	return nil
+}
+
+// SettingActive reports whether the setting s of type t is active for a node
+// with the given stored settings: s has no ShowWhen, or the setting it names
+// holds one of its values (its stored value, else its default) and that value
+// is one of the controlling setting's options.
+func SettingActive[T any](t NodeType[T], settings map[string]any, s Setting) bool {
+	if s.ShowWhen == nil {
+		return true
+	}
+	i := slices.IndexFunc(t.Settings, func(c Setting) bool { return c.Name == s.ShowWhen.Setting })
+	if i < 0 {
+		return false
+	}
+	c := t.Settings[i]
+	val := settings[c.Name]
+	if val == nil {
+		val = c.Default
+	}
+	str, ok := val.(string)
+	return ok && slices.Contains(s.ShowWhen.Values, str) && slices.Contains(c.Options, str)
+}
+
+// checkSettings checks the rules of t's settings: range and whole-number
+// rules only on a number, with a default that keeps them, and a ShowWhen that
+// names a usable select setting. It runs after checkOptional.
+func checkSettings[T any](t NodeType[T]) error {
+	for _, s := range t.Settings {
+		if err := checkNumberRules(s); err != nil {
+			return fmt.Errorf("setting %q: %w", s.Name, err)
+		}
+		if err := checkShowWhen(t, s); err != nil {
+			return fmt.Errorf("setting %q: %w", s.Name, err)
+		}
+		if err := checkOptions(s); err != nil {
+			return fmt.Errorf("setting %q: %w", s.Name, err)
+		}
+		if err := checkOptionLabels(s); err != nil {
+			return fmt.Errorf("setting %q: %w", s.Name, err)
+		}
+	}
+	return nil
+}
+
+// checkOptions refuses an option that a select or multiSelect setting lists
+// twice.
+func checkOptions(s Setting) error {
+	if s.Kind != KindSelect && s.Kind != KindMultiSelect {
+		return nil
+	}
+	seen := make(map[string]bool, len(s.Options))
+	for _, o := range s.Options {
+		if seen[o] {
+			return fmt.Errorf("option %q is repeated", o)
+		}
+		seen[o] = true
+	}
+	return nil
+}
+
+// checkOptionLabels refuses labels on a setting that is not a select, a label
+// for a value that is not an option, a blank label, and two options of a
+// select, labelled or not, that would show the same text (an option without a
+// label shows as itself; text that differs only in surrounding spaces looks
+// the same in a dropdown).
+func checkOptionLabels(s Setting) error {
+	if len(s.OptionLabels) > 0 && s.Kind != KindSelect {
+		return fmt.Errorf("option labels apply only to a select setting, not %s", s.Kind)
+	}
+	if s.Kind != KindSelect {
+		return nil
+	}
+	for _, o := range slices.Sorted(maps.Keys(s.OptionLabels)) {
+		if !slices.Contains(s.Options, o) {
+			return fmt.Errorf("option label for %q, which is not an option", o)
+		}
+		if strings.TrimSpace(s.OptionLabels[o]) == "" {
+			return fmt.Errorf("option %q has a blank label", o)
+		}
+	}
+	shownBy := make(map[string]string, len(s.Options))
+	for _, o := range s.Options {
+		shown := o
+		if l, ok := s.OptionLabels[o]; ok {
+			shown = l
+		}
+		shown = strings.TrimSpace(shown)
+		if prev, ok := shownBy[shown]; ok {
+			return fmt.Errorf("options %q and %q both show as %q", prev, o, shown)
+		}
+		shownBy[shown] = o
+	}
+	return nil
+}
+
+func checkNumberRules(s Setting) error {
+	if s.Kind != KindNumber {
+		if s.Min != nil || s.Max != nil || s.Integer {
+			return fmt.Errorf("min, max and integer apply only to a number setting, not %s", s.Kind)
+		}
+		return nil
+	}
+	if s.Min != nil && s.Max != nil && *s.Min > *s.Max {
+		return fmt.Errorf("min %v is above max %v", *s.Min, *s.Max)
+	}
+	if s.Default == nil {
+		return nil
+	}
+	if err := checkSettingValue(s, s.Default); err != nil {
+		return fmt.Errorf("default: %w", err)
+	}
+	return nil
+}
+
+func checkShowWhen[T any](t NodeType[T], s Setting) error {
+	w := s.ShowWhen
+	if w == nil {
+		return nil
+	}
+	if shadowed(t, s.Name) {
+		return errors.New("an optional input shadows it, so it cannot have a show-when rule")
+	}
+	if w.Setting == s.Name {
+		return errors.New("show-when names the setting itself")
+	}
+	i := slices.IndexFunc(t.Settings, func(c Setting) bool { return c.Name == w.Setting })
+	if i < 0 {
+		return fmt.Errorf("show-when names %q, which is not a setting of the type", w.Setting)
+	}
+	c := t.Settings[i]
+	switch {
+	case c.Kind != KindSelect:
+		return fmt.Errorf("show-when names %q, a %s setting, not a select", c.Name, c.Kind)
+	case c.ShowWhen != nil:
+		return fmt.Errorf("show-when names %q, which has a show-when rule of its own", c.Name)
+	case shadowed(t, c.Name):
+		return fmt.Errorf("show-when names %q, which an optional input shadows", c.Name)
+	case len(w.Values) == 0:
+		return errors.New("show-when lists no value")
+	}
+	for _, v := range w.Values {
+		if !slices.Contains(c.Options, v) {
+			return fmt.Errorf("show-when value %q is not an option of %q", v, c.Name)
+		}
+	}
+	return nil
+}
+
+// shadowed reports whether t has an optional value input named name, which
+// shadows the setting of that name.
+func shadowed[T any](t NodeType[T], name string) bool {
+	p, ok := findPort(t.Inputs, name)
+	return ok && p.Optional && !p.Stream
+}
+
+// checkRole checks that t sets the function of its role: Emit for a source,
+// Process for a transform, Combine for a join (see IsJoin), Consume for a sink
+// and none for a property.
 func checkRole[T any](t NodeType[T]) error {
-	var want [3]bool // emit, process, consume
+	var want [4]bool // emit, process, combine, consume
 	switch t.Role {
 	case RoleSource:
 		want[0] = true
 	case RoleTransform:
-		want[1] = true
+		want[1], want[2] = !IsJoin(t), IsJoin(t)
 	case RoleSink:
-		want[2] = true
+		want[3] = true
 	case RoleProperty:
 	default:
 		return fmt.Errorf("unknown role %q", t.Role)
 	}
-	got := [3]bool{t.Emit != nil, t.Process != nil, t.Consume != nil}
-	if got != want {
-		return fmt.Errorf("functions set (emit=%t process=%t consume=%t) do not match role %q",
-			got[0], got[1], got[2], t.Role)
+	got := [4]bool{t.Emit != nil, t.Process != nil, t.Combine != nil, t.Consume != nil}
+	switch {
+	case got == want:
+		return nil
+	case got[1] && got[2]:
+		// Both set: the generic message below.
+	case want[2] && !got[2]:
+		return errors.New("a transform with a repeatable input or several stream inputs is a join and needs Combine")
+	case got[2] && !want[2]:
+		return fmt.Errorf("role %q: Combine is only for a join, a transform with a repeatable input or several stream inputs",
+			t.Role)
 	}
-	return nil
+	return fmt.Errorf("functions set (emit=%t process=%t combine=%t consume=%t) do not match role %q",
+		got[0], got[1], got[2], got[3], t.Role)
 }
 
 func countStreams(ports []Port) int {
@@ -197,12 +390,51 @@ func countStreams(ports []Port) int {
 	return n
 }
 
+// checkStreams checks t's stream inputs: only a transform's stream input may
+// repeat, no input may be named like an instance of a repeatable one, and
+// only a join may have more than one stream input.
 func checkStreams[T any](t NodeType[T]) error {
-	if countStreams(t.Inputs) > 1 {
+	for _, p := range t.Outputs {
+		if p.Repeat {
+			return fmt.Errorf("output %q: only a stream input can repeat", p.Name)
+		}
+	}
+	for _, p := range t.Inputs {
+		switch {
+		case p.Repeat && !p.Stream:
+			return fmt.Errorf("input %q: only a stream input can repeat", p.Name)
+		case p.Repeat && t.Role != RoleTransform:
+			return fmt.Errorf("input %q: only a transform's stream input can repeat", p.Name)
+		}
+		if group, ok := repeatGroupOf(t.Inputs, p.Name); ok {
+			return fmt.Errorf("input %q shadows an instance of %q", p.Name, group)
+		}
+	}
+	if countStreams(t.Inputs) > 1 && !IsJoin(t) {
 		return errors.New("more than one stream input")
 	}
-	if countStreams(t.Outputs) > 1 {
-		return errors.New("more than one stream output")
+	return nil
+}
+
+// checkErrorPorts checks the error flags of t: only a stream output may be an
+// error output, and a source or a transform needs a default output, a stream
+// output that is not an error output.
+func checkErrorPorts[T any](t NodeType[T]) error {
+	for _, p := range t.Inputs {
+		if p.Error {
+			return fmt.Errorf("input %q: only a stream output can be an error output", p.Name)
+		}
+	}
+	for _, p := range t.Outputs {
+		if p.Error && !p.Stream {
+			return fmt.Errorf("value output %q: only a stream output can be an error output", p.Name)
+		}
+	}
+	if t.Role != RoleSource && t.Role != RoleTransform {
+		return nil
+	}
+	if _, ok := defaultOutput(t.Outputs); !ok {
+		return errors.New("no stream output that is not an error output")
 	}
 	return nil
 }
@@ -231,9 +463,10 @@ var shadowKinds = map[ValueType][]SettingKind{
 	List:   {KindTextList, KindMultiSelect},
 }
 
-// checkOptional checks the optional ports of t: only value inputs may be
-// optional, each one over a setting of the same name whose kind holds the
-// port's type. It runs after checkValuePorts, so the port types are valid.
+// checkOptional checks the optional ports of t: only inputs may be optional,
+// a stream input only when it repeats, a value input only over a setting of
+// the same name whose kind holds the port's type. It runs after
+// checkValuePorts, so the port types are valid.
 func checkOptional[T any](t NodeType[T]) error {
 	for _, p := range t.Outputs {
 		if p.Optional {
@@ -241,7 +474,7 @@ func checkOptional[T any](t NodeType[T]) error {
 		}
 	}
 	for _, p := range t.Inputs {
-		if !p.Optional {
+		if !p.Optional || p.Stream && p.Repeat {
 			continue
 		}
 		if p.Stream {

@@ -17,6 +17,7 @@ import {
     PROPERTY_TYPE_SETTING,
     propertyOptions,
     propertyType,
+    selectOptions,
     showsSetting,
     VALUE_TYPE_LABELS,
     VALUE_TYPES
@@ -26,9 +27,12 @@ import {
 // generated from its type's schema by kind, its fields in the order of the
 // node's sockets (formFields). A `value` setting (a property's
 // default) takes the kind of the property's type; a list property also shows
-// its options, and its default is a pick of them. An emptied optional field
+// its options, and its default is a pick of them. A select shows its options by
+// their labels and stores the option; a setting's help shows under its field. An emptied optional field
 // drops the setting (undefined). An optional input has no field: its value is
-// the setting of the same name, which is hidden while the input is wired.
+// the setting of the same name, which is hidden while the input is wired. An
+// inactive setting (its showWhen unmet) is hidden; the form fills no defaults,
+// so a cleared field stays empty (the host dialog fills them when one shows).
 const props = defineProps<{
     nodeId: string
     nodeType: NodeType
@@ -73,6 +77,18 @@ const fields = computed(() => {
 
 function fieldKey(f: FormField) {
     return f.kind === 'setting' ? f.setting.name : `input-${f.port.name}`
+}
+
+// The id of a setting's help line; undefined when it has none.
+function helpId(s: NodeSetting) {
+    return s.help ? `setting-${s.name}-help` : undefined
+}
+
+// A pass-through that puts aria-describedby, pointing at the help line, on the
+// part of a PrimeVue field that takes the focus (a Select's label, a
+// ToggleSwitch's input, a MultiSelect's hidden input).
+function describedPart(s: NodeSetting, part: 'label' | 'input' | 'hiddenInput') {
+    return { [part]: { 'aria-describedby': helpId(s) } }
 }
 
 const TYPE_OPTIONS = VALUE_TYPES.map((v) => ({ label: VALUE_TYPE_LABELS[v], value: v }))
@@ -262,6 +278,7 @@ function pickFolder(path: string) {
                     :options="TYPE_OPTIONS"
                     option-label="label"
                     option-value="value"
+                    :pt="describedPart(f.setting, 'label')"
                     :data-test="`setting-${f.setting.name}`"
                     fluid
                     @update:model-value="setType($event)"
@@ -270,7 +287,16 @@ function pickFolder(path: string) {
                     v-else-if="kindOf(f.setting) === 'number'"
                     :input-id="`setting-${f.setting.name}`"
                     :model-value="num(f.setting)"
-                    :input-props="{ 'data-test': `setting-${f.setting.name}` }"
+                    :max-fraction-digits="f.setting.integer ? 0 : undefined"
+                    :use-grouping="false"
+                    :pt="{
+                        pcInputText: {
+                            root: {
+                                'data-test': `setting-${f.setting.name}`,
+                                'aria-describedby': helpId(f.setting)
+                            }
+                        }
+                    }"
                     fluid
                     @update:model-value="emit('update', f.setting.name, $event ?? undefined)"
                 />
@@ -281,6 +307,7 @@ function pickFolder(path: string) {
                     :options="TRI_STATE"
                     option-label="label"
                     option-value="value"
+                    :pt="describedPart(f.setting, 'label')"
                     :data-test="`setting-${f.setting.name}`"
                     fluid
                     @update:model-value="emit('update', f.setting.name, fromTriState($event))"
@@ -289,6 +316,7 @@ function pickFolder(path: string) {
                     v-else-if="kindOf(f.setting) === 'bool'"
                     :input-id="`setting-${f.setting.name}`"
                     :model-value="settings[f.setting.name] === true"
+                    :pt="describedPart(f.setting, 'input')"
                     :data-test="`setting-${f.setting.name}`"
                     @update:model-value="emit('update', f.setting.name, $event)"
                 />
@@ -296,7 +324,10 @@ function pickFolder(path: string) {
                     v-else-if="kindOf(f.setting) === 'select'"
                     :input-id="`setting-${f.setting.name}`"
                     :model-value="settings[f.setting.name]"
-                    :options="f.setting.options ?? []"
+                    :options="selectOptions(f.setting)"
+                    option-label="label"
+                    option-value="value"
+                    :pt="describedPart(f.setting, 'label')"
                     :data-test="`setting-${f.setting.name}`"
                     fluid
                     @update:model-value="emit('update', f.setting.name, $event)"
@@ -308,6 +339,7 @@ function pickFolder(path: string) {
                     :options="f.setting.options ?? []"
                     :placeholder="`Choose ${f.setting.label.toLowerCase()}`"
                     display="chip"
+                    :pt="describedPart(f.setting, 'hiddenInput')"
                     :data-test="`setting-${f.setting.name}`"
                     fluid
                     @update:model-value="setPicked(f.setting, $event)"
@@ -319,6 +351,7 @@ function pickFolder(path: string) {
                     :options="listOptions"
                     placeholder="Choose the default"
                     display="chip"
+                    :pt="describedPart(f.setting, 'hiddenInput')"
                     :data-test="`setting-${f.setting.name}`"
                     fluid
                     @update:model-value="setListDefault(f.setting.name, $event)"
@@ -330,6 +363,7 @@ function pickFolder(path: string) {
                     rows="4"
                     auto-resize
                     fluid
+                    :aria-describedby="helpId(f.setting)"
                     :data-test="`setting-${f.setting.name}`"
                     @update:model-value="setList(f.setting, $event ?? '')"
                     @change="blurList(f.setting)"
@@ -339,6 +373,7 @@ function pickFolder(path: string) {
                     :id="`setting-${f.setting.name}`"
                     :model-value="text(f.setting)"
                     :label="f.setting.label"
+                    :described-by="helpId(f.setting)"
                     :data-test="`setting-${f.setting.name}`"
                     @update:model-value="setText(f.setting, $event)"
                     @browse="browse('setting', f.setting.name)"
@@ -348,10 +383,18 @@ function pickFolder(path: string) {
                     :id="`setting-${f.setting.name}`"
                     :model-value="text(f.setting)"
                     fluid
+                    :aria-describedby="helpId(f.setting)"
                     :data-test="`setting-${f.setting.name}`"
                     @update:model-value="setText(f.setting, $event)"
                 />
                 <small v-if="kindOf(f.setting) === 'textList'" class="muted">One per line.</small>
+                <small
+                    v-if="f.setting.help"
+                    :id="helpId(f.setting)"
+                    class="muted"
+                    :data-test="`help-${f.setting.name}`"
+                    >{{ f.setting.help }}</small
+                >
             </div>
 
             <div v-else class="field">
@@ -360,7 +403,8 @@ function pickFolder(path: string) {
                     v-if="f.port.type === 'number'"
                     :input-id="`input-${f.port.name}`"
                     :model-value="inputNum(f.port)"
-                    :input-props="{ 'data-test': `input-${f.port.name}` }"
+                    :use-grouping="false"
+                    :pt="{ pcInputText: { root: { 'data-test': `input-${f.port.name}` } } }"
                     fluid
                     @update:model-value="emit('input', f.port.name, $event ?? undefined)"
                 />

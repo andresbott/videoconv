@@ -42,6 +42,11 @@ Files:
   Roots: ["/data"]
   # Disabled: true
 
+# External tools: the image ships ffmpeg, so ffprobe is on PATH; empty means
+# "ffprobe" on PATH.
+Tools:
+  Ffprobe: ""
+
 Env:
   LogLevel: "info"
   Production: true

@@ -421,13 +421,16 @@ function openEdit(nodeId: string) {
     editVisible.value = true
 }
 
-// The dialog's values replace the node's; a property whose type changed
-// loses the wires that no longer fit.
+// The dialog's values replace the node's; a wire the edit broke (one that
+// fitted before, such as from a property whose type changed) is dropped. A
+// wire that already did not fit stays, so its problem stays listed.
 function applyEdit(settings: Record<string, unknown>, inputs: Record<string, unknown>) {
     const nodeId = editId.value
     if (!nodeId) return
+    const fitted = new Set(fittingEdges(types.value, nodes.value, edges.value).map((e) => e.id))
     patchData(nodeId, (d) => ({ ...d, settings, inputs }))
-    edges.value = fittingEdges(types.value, nodes.value, edges.value)
+    const fits = new Set(fittingEdges(types.value, nodes.value, edges.value).map((e) => e.id))
+    edges.value = edges.value.filter((e) => !fitted.has(e.id) || fits.has(e.id))
     decorateEdges()
 }
 
@@ -1041,6 +1044,15 @@ watch(
 }
 .canvas :deep(.edge-list .vue-flow__edge-path) {
     stroke: var(--c-orange-500);
+}
+.canvas :deep(.edge-video .vue-flow__edge-path) {
+    stroke: var(--c-indigo-500);
+}
+.canvas :deep(.edge-audio .vue-flow__edge-path) {
+    stroke: var(--c-lime-500);
+}
+.canvas :deep(.edge-subtitle .vue-flow__edge-path) {
+    stroke: var(--c-fuchsia-500);
 }
 .canvas :deep(.edge-problem .vue-flow__edge-path) {
     stroke: var(--app-danger);

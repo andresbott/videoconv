@@ -59,11 +59,31 @@ type trackJSON struct {
 	SampleRate int     `json:"sampleRate,omitempty"`
 }
 
+// toTrackJSON stores the fields of t a preview shows; the others (flags,
+// profile, pixel format, channel layout) are for the nodes, not the preview.
+func toTrackJSON(t Track) trackJSON {
+	return trackJSON{
+		Index: t.Index, Kind: t.Kind, Codec: t.Codec, Language: t.Language, Title: t.Title, BitRate: t.BitRate,
+		Width: t.Width, Height: t.Height, FrameRate: t.FrameRate, Channels: t.Channels, SampleRate: t.SampleRate,
+	}
+}
+
+// track is the stored track read back.
+func (t trackJSON) track() Track {
+	return Track{
+		Index: t.Index, Kind: t.Kind, Codec: t.Codec, Language: t.Language, Title: t.Title, BitRate: t.BitRate,
+		Width: t.Width, Height: t.Height, FrameRate: t.FrameRate, Channels: t.Channels, SampleRate: t.SampleRate,
+	}
+}
+
+// itemErrorJSON is one failed item. A row stored before handled failures
+// existed has no "handled" key, which reads as false: it had none.
 type itemErrorJSON struct {
 	Source  string `json:"source"`
 	Item    int    `json:"item"`
 	Node    string `json:"node"`
 	Message string `json:"message"`
+	Handled bool   `json:"handled"`
 }
 
 // capped returns at most MaxPreviewItems of l and whether it cut any.
@@ -80,7 +100,7 @@ func filesJSON(fs []PreviewFile) []previewFileJSON {
 		m := f.Media
 		tracks := make([]trackJSON, len(m.Tracks))
 		for k, t := range m.Tracks {
-			tracks[k] = trackJSON(t) // same fields, the tags aside
+			tracks[k] = toTrackJSON(t)
 		}
 		out[i] = previewFileJSON{Path: f.Path, Source: f.Source, Media: mediaJSON{
 			Container: m.Container, DurationSeconds: m.DurationSec, SizeBytes: m.SizeBytes, BitRate: m.BitRate,
@@ -96,7 +116,7 @@ func filesFromJSON(fs []previewFileJSON) []PreviewFile {
 		m := f.Media
 		tracks := make([]Track, len(m.Tracks))
 		for k, t := range m.Tracks {
-			tracks[k] = Track(t)
+			tracks[k] = t.track()
 		}
 		out[i] = PreviewFile{Path: f.Path, Source: f.Source, Media: Media{
 			Container: m.Container, DurationSec: m.DurationSeconds, SizeBytes: m.SizeBytes, BitRate: m.BitRate,
@@ -120,7 +140,7 @@ func toPreviewRow(pv Preview, created time.Time) (previewRow, error) {
 		Truncated: cutIn || cutOut || cutErr,
 	}
 	for i, e := range errs {
-		j.Errors[i] = itemErrorJSON{Source: e.Source, Item: e.Item, Node: e.NodeID, Message: e.Msg}
+		j.Errors[i] = itemErrorJSON{Source: e.Source, Item: e.Item, Node: e.NodeID, Message: e.Msg, Handled: e.Handled}
 	}
 	b, err := json.Marshal(j)
 	if err != nil {
@@ -152,7 +172,7 @@ func (r previewRow) toPreview() (Preview, error) {
 		InputsTotal: j.InputsTotal, OutputsTotal: j.OutputsTotal, Truncated: j.Truncated,
 	}
 	for i, e := range j.Errors {
-		pv.Errors[i] = ItemError{Source: e.Source, Item: e.Item, NodeID: e.Node, Msg: e.Message}
+		pv.Errors[i] = ItemError{Source: e.Source, Item: e.Item, NodeID: e.Node, Msg: e.Message, Handled: e.Handled}
 	}
 	return pv, nil
 }

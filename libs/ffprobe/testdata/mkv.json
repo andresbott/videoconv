@@ -1,0 +1,120 @@
+{
+    "streams": [
+        {
+            "index": 0,
+            "codec_name": "h264",
+            "codec_long_name": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+            "profile": "High 10",
+            "codec_type": "video",
+            "width": 1920,
+            "height": 1080,
+            "pix_fmt": "yuv420p10le",
+            "r_frame_rate": "24000/1001",
+            "avg_frame_rate": "24000/1001",
+            "disposition": {
+                "default": 0,
+                "forced": 0,
+                "attached_pic": 0
+            },
+            "tags": {
+                "ENCODER": "Lavc62.11.100 libx264",
+                "DURATION": "00:00:01.001000000",
+                "BPS": "10500000"
+            }
+        },
+        {
+            "index": 1,
+            "codec_name": "ac3",
+            "codec_long_name": "ATSC A/52A (AC-3)",
+            "codec_type": "audio",
+            "sample_rate": "48000",
+            "channels": 6,
+            "channel_layout": "5.1(side)",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "bit_rate": "448000",
+            "disposition": {
+                "default": 1,
+                "forced": 0,
+                "attached_pic": 0
+            },
+            "tags": {
+                "language": "eng",
+                "ENCODER": "Lavc62.11.100 ac3",
+                "DURATION": "00:00:01.000000000"
+            }
+        },
+        {
+            "index": 2,
+            "codec_name": "aac",
+            "codec_long_name": "AAC (Advanced Audio Coding)",
+            "profile": "LC",
+            "codec_type": "audio",
+            "sample_rate": "48000",
+            "channels": 2,
+            "channel_layout": "stereo",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "disposition": {
+                "default": 0,
+                "forced": 0,
+                "attached_pic": 0
+            },
+            "tags": {
+                "language": "spa",
+                "title": "Castellano",
+                "ENCODER": "Lavc62.11.100 aac",
+                "DURATION": "00:00:01.021000000",
+                "BPS-eng": "128000"
+            }
+        },
+        {
+            "index": 3,
+            "codec_name": "subrip",
+            "codec_long_name": "SubRip subtitle",
+            "codec_type": "subtitle",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "disposition": {
+                "default": 0,
+                "forced": 1,
+                "attached_pic": 0
+            },
+            "tags": {
+                "language": "eng",
+                "ENCODER": "Lavc62.11.100 subrip",
+                "DURATION": "00:00:01.000000000"
+            }
+        },
+        {
+            "index": 4,
+            "codec_type": "attachment",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "duration": "1.021000",
+            "disposition": {
+                "default": 0,
+                "forced": 0,
+                "attached_pic": 0
+            },
+            "tags": {
+                "filename": "font.ttf",
+                "mimetype": "font/ttf"
+            }
+        }
+    ],
+    "format": {
+        "filename": "Movie.mkv",
+        "nb_streams": 5,
+        "format_name": "matroska,webm",
+        "format_long_name": "Matroska / WebM",
+        "start_time": "-0.021000",
+        "duration": "1.021000",
+        "size": "1504647",
+        "bit_rate": "11789594",
+        "probe_score": 100,
+        "tags": {
+            "ENCODER": "Lavf62.3.100"
+        }
+    }
+}

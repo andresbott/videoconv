@@ -57,6 +57,13 @@ Files:
   Roots: []
   # Disabled: true
 
+# External tools. Ffprobe is the ffprobe binary load folder probes its files
+# with: a path, or a name looked up on PATH; empty means "ffprobe" on PATH.
+# Also VIDEOCONV_TOOLS_FFPROBE. When it is not found the server still starts,
+# logs a warning, and every load folder fails with "ffprobe not available".
+Tools:
+  Ffprobe: ""
+
 Env:
   LogLevel: "info"
   # true masks API error bodies (no internal detail reaches the client)

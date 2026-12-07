@@ -13,7 +13,6 @@ linters:
     # temporary: see TODO.md "Fix the media libraries"
     paths:
       - internal/ffmpegtranscode
-      - internal/ffprobe
       - internal/tmpl
     rules:
       - path: '(.+)_test\.go'
@@ -37,6 +36,10 @@ linters:
     nestif:
       min-complexity: 6   # Default: 5
 
+# `golangci-lint run` reports a file gofmt would change
+formatters:
+  enable:
+    - gofmt
 
 output:
   sort-order:

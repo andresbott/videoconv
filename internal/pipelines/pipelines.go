@@ -16,13 +16,17 @@ import (
 type Cfg struct {
 	// Now is the clock; nil uses time.Now.
 	Now func() time.Time
+	// Prober reads the media of the files load folder finds; nil fails every
+	// load folder with ErrProberUnavailable.
+	Prober Prober
 }
 
 // Service manages the pipelines and their previews; it is the only code that
 // touches the pipelines and pipeline_previews tables.
 type Service struct {
-	db  *gorm.DB
-	now func() time.Time
+	db     *gorm.DB
+	now    func() time.Time
+	prober Prober
 }
 
 func errDuplicateName() error {
@@ -38,10 +42,14 @@ func New(db *gorm.DB, cfg Cfg) (*Service, error) {
 	if now == nil {
 		now = time.Now
 	}
+	prober := cfg.Prober
+	if prober == nil {
+		prober = UnavailableProber(errors.New("no prober configured"))
+	}
 	if err := db.AutoMigrate(&pipelineRow{}, &previewRow{}); err != nil {
 		return nil, fmt.Errorf("pipelines: migrate: %w", err)
 	}
-	return &Service{db: db, now: now}, nil
+	return &Service{db: db, now: now, prober: prober}, nil
 }
 
 // Catalogue returns the node types a graph can use.
@@ -174,29 +182,32 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 var ErrInvalid = errors.New("pipeline is not valid")
 
 // Execute runs a stored pipeline with the given property values and logs what
-// it does: one line per output written and per failed item. It fails when the
-// pipeline is missing (ErrNotFound) or not valid (ErrInvalid), when a
+// it does: one line per output written and per failed item, a warning for a
+// handled failure (the item went on to a wired error output). It fails when
+// the pipeline is missing (ErrNotFound) or not valid (ErrInvalid), when a
 // property has no value or a wrong one (a *ValidationError, one error line
-// per property in the log), when the run cannot start, and when any item
-// failed.
+// per property in the log), when the run cannot start, and when an item
+// failed unhandled; handled failures do not fail it.
 func (s *Service) Execute(ctx context.Context, id string, props map[string]any, log *slog.Logger) error {
 	p, err := s.runnable(ctx, id, props, log)
 	if err != nil {
 		return err
 	}
 	log.Info(fmt.Sprintf("running pipeline %q", p.Name))
-	res, err := RunDocument(ctx, p.Graph, props)
+	res, err := RunDocument(ctx, p.Graph, props, s.prober)
 	for _, o := range res.Outputs {
 		log.Info("wrote " + o)
 	}
 	logItemErrors(log, res.Errors)
-	switch {
-	case err != nil:
+	if err != nil {
 		return err
-	case len(res.Errors) > 0:
-		return fmt.Errorf("%d item(s) failed", len(res.Errors))
 	}
-	log.Info(fmt.Sprintf("done: %d output(s)", len(res.Outputs)))
+	unhandled := unhandledCount(res.Errors)
+	if unhandled > 0 {
+		return fmt.Errorf("%d item(s) failed", unhandled)
+	}
+	// Every failure left is a handled one.
+	log.Info(fmt.Sprintf("done: %d output(s), %d handled failure(s)", len(res.Outputs), len(res.Errors)))
 	return nil
 }
 
@@ -222,16 +233,33 @@ func (s *Service) runnable(ctx context.Context, id string, props map[string]any,
 	return p, nil
 }
 
-// logItemErrors writes one error line per failed item, and one per source
-// that failed to emit (Item -1).
+// logItemErrors writes one line per failed item, and one per source that
+// failed to emit (Item -1): a warning for a handled failure, an error for any
+// other.
 func logItemErrors(log *slog.Logger, errs []ItemError) {
 	for _, e := range errs {
-		if e.Item < 0 {
+		switch {
+		case e.Handled:
+			log.Warn(fmt.Sprintf("item %d of %s failed in node %s: %s; sent to the error output",
+				e.Item, e.Source, e.NodeID, e.Msg))
+		case e.Item < 0:
 			log.Error(fmt.Sprintf("source %s failed in node %s: %s", e.Source, e.NodeID, e.Msg))
-			continue
+		default:
+			log.Error(fmt.Sprintf("item %d of %s failed in node %s: %s", e.Item, e.Source, e.NodeID, e.Msg))
 		}
-		log.Error(fmt.Sprintf("item %d of %s failed in node %s: %s", e.Item, e.Source, e.NodeID, e.Msg))
 	}
+}
+
+// unhandledCount returns how many of errs are unhandled failures, the ones
+// that fail a run or a preview.
+func unhandledCount(errs []ItemError) int {
+	n := 0
+	for _, e := range errs {
+		if !e.Handled {
+			n++
+		}
+	}
+	return n
 }
 
 // logPropertyErrors writes one error line per property a *ValidationError

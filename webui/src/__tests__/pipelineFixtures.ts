@@ -1,4 +1,11 @@
-import type { Graph, MediaInfo, NodeType, PipelinePreview } from '@/lib/api/types'
+import type {
+    Graph,
+    MediaInfo,
+    NodePort,
+    NodeSetting,
+    NodeType,
+    PipelinePreview
+} from '@/lib/api/types'
 
 /** The one property type: its "type" setting chooses the type of its value. */
 const property: NodeType = {
@@ -7,7 +14,9 @@ const property: NodeType = {
     category: 'Properties',
     role: 'property',
     inputs: [],
-    outputs: [{ name: 'value', label: 'Value', type: 'text', stream: false }],
+    outputs: [
+        { name: 'value', label: 'Value', type: 'text', stream: false, error: false, repeat: false }
+    ],
     settings: [
         { name: 'name', label: 'Name', kind: 'text', required: true },
         {
@@ -23,8 +32,157 @@ const property: NodeType = {
     ]
 }
 
-const fileIn = { name: 'in', label: 'In', type: 'file', stream: true }
-const fileOut = { name: 'out', label: 'Out', type: 'file', stream: true }
+/**
+ * A required whole-number setting from min to max, shown while the quality
+ * mode is mode, with the help text help: Re-encode's wholeNumber in
+ * internal/pipelines/nodes.go.
+ */
+function wholeNumber(
+    name: string,
+    label: string,
+    min: number,
+    max: number,
+    def: number,
+    mode: string,
+    help: string
+): NodeSetting {
+    return {
+        name,
+        label,
+        kind: 'number',
+        help,
+        default: def,
+        required: true,
+        min,
+        max,
+        integer: true,
+        showWhen: { setting: 'qualityMode', values: [mode] }
+    }
+}
+
+/** A stream port named name of the type of the same name: internal/pipelines/nodes.go. */
+function stream(name: string, label: string, over: Partial<NodePort> = {}): NodePort {
+    return { name, label, type: name, stream: true, error: false, repeat: false, ...over }
+}
+
+const fileIn = { ...stream('file', 'In'), name: 'in' }
+const fileOut = { ...stream('file', 'Out'), name: 'out' }
+/** Re-encode's output: a video stream, which only a Container takes. */
+const videoOut = { ...stream('video', 'Video'), name: 'out' }
+
+/** What a Re-encode node type varies by codec: reencoder in internal/pipelines/nodes.go. */
+interface Reencoder {
+    id: string
+    label: string
+    codec: string
+    software: string
+    vaapi: string
+    nvenc: string
+    byHeight: [number, number, number]
+    fixed: number
+    maxLevel: number
+    qualityLevel: number
+    profile: NodeSetting
+}
+
+/** A Re-encode node type: reencode in internal/pipelines/nodes.go. */
+function reencode(r: Reencoder): NodeType {
+    const copied = `An ${r.codec} source already at or below this bitrate is copied, not re-encoded.`
+    const [small, medium, high] = r.byHeight
+    return {
+        id: r.id,
+        label: r.label,
+        category: 'Video',
+        role: 'transform',
+        inputs: [fileIn],
+        outputs: [videoOut],
+        settings: [
+            {
+                name: 'encoder',
+                label: 'Encoder',
+                kind: 'select',
+                options: ['software', 'vaapi', 'nvenc'],
+                optionLabels: {
+                    software: `Software (${r.software})`,
+                    vaapi: r.vaapi,
+                    nvenc: r.nvenc
+                },
+                default: 'vaapi',
+                required: false
+            },
+            {
+                name: 'qualityMode',
+                label: 'Quality mode',
+                kind: 'select',
+                options: ['bitrate_by_height', 'fixed_bitrate', 'quality_level'],
+                optionLabels: {
+                    bitrate_by_height: 'Bitrate by height',
+                    fixed_bitrate: 'Fixed bitrate',
+                    quality_level: 'Quality level'
+                },
+                default: 'bitrate_by_height',
+                required: false
+            },
+            wholeNumber(
+                'bitrateSmall',
+                'Bitrate below 720p (kbps)',
+                1,
+                1_000_000,
+                small,
+                'bitrate_by_height',
+                copied
+            ),
+            wholeNumber(
+                'bitrateMedium',
+                'Bitrate 720p–1079p (kbps)',
+                1,
+                1_000_000,
+                medium,
+                'bitrate_by_height',
+                copied
+            ),
+            wholeNumber(
+                'bitrateHigh',
+                'Bitrate 1080p and up (kbps)',
+                1,
+                1_000_000,
+                high,
+                'bitrate_by_height',
+                copied
+            ),
+            wholeNumber(
+                'bitrate',
+                'Bitrate (kbps)',
+                1,
+                1_000_000,
+                r.fixed,
+                'fixed_bitrate',
+                copied
+            ),
+            wholeNumber(
+                'qualityLevel',
+                'Quality level',
+                0,
+                r.maxLevel,
+                r.qualityLevel,
+                'quality_level',
+                `CRF/QP, 0–${r.maxLevel}. Lower is better quality and bigger files.`
+            ),
+            {
+                name: 'maxHeight',
+                label: 'Max height (px)',
+                kind: 'number',
+                required: false,
+                min: 144,
+                max: 4320,
+                integer: true,
+                help: 'Taller sources are downscaled (in a bitrate mode, a source that would be copied fails instead); empty keeps the source size.'
+            },
+            r.profile,
+            { name: 'tag', label: 'Tag', kind: 'text', default: '', required: false }
+        ]
+    }
+}
 
 /** The server's catalogue (GET /pipeline-node-types), in the server's order. */
 export const nodeTypes: NodeType[] = [
@@ -40,11 +198,37 @@ export const nodeTypes: NodeType[] = [
                 label: 'Extensions',
                 type: 'list',
                 stream: false,
+                error: false,
+                repeat: false,
                 optional: true
             },
-            { name: 'folder', label: 'Folder', type: 'path', stream: false }
+            {
+                name: 'folder',
+                label: 'Folder',
+                type: 'path',
+                stream: false,
+                error: false,
+                repeat: false
+            }
         ],
-        outputs: [{ name: 'files', label: 'Files', type: 'file', stream: true }],
+        outputs: [
+            {
+                name: 'files',
+                label: 'Files',
+                type: 'file',
+                stream: true,
+                error: false,
+                repeat: false
+            },
+            {
+                name: 'failed',
+                label: 'Failed',
+                type: 'file',
+                stream: true,
+                error: true,
+                repeat: false
+            }
+        ],
         settings: [
             {
                 name: 'extensions',
@@ -56,31 +240,84 @@ export const nodeTypes: NodeType[] = [
             }
         ]
     },
-    {
+    reencode({
         id: 'mock.reencode',
-        label: 'Re-encode',
-        category: 'Video',
-        role: 'transform',
-        inputs: [fileIn],
-        outputs: [fileOut],
-        settings: [
-            {
-                name: 'quality',
-                label: 'Quality',
-                kind: 'select',
-                options: ['high', 'low'],
-                default: 'high',
-                required: false
+        label: 'Re-encode H.265',
+        codec: 'H.265',
+        software: 'libx265',
+        vaapi: 'VAAPI',
+        nvenc: 'NVENC',
+        byHeight: [1500, 1900, 2200],
+        fixed: 2000,
+        maxLevel: 51,
+        qualityLevel: 28,
+        profile: {
+            name: 'h265Profile',
+            label: 'H.265 profile',
+            kind: 'select',
+            options: ['auto', 'main', 'main10'],
+            optionLabels: { auto: 'Auto', main: 'Main (8-bit)', main10: 'Main 10 (10-bit)' },
+            default: 'auto',
+            required: false
+        }
+    }),
+    reencode({
+        id: 'mock.reencode_h264',
+        label: 'Re-encode H.264',
+        codec: 'H.264',
+        software: 'libx264',
+        vaapi: 'VAAPI',
+        nvenc: 'NVENC',
+        byHeight: [2200, 2800, 3300],
+        fixed: 3000,
+        maxLevel: 51,
+        qualityLevel: 23,
+        profile: {
+            name: 'h264Profile',
+            label: 'H.264 profile',
+            kind: 'select',
+            options: ['auto', 'baseline', 'main', 'high'],
+            optionLabels: {
+                auto: 'Auto',
+                baseline: 'Baseline (8-bit)',
+                main: 'Main (8-bit)',
+                high: 'High (8-bit)'
             },
-            { name: 'tag', label: 'Tag', kind: 'text', default: '', required: false }
-        ]
-    },
+            default: 'auto',
+            required: false
+        }
+    }),
+    reencode({
+        id: 'mock.reencode_av1',
+        label: 'Re-encode AV1',
+        codec: 'AV1',
+        software: 'SVT-AV1',
+        vaapi: 'VAAPI (Intel Arc, AMD RDNA3 and newer)',
+        nvenc: 'NVENC (RTX 40 and newer)',
+        byHeight: [1000, 1300, 1500],
+        fixed: 1400,
+        maxLevel: 63,
+        qualityLevel: 35,
+        profile: {
+            name: 'bitDepth',
+            label: 'Bit depth',
+            kind: 'select',
+            options: ['auto', '8bit', '10bit'],
+            optionLabels: { auto: 'Auto', '8bit': '8-bit', '10bit': '10-bit' },
+            default: 'auto',
+            required: false
+        }
+    }),
     {
         id: 'mock.container',
         label: 'Container',
         category: 'Video',
         role: 'transform',
-        inputs: [fileIn],
+        inputs: [
+            stream('video', 'Video', { repeat: true }),
+            stream('audio', 'Audio', { repeat: true, optional: true }),
+            stream('subtitle', 'Subtitle', { repeat: true, optional: true })
+        ],
         outputs: [fileOut],
         settings: [
             {
@@ -88,6 +325,7 @@ export const nodeTypes: NodeType[] = [
                 label: 'Container',
                 kind: 'select',
                 options: ['mp4', 'mkv'],
+                optionLabels: { mp4: 'MP4', mkv: 'MKV' },
                 default: 'mp4',
                 required: false
             }
@@ -98,7 +336,17 @@ export const nodeTypes: NodeType[] = [
         label: 'Save to folder',
         category: 'Outputs',
         role: 'sink',
-        inputs: [fileIn, { name: 'folder', label: 'Folder', type: 'path', stream: false }],
+        inputs: [
+            fileIn,
+            {
+                name: 'folder',
+                label: 'Folder',
+                type: 'path',
+                stream: false,
+                error: false,
+                repeat: false
+            }
+        ],
         outputs: [],
         settings: [
             {
@@ -111,6 +359,48 @@ export const nodeTypes: NodeType[] = [
         ]
     }
 ]
+
+/**
+ * A node type with show-when rules, shaped like Re-encode's quality modes: x
+ * belongs to mode a, y to mode b. Not in the catalogue above.
+ */
+export const reencodeLike: NodeType = {
+    id: 'mock.reencode_like',
+    label: 'Re-encode like',
+    category: 'Video',
+    role: 'transform',
+    inputs: [fileIn],
+    outputs: [fileOut],
+    settings: [
+        {
+            name: 'mode',
+            label: 'Mode',
+            kind: 'select',
+            options: ['a', 'b'],
+            default: 'a',
+            required: false
+        },
+        {
+            name: 'x',
+            label: 'X',
+            kind: 'number',
+            default: 5,
+            required: true,
+            min: 1,
+            max: 10,
+            integer: true,
+            showWhen: { setting: 'mode', values: ['a'] }
+        },
+        {
+            name: 'y',
+            label: 'Y',
+            kind: 'number',
+            default: 7,
+            required: true,
+            showWhen: { setting: 'mode', values: ['b'] }
+        }
+    ]
+}
 
 function node(
     id: string,
@@ -128,9 +418,23 @@ function edge(id: string, from: string, fromPort: string, to: string, toPort: st
 }
 
 /**
+ * The settings of a Re-encode node at a fixed bitrate (kbps), as the edit
+ * dialog's Apply stores them: every active setting, and no max height.
+ */
+function reencodeSettings(bitrate: number, tag: string): Record<string, unknown> {
+    return {
+        encoder: 'vaapi',
+        qualityMode: 'fixed_bitrate',
+        bitrate,
+        h265Profile: 'auto',
+        tag
+    }
+}
+
+/**
  * The user's example: a folder (path) property `in` into Load, two Re-encodes (high,
- * low), four Containers, one Save. Load's folder carries a stale inline value
- * although it is wired; Save's folder is inline.
+ * low, by tag), each into the Video 1 input of two Containers, one Save. Load's folder
+ * carries a stale inline value although it is wired; Save's folder is inline.
  */
 export function userExample(): Graph {
     return {
@@ -138,8 +442,8 @@ export function userExample(): Graph {
         nodes: [
             node('prop', 'property', 0, 0, { name: 'in', type: 'path' }),
             node('load', 'mock.load_folder', 200, 0, { extensions: ['mkv'] }, { folder: '/old' }),
-            node('high', 'mock.reencode', 400, -100, { quality: 'high', tag: '' }),
-            node('low', 'mock.reencode', 400, 100, { quality: 'low', tag: '' }),
+            node('high', 'mock.reencode', 400, -100, reencodeSettings(5000, 'high')),
+            node('low', 'mock.reencode', 400, 100, reencodeSettings(3000, 'low')),
             node('h-mp4', 'mock.container', 600, -150, { container: 'mp4' }),
             node('h-mkv', 'mock.container', 600, -50, { container: 'mkv' }),
             node('l-mp4', 'mock.container', 600, 50, { container: 'mp4' }),
@@ -157,10 +461,10 @@ export function userExample(): Graph {
             edge('e1', 'prop', 'value', 'load', 'folder'),
             edge('e2', 'load', 'files', 'high', 'in'),
             edge('e3', 'load', 'files', 'low', 'in'),
-            edge('e4', 'high', 'out', 'h-mp4', 'in'),
-            edge('e5', 'high', 'out', 'h-mkv', 'in'),
-            edge('e6', 'low', 'out', 'l-mp4', 'in'),
-            edge('e7', 'low', 'out', 'l-mkv', 'in'),
+            edge('e4', 'high', 'out', 'h-mp4', 'video_1'),
+            edge('e5', 'high', 'out', 'h-mkv', 'video_1'),
+            edge('e6', 'low', 'out', 'l-mp4', 'video_1'),
+            edge('e7', 'low', 'out', 'l-mkv', 'video_1'),
             edge('e8', 'h-mp4', 'out', 'save', 'in'),
             edge('e9', 'h-mkv', 'out', 'save', 'in'),
             edge('e10', 'l-mp4', 'out', 'save', 'in'),

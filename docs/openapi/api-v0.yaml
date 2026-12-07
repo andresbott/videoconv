@@ -28,10 +28,6 @@ info:
     Jobs are background work the server defines (`GET /jobs`). A job has at
     most one waiting or running run at a time. Run and schedule ids are UUID
     strings.
-
-
-    Profiles are the conversion presets the transcode job will use: codec,
-    encoder, container and quality. Profile ids are UUID strings.
 servers:
   - url: /api/v0
     description: >
@@ -46,10 +42,6 @@ tags:
       Background jobs: start a run, follow its progress
       and log, cancel it, and run a job on cron schedules. Backed by the
       `internal/jobs` module.
-  - name: profiles
-    description: >
-      Conversion profiles: named presets of codec, encoder, container and
-      quality. Backed by the `internal/profiles` module.
   - name: pipelines
     description: >
       Experimental. Pipelines: named graphs of nodes (sources, transforms,
@@ -299,113 +291,6 @@ paths:
                 type: string
         '400':
           $ref: '#/components/responses/BadRequest'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/Internal'
-
-  /profiles:
-    get:
-      operationId: listProfiles
-      tags: [profiles]
-      summary: List profiles
-      description: Returns every conversion profile, ordered by name.
-      responses:
-        '200':
-          description: The profiles.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProfileList'
-        '500':
-          $ref: '#/components/responses/Internal'
-    post:
-      operationId: createProfile
-      tags: [profiles]
-      summary: Create a profile
-      description: >
-        Adds a conversion profile. Only the numbers of the chosen quality mode
-        may be set; names are unique.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ProfileInput'
-      responses:
-        '201':
-          description: The created profile.
-          headers:
-            Location:
-              description: URL of the created profile.
-              schema:
-                type: string
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Profile'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/Internal'
-
-  /profiles/{profileId}:
-    parameters:
-      - $ref: '#/components/parameters/ProfileId'
-    get:
-      operationId: getProfile
-      tags: [profiles]
-      summary: Get a profile
-      description: Returns one conversion profile.
-      responses:
-        '200':
-          description: The profile.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Profile'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/Internal'
-    put:
-      operationId: updateProfile
-      tags: [profiles]
-      summary: Replace a profile
-      description: >
-        Replaces every setting of the profile; numbers of quality modes other
-        than the chosen one are cleared.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ProfileInput'
-      responses:
-        '200':
-          description: The changed profile.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Profile'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/Internal'
-    delete:
-      operationId: deleteProfile
-      tags: [profiles]
-      summary: Delete a profile
-      description: Deletes the profile.
-      responses:
-        '204':
-          description: The profile was deleted.
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -836,6 +721,8 @@ paths:
         carry no compatibility promise. An `optional` value input shadows the
         node's setting of the same name: unwired, the setting applies; wired,
         the wired value replaces it for the run (load folder's `extensions`).
+        A `repeat` stream input is a group a graph wires as instances
+        `<name>_<n>` (`audio_1`, `audio_2`, …), one wire each.
         The `property` type's `type` setting chooses `text`, `number`, `bool`,
         `path` or `list`; its `options` setting holds the choices of a `list`
         property. A node type's `inputs` and `settings` are in display order:
@@ -962,15 +849,6 @@ components:
       in: path
       required: true
       description: Id of the run.
-      schema:
-        type: string
-        maxLength: 64
-
-    ProfileId:
-      name: profileId
-      in: path
-      required: true
-      description: Id of the profile.
       schema:
         type: string
         maxLength: 64
@@ -1160,141 +1038,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/JobRun'
-
-    Bitrate:
-      type: integer
-      description: Bits per second.
-      minimum: 1
-      maximum: 1000000000
-      examples: [1500000]
-
-    ProfileInput:
-      type: object
-      additionalProperties: false
-      description: >
-        The settings of a profile. `h265Profile` defaults to `auto`.
-      required: [name, videoCodec, encoder, container, qualityMode, copySubtitles]
-      properties:
-        name:
-          type: string
-          description: Unique; surrounding spaces are trimmed.
-          minLength: 1
-          maxLength: 64
-          examples: ['H.265 VAAPI']
-        videoCodec:
-          type: string
-          enum: [h265]
-        encoder:
-          type: string
-          enum: [software, vaapi, nvenc]
-          description: "`software` is libx265."
-        container:
-          type: string
-          enum: [mkv, mp4]
-        qualityMode:
-          type: string
-          enum: [bitrate_by_height, fixed_bitrate, quality_level]
-          description: >
-            `bitrate_by_height` picks `bitrateSmall` (source below 720 lines),
-            `bitrateMedium` (720 to 1079) or `bitrateHigh` (1080 and up);
-            `fixed_bitrate` uses `bitrate`; `quality_level` uses `qualityLevel`
-            (CRF/QP). Only the chosen mode's numbers may be set.
-        bitrateSmall:
-          $ref: '#/components/schemas/Bitrate'
-        bitrateMedium:
-          $ref: '#/components/schemas/Bitrate'
-        bitrateHigh:
-          $ref: '#/components/schemas/Bitrate'
-        bitrate:
-          $ref: '#/components/schemas/Bitrate'
-        qualityLevel:
-          type: integer
-          minimum: 0
-          maximum: 51
-        maxHeight:
-          type: integer
-          minimum: 144
-          maximum: 4320
-          description: Taller sources are downscaled; absent keeps the source size.
-        h265Profile:
-          type: string
-          enum: [auto, main, main10]
-          description: "`main` forces 8-bit, `main10` 10-bit output; `auto` lets ffmpeg choose."
-        copySubtitles:
-          type: boolean
-          description: "Must be false with container mp4."
-
-    Profile:
-      type: object
-      additionalProperties: false
-      required: [id, name, videoCodec, encoder, container, qualityMode, h265Profile, copySubtitles, createdAt, updatedAt]
-      properties:
-        id:
-          type: string
-        name:
-          type: string
-          description: Unique; surrounding spaces are trimmed.
-          minLength: 1
-          maxLength: 64
-          examples: ['H.265 VAAPI']
-        videoCodec:
-          type: string
-          enum: [h265]
-        encoder:
-          type: string
-          enum: [software, vaapi, nvenc]
-          description: "`software` is libx265."
-        container:
-          type: string
-          enum: [mkv, mp4]
-        qualityMode:
-          type: string
-          enum: [bitrate_by_height, fixed_bitrate, quality_level]
-          description: >
-            `bitrate_by_height` picks `bitrateSmall` (source below 720 lines),
-            `bitrateMedium` (720 to 1079) or `bitrateHigh` (1080 and up);
-            `fixed_bitrate` uses `bitrate`; `quality_level` uses `qualityLevel`
-            (CRF/QP). Only the chosen mode's numbers may be set.
-        bitrateSmall:
-          $ref: '#/components/schemas/Bitrate'
-        bitrateMedium:
-          $ref: '#/components/schemas/Bitrate'
-        bitrateHigh:
-          $ref: '#/components/schemas/Bitrate'
-        bitrate:
-          $ref: '#/components/schemas/Bitrate'
-        qualityLevel:
-          type: integer
-          minimum: 0
-          maximum: 51
-        maxHeight:
-          type: integer
-          minimum: 144
-          maximum: 4320
-          description: Taller sources are downscaled; absent keeps the source size.
-        h265Profile:
-          type: string
-          enum: [auto, main, main10]
-          description: "`main` forces 8-bit, `main10` 10-bit output; `auto` lets ffmpeg choose."
-        copySubtitles:
-          type: boolean
-          description: "Must be false with container mp4."
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-
-    ProfileList:
-      type: object
-      additionalProperties: false
-      required: [items]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: '#/components/schemas/Profile'
 
     PipelineCreate:
       type: object
@@ -1491,6 +1234,9 @@ components:
           description: Id of a node of the graph.
         port:
           type: string
+          description: >
+            Name of a port of the node's type; for a repeatable input
+            (`NodePort.repeat`), the name of one of its instances, `<name>_<n>`.
 
     PipelineValidationInput:
       type: object
@@ -1563,26 +1309,49 @@ components:
     NodePort:
       type: object
       additionalProperties: false
-      required: [name, label, type, stream]
+      required: [name, label, type, stream, error, repeat]
       properties:
         name:
           type: string
+          description: >
+            The port's name. A repeatable input's name is the name of its group;
+            a graph's edges wire its instances instead, see `repeat`.
         label:
           type: string
         type:
           type: string
-          description: Socket type, e.g. `file` for a stream or `text`, `number`, `bool`, `path`, `list` (a list of strings) for a value.
+          description: >
+            Socket type: `file`, `video`, `audio` or `subtitle` for a stream,
+            or `text`, `number`, `bool`, `path`, `list` (a list of strings) for
+            a value.
         stream:
           type: boolean
           description: True for a stream of items, false for a single value.
+        error:
+          type: boolean
+          description: >
+            True only on an error output: a stream output where a node sends
+            the items it fails. Wired, such a failure is handled and does not
+            fail the run; unwired, it fails the run. False on every other port.
+        repeat:
+          type: boolean
+          description: >
+            True only on a repeatable stream input: a group of inputs a graph
+            wires as instances named `<name>_<n>` (`audio_1`, `audio_2`, …),
+            `n` a whole number from 1 without a leading zero (`audio_0`,
+            `audio_01` and a bare `audio` are not inputs). Each instance has
+            the group's type and takes at most one wire. The group needs at
+            least one wired instance unless it is `optional`. False on every
+            other port.
         optional:
           type: boolean
           description: >
-            Present and true only on an optional value input, which shadows the
-            node's setting of the same name: unwired, the setting applies;
-            wired, the wired value replaces it for the run, and the setting's
-            `options` do not constrain it. It takes no inline value. Absent
-            means false.
+            Present and true only on an optional input. On a value input it
+            shadows the node's setting of the same name: unwired, the setting
+            applies; wired, the wired value replaces it for the run, and the
+            setting's `options` do not constrain it. It takes no inline value.
+            On a repeatable stream input (`repeat`) it means the group may have
+            no wired instance. Absent means false.
 
     NodeSetting:
       type: object
@@ -1609,10 +1378,63 @@ components:
           items:
             type: string
           description: The allowed values of a `select` or `multiSelect`.
+        optionLabels:
+          type: object
+          additionalProperties:
+            type: string
+            minLength: 1
+          description: >
+            Sent only on a `select` setting that has labels: the text the editor
+            shows for an option, keyed by the option. An option without a label
+            shows as itself. Values are stored, sent and checked as the option,
+            never as its label. Key order means nothing; `options` gives the
+            order.
+        help:
+          type: string
+          description: A short text the editor shows under the setting's field.
         default:
           description: Default value; its type depends on `kind`.
         required:
           type: boolean
+        min:
+          type: number
+          description: >
+            The smallest value of a `number` setting, inclusive; absent when it
+            has no lower bound. A value below it is a problem on the setting.
+        max:
+          type: number
+          description: >
+            The largest value of a `number` setting, inclusive; absent when it
+            has no upper bound. A value above it is a problem on the setting.
+        integer:
+          type: boolean
+          description: >
+            Sent only when true, on a `number` setting: its value must be a
+            whole number.
+        showWhen:
+          $ref: '#/components/schemas/NodeSettingShowWhen'
+
+    NodeSettingShowWhen:
+      type: object
+      additionalProperties: false
+      required: [setting, values]
+      description: >
+        Absent when the setting is always active. The setting is active only
+        while the `select` setting of the same node type named by `setting`
+        holds one of `values`: its stored value, else its default. A value
+        that is not one of that setting's options makes it inactive too. An
+        inactive setting is not required and not checked, is not passed to the
+        node when it runs, and is hidden by the editor.
+      properties:
+        setting:
+          type: string
+          description: The name of a `select` setting of the same node type.
+        values:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: Options of that setting for which this setting is active.
 
     PipelineRunInput:
       type: object
@@ -1776,7 +1598,7 @@ components:
       type: object
       additionalProperties: false
       description: A node failure on one item.
-      required: [source, item, node, message]
+      required: [source, item, node, message, handled]
       properties:
         source:
           type: string
@@ -1790,6 +1612,11 @@ components:
           description: The node that failed.
         message:
           type: string
+        handled:
+          type: boolean
+          description: >
+            True when the item continued on a wired error output, so this
+            failure does not fail the run.
 
     NodeTypeList:
       type: object

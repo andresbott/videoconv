@@ -40,7 +40,7 @@ func TestPreviewStoresResult(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, want := range []string{`previewing pipeline \"Example\"`, "input " + movie, "would write /out/movie.high.mp4",
-			"done: 2 input(s), 8 planned output(s)"} {
+			"done: 2 input(s), 10 planned output(s)"} {
 			if !strings.Contains(buf.String(), want) {
 				t.Errorf("log lacks %q:\n%s", want, buf.String())
 			}
@@ -54,12 +54,12 @@ func TestPreviewStoresResult(t *testing.T) {
 			!pv.CreatedAt.Equal(dbTime(t0)) || pv.CreatedAt.Location() != time.UTC {
 			t.Errorf("preview = %+v", pv)
 		}
-		if len(pv.Inputs) != 2 || pv.InputsTotal != 2 || len(pv.Outputs) != 8 || pv.OutputsTotal != 8 ||
+		if len(pv.Inputs) != 2 || pv.InputsTotal != 2 || len(pv.Outputs) != 10 || pv.OutputsTotal != 10 ||
 			len(pv.Errors) != 0 || pv.Truncated {
 			t.Fatalf("lists: %d/%d inputs, %d/%d outputs, %d errors, truncated %v",
 				len(pv.Inputs), pv.InputsTotal, len(pv.Outputs), pv.OutputsTotal, len(pv.Errors), pv.Truncated)
 		}
-		src := mockMedia("movie.mkv")
+		src := fakeMedia("movie.mkv")
 		in := pv.Inputs[0]
 		if in.Path != movie || in.Source != "" || in.Media.Container != "mkv" || len(in.Media.Tracks) != 4 ||
 			in.Media.Tracks[0] != src.Tracks[0] || in.Media.Tracks[3] != src.Tracks[3] ||
@@ -67,10 +67,12 @@ func TestPreviewStoresResult(t *testing.T) {
 			t.Errorf("input = %+v", in)
 		}
 		out := pv.Outputs[0]
-		want := src.reencoded("high").remuxed("mp4")
+		// The Container holds only the re-encoded video, as nothing feeds it audio.
+		hevc := mustReencode(t, src, codecHEVC, encodeSettings{Mode: modeFixedBitrate, Bitrate: 5000}).Tracks[0]
+		// The store keeps only the track fields a preview shows: no profile or pixel format.
 		if out.Path != "/out/movie.high.mp4" || out.Source != movie || out.Media.Container != "mp4" ||
-			out.Media.Tracks[0] != want.Tracks[0] || out.Media.Tracks[3].Codec != "mov_text" ||
-			out.Media.BitRate != want.BitRate || out.Media.SizeBytes != want.SizeBytes {
+			len(out.Media.Tracks) != 1 || out.Media.Tracks[0] != toTrackJSON(hevc).track() ||
+			out.Media.BitRate != 5_000_000 || out.Media.SizeBytes != int64(5_000_000*src.DurationSec/8) {
 			t.Errorf("output = %+v", out)
 		}
 	})
@@ -104,7 +106,7 @@ func TestPreviewFailures(t *testing.T) {
 			{"missing property", p.ID, nil, "properties/in: a value is required", 0, 0, "", ""},
 			{"wrong-typed property", p.ID, map[string]any{"in": 5}, "properties/in", 0, 0, "", ""},
 			{"invalid pipeline", draftP.ID, nil, "pipeline is not valid", 0, 0, "", ""},
-			{"failed items keep the partial result", p.ID, map[string]any{"in": dupDir}, "4 item(s) failed", 4, 4,
+			{"failed items keep the partial result", p.ID, map[string]any{"in": dupDir}, "5 item(s) failed", 5, 5,
 				"save", "already written"},
 			{"a missing folder", p.ID, map[string]any{"in": filepath.Join(dupDir, "missing")}, "1 item(s) failed", 0, 1,
 				"load", "load folder: "},
@@ -254,7 +256,7 @@ func TestPreviewRowLimits(t *testing.T) {
 		}
 		files := make([]PreviewFile, MaxPreviewItems+1)
 		for i := range files {
-			files[i] = PreviewFile{Path: fmt.Sprintf("/f/%d.mkv", i), Media: mockMedia("f.mkv")}
+			files[i] = PreviewFile{Path: fmt.Sprintf("/f/%d.mkv", i), Media: fakeMedia("f.mkv")}
 		}
 		errs := make([]ItemError, MaxPreviewItems+1)
 		pv := Preview{
@@ -292,4 +294,56 @@ func TestPreviewRowLimits(t *testing.T) {
 			t.Errorf("replaced preview = %+v", got)
 		}
 	})
+}
+
+func TestPreviewHandledFailureCompletes(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := newSvc(t, db)
+		p, err := s.Create(ctx, Input{Name: "Aside", Graph: failedChain(videoDir(t, "broken.mkv", "movie.mkv"), true)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := s.Preview(ctx, "run-1", p.ID, nil, slog.New(slog.NewTextHandler(&buf, nil))); err != nil {
+			t.Fatalf("err = %v, log:\n%s", err, buf.String())
+		}
+		if want := "done: 2 input(s), 2 planned output(s), 1 handled failure(s)"; !strings.Contains(buf.String(), want) {
+			t.Errorf("log lacks %q:\n%s", want, buf.String())
+		}
+		pv, err := s.GetPreview(ctx, p.ID, "run-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pv.Status != PreviewComplete || len(pv.Inputs) != 2 || len(pv.Errors) != 1 || !pv.Errors[0].Handled {
+			t.Errorf("preview = %+v", pv)
+		}
+	})
+}
+
+func TestPreviewOldRowsReadUnhandled(t *testing.T) {
+	r := previewRow{RunID: "run-1", PipelineID: "p", Status: string(PreviewFailed),
+		Result: `{"inputs":[],"outputs":[],"errors":[{"source":"load","item":0,"node":"save","message":"boom"}]}`}
+	pv, err := r.toPreview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pv.Errors) != 1 || pv.Errors[0].Handled || pv.Errors[0].Msg != "boom" {
+		t.Errorf("errors = %+v", pv.Errors)
+	}
+}
+
+func TestPreviewStoresTheShownTrackFields(t *testing.T) {
+	shown := Track{
+		Index: 3, Kind: TrackAudio, Codec: "ac3", Language: "eng", Title: "Main", BitRate: 448_000,
+		Width: 1, Height: 2, FrameRate: 3, Channels: 6, SampleRate: 48_000,
+	}
+	full := shown
+	full.Profile, full.PixelFormat, full.ChannelLayout = "LC", "yuv420p", "5.1(side)"
+	full.Default, full.Forced, full.AttachedPic = true, true, true
+
+	got := filesFromJSON(filesJSON([]PreviewFile{{Path: "/v/a.mkv", Media: Media{Tracks: []Track{full}}}}))
+	if len(got) != 1 || len(got[0].Media.Tracks) != 1 || got[0].Media.Tracks[0] != shown {
+		t.Errorf("stored track: got %+v, want %+v (no flags, profile, pixel format or layout)", got, shown)
+	}
 }

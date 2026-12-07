@@ -66,41 +66,10 @@ export interface JobRun {
     progress?: JobProgress
 }
 
-export type VideoCodec = 'h265'
-export type Encoder = 'software' | 'vaapi' | 'nvenc'
-export type Container = 'mkv' | 'mp4'
-export type QualityMode = 'bitrate_by_height' | 'fixed_bitrate' | 'quality_level'
-export type H265Profile = 'auto' | 'main' | 'main10'
-
-// The body of POST /profiles and PUT /profiles/{id}: only the chosen quality
-// mode's numbers are set. Bitrates are bits per second.
-export interface ProfileInput {
-    name: string
-    videoCodec: VideoCodec
-    encoder: Encoder
-    container: Container
-    qualityMode: QualityMode
-    bitrateSmall?: number
-    bitrateMedium?: number
-    bitrateHigh?: number
-    bitrate?: number
-    qualityLevel?: number
-    maxHeight?: number
-    h265Profile?: H265Profile
-    // Must be false for mp4.
-    copySubtitles: boolean
-}
-
-// A conversion profile.
-export interface Profile extends ProfileInput {
-    id: string
-    h265Profile: H265Profile
-    createdAt: string
-    updatedAt: string
-}
-
 export interface PortRef {
     node: string
+    // The name of a port of the node's type; for a repeatable input
+    // (NodePort.repeat), the name of one of its instances, `<name>_<n>`.
     port: string
 }
 
@@ -252,17 +221,28 @@ export interface PreviewItemError {
     item: number
     node: string
     message: string
+    // True when the item continued on a wired error output, so this failure
+    // does not fail the run.
+    handled: boolean
 }
 
 export interface NodePort {
     name: string
     label: string
-    // 'file' for a stream, or text, number, bool, path, list for a value.
+    // file, video, audio or subtitle for a stream, or text, number, bool,
+    // path, list for a value.
     type: string
     stream: boolean
-    // Only on a value input: an optional input shadows the node's setting of
-    // the same name. Unwired, the setting applies; wired, the wired value
-    // replaces it for the run. Absent when the input is not optional.
+    // True only on an error output: where a node sends the items it fails.
+    // Wired, such a failure is handled and does not fail the run.
+    error: boolean
+    // True only on a repeatable stream input: a group a graph wires as
+    // instances named `<name>_<n>` (n from 1, no leading zero), one wire each.
+    repeat: boolean
+    // Absent when the input is not optional. On a value input, an optional
+    // input shadows the node's setting of the same name: unwired, the setting
+    // applies; wired, the wired value replaces it for the run. On a repeatable
+    // stream input, the group may have no wired instance.
     optional?: boolean
 }
 
@@ -278,9 +258,30 @@ export interface NodeSetting {
     kind: NodeSettingKind
     // The allowed values of a select or multiSelect.
     options?: string[]
+    // A select's text to show per option, keyed by option; absent when it has
+    // none. An option without a label shows as itself; values stay the options.
+    // Key order means nothing: options gives the order.
+    optionLabels?: Record<string, string>
+    // A short text the editor shows under the setting's field; absent when none.
+    help?: string
     // Depends on kind; absent when there is none.
     default?: unknown
     required: boolean
+    // The bounds of a number, both inclusive; absent when there is none.
+    min?: number
+    max?: number
+    // Sent only when true: a number must be whole.
+    integer?: boolean
+    // Absent when the setting is always active.
+    showWhen?: NodeSettingShowWhen
+}
+
+// A setting is active only while the select setting named by 'setting' holds
+// one of 'values' (its stored value, else its default). An inactive setting is
+// not required, not checked, not passed to the node and hidden by the editor.
+export interface NodeSettingShowWhen {
+    setting: string
+    values: string[]
 }
 
 export type NodeRole = 'source' | 'transform' | 'sink' | 'property'

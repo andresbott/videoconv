@@ -20,6 +20,7 @@ type AppCfg struct {
 	DB     dbCfg
 	Jobs   jobsCfg
 	Files  filesCfg
+	Tools  toolsCfg
 	Env    Env
 
 	// Msgs collects the config loader output; it is logged once the logger exists.
@@ -124,6 +125,13 @@ type filesCfg struct {
 	// Disabled turns browsing off: there are no roots, so the list of roots is
 	// empty and every path is outside them. Roots is then ignored.
 	Disabled bool
+}
+
+// toolsCfg configures the external tools the server runs.
+type toolsCfg struct {
+	// Ffprobe is the ffprobe binary load folder probes its files with: a path,
+	// or a name looked up on PATH. Empty means "ffprobe" on PATH.
+	Ffprobe string
 }
 
 func listenAddr(bindIP string, port int) string {
@@ -245,6 +253,7 @@ func getAppCfg(file string, mandatory bool) (AppCfg, error) {
 	if err := normalizeFilesCfg(&cfg.Files, os.UserHomeDir); err != nil {
 		return cfg, fmt.Errorf("config Files: %w", err)
 	}
+	cfg.Tools.Ffprobe = strings.TrimSpace(cfg.Tools.Ffprobe)
 	return cfg, nil
 }
 

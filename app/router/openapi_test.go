@@ -22,7 +22,7 @@ import (
 
 	"github.com/AndresBott/videoconv/internal/jobs"
 	"github.com/AndresBott/videoconv/internal/pipelines"
-	"github.com/AndresBott/videoconv/internal/profiles"
+	"github.com/AndresBott/videoconv/libs/ffprobe"
 	"github.com/AndresBott/videoconv/libs/fsbrowse"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/go-bumbu/db/gormdb/gormdbtest"
@@ -67,7 +67,6 @@ func loadSpec(t *testing.T) *openapi3.T {
 // modules' own tests cover the other databases.
 type testDeps struct {
 	jobs      *jobs.Service
-	profiles  *profiles.Service
 	pipelines *pipelines.Service
 	folders   *fsbrowse.Browser
 	// filesRoot is the one root of folders, a temp dir holding the folder
@@ -83,6 +82,20 @@ func holdUntilStopped(ctx context.Context, _ int) error {
 	return ctx.Err()
 }
 
+// fakeProber stands in for ffprobe in router tests: a file whose base name
+// contains "broken" fails the probe, any other holds one video track.
+type fakeProber struct{}
+
+func (fakeProber) Probe(_ context.Context, path string) (pipelines.Media, error) {
+	if strings.Contains(filepath.Base(path), "broken") {
+		return pipelines.Media{}, &ffprobe.Error{Path: path, Msg: "Invalid data found when processing input"}
+	}
+	return pipelines.Media{
+		Container: strings.TrimPrefix(filepath.Ext(path), "."),
+		Tracks:    []pipelines.Track{{Kind: pipelines.TrackVideo, Codec: "h264", Width: 1920, Height: 1080}},
+	}, nil
+}
+
 func newDeps(t *testing.T) testDeps {
 	t.Helper()
 	return newDepsWith(t, nil)
@@ -95,7 +108,7 @@ func newDepsWith(t *testing.T, wrap func(jobs.PipelineExecutor) jobs.PipelineExe
 	// closed by the helper when the test ends; GORM's logger is discarded, as a
 	// miss is a normal outcome here, not log noise
 	db := gormdbtest.Sqlite(t, sqlite.Driver{})
-	pipelinesSvc, err := pipelines.New(db, pipelines.Cfg{})
+	pipelinesSvc, err := pipelines.New(db, pipelines.Cfg{Prober: fakeProber{}})
 	if err != nil {
 		t.Fatalf("pipelines.New: %v", err)
 	}
@@ -117,10 +130,6 @@ func newDepsWith(t *testing.T, wrap func(jobs.PipelineExecutor) jobs.PipelineExe
 	if err := jobsSvc.Start(context.Background()); err != nil {
 		t.Fatalf("jobs.Start: %v", err)
 	}
-	profilesSvc, err := profiles.New(db, profiles.Cfg{})
-	if err != nil {
-		t.Fatalf("profiles.New: %v", err)
-	}
 	filesRoot := t.TempDir()
 	for _, d := range []string{"videos/b", "videos/a", "videos/.hidden"} {
 		if err := os.MkdirAll(filepath.Join(filesRoot, d), 0o750); err != nil {
@@ -134,12 +143,12 @@ func newDepsWith(t *testing.T, wrap func(jobs.PipelineExecutor) jobs.PipelineExe
 	if err != nil {
 		t.Fatalf("fsbrowse.New: %v", err)
 	}
-	return testDeps{jobs: jobsSvc, profiles: profilesSvc, pipelines: pipelinesSvc, folders: folders, filesRoot: filesRoot}
+	return testDeps{jobs: jobsSvc, pipelines: pipelinesSvc, folders: folders, filesRoot: filesRoot}
 }
 
 func newTestRouter(t *testing.T, d testDeps, production bool) http.Handler {
 	t.Helper()
-	h, err := New(Cfg{Jobs: d.jobs, Profiles: d.profiles, Pipelines: d.pipelines, Folders: d.folders, Production: production})
+	h, err := New(Cfg{Jobs: d.jobs, Pipelines: d.pipelines, Folders: d.folders, Production: production})
 	if err != nil {
 		t.Fatalf("router.New: %v", err)
 	}
@@ -174,7 +183,7 @@ func mountedRoutes(t *testing.T) map[string]bool {
 	t.Helper()
 	d := newDeps(t)
 	routes, err := newRoutes(Cfg{
-		Logger: slog.New(slog.DiscardHandler), Jobs: d.jobs, Profiles: d.profiles, Pipelines: d.pipelines, Folders: d.folders,
+		Logger: slog.New(slog.DiscardHandler), Jobs: d.jobs, Pipelines: d.pipelines, Folders: d.folders,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -240,12 +249,6 @@ func TestOpenAPIResponseContract(t *testing.T) {
 				t.Fatal(err)
 			}
 			const scheds = "/jobs/example/schedules/"
-			prof, err := deps.profiles.Create(ctx, profiles.Input{Name: "Contract", VideoCodec: profiles.CodecH265,
-				Encoder: profiles.EncoderSoftware, Container: profiles.ContainerMKV,
-				QualityMode: profiles.ModeQualityLevel, QualityLevel: &[]int{22}[0]})
-			if err != nil {
-				t.Fatal(err)
-			}
 			pl, err := deps.pipelines.Create(ctx, pipelines.Input{Name: "Contract"})
 			if err != nil {
 				t.Fatal(err)
@@ -266,9 +269,6 @@ func TestOpenAPIResponseContract(t *testing.T) {
 			const previewSpec = "/pipelines/{pipelineId}/previews/{runId}"
 			const dirs = "/fs/directories?path="
 			videos := filepath.Join(deps.filesRoot, "videos")
-			const profs = "/profiles/"
-			const goodProfile = `{"name":"Fast","videoCodec":"h265","encoder":"vaapi","container":"mkv",` +
-				`"qualityMode":"fixed_bitrate","bitrate":2000000,"maxHeight":1080,"copySubtitles":true}`
 			r := newTestRouter(t, deps, production)
 
 			cases := []contractCase{
@@ -307,38 +307,6 @@ func TestOpenAPIResponseContract(t *testing.T) {
 					specPath: "/jobs/{jobName}/schedules/{scheduleId}", wantStatus: http.StatusNoContent},
 				{name: "delete missing schedule", method: http.MethodDelete, path: scheds + sched.ID,
 					specPath: "/jobs/{jobName}/schedules/{scheduleId}", wantStatus: http.StatusNotFound},
-
-				// profiles
-				{name: "list profiles", method: http.MethodGet, path: "/profiles", specPath: "/profiles",
-					wantStatus: http.StatusOK},
-				{name: "create profile", method: http.MethodPost, path: "/profiles", specPath: "/profiles",
-					body: goodProfile, wantStatus: http.StatusCreated},
-				{name: "create profile duplicate name", method: http.MethodPost, path: "/profiles", specPath: "/profiles",
-					body: goodProfile, wantStatus: http.StatusUnprocessableEntity},
-				{name: "create profile invalid", method: http.MethodPost, path: "/profiles", specPath: "/profiles",
-					body:       `{"name":"","videoCodec":"h265","encoder":"vaapi","container":"mkv","qualityMode":"fixed_bitrate","copySubtitles":false}`,
-					wantStatus: http.StatusUnprocessableEntity},
-				{name: "create profile unknown field", method: http.MethodPost, path: "/profiles", specPath: "/profiles",
-					body: `{"name":"X","tenant":"x"}`, wantStatus: http.StatusBadRequest},
-				{name: "get profile", method: http.MethodGet, path: profs + prof.ID, specPath: "/profiles/{profileId}",
-					wantStatus: http.StatusOK},
-				{name: "get missing profile", method: http.MethodGet, path: profs + "missing",
-					specPath: "/profiles/{profileId}", wantStatus: http.StatusNotFound},
-				{name: "update profile", method: http.MethodPut, path: profs + prof.ID, specPath: "/profiles/{profileId}",
-					body:       `{"name":"Contract","videoCodec":"h265","encoder":"nvenc","container":"mp4","qualityMode":"quality_level","qualityLevel":28,"h265Profile":"main10","copySubtitles":false}`,
-					wantStatus: http.StatusOK},
-				{name: "update profile mp4 subtitles", method: http.MethodPut, path: profs + prof.ID,
-					specPath:   "/profiles/{profileId}",
-					body:       `{"name":"Contract","videoCodec":"h265","encoder":"nvenc","container":"mp4","qualityMode":"quality_level","qualityLevel":28,"copySubtitles":true}`,
-					wantStatus: http.StatusUnprocessableEntity},
-				{name: "update profile malformed json", method: http.MethodPut, path: profs + prof.ID,
-					specPath: "/profiles/{profileId}", body: `{"name":`, wantStatus: http.StatusBadRequest},
-				{name: "update missing profile", method: http.MethodPut, path: profs + "missing",
-					specPath: "/profiles/{profileId}", body: goodProfile, wantStatus: http.StatusNotFound},
-				{name: "delete profile", method: http.MethodDelete, path: profs + prof.ID, specPath: "/profiles/{profileId}",
-					wantStatus: http.StatusNoContent},
-				{name: "delete missing profile", method: http.MethodDelete, path: profs + prof.ID,
-					specPath: "/profiles/{profileId}", wantStatus: http.StatusNotFound},
 
 				// pipelines
 				{name: "list pipelines", method: http.MethodGet, path: "/pipelines", specPath: "/pipelines",
@@ -573,7 +541,7 @@ func TestRunJobLocation(t *testing.T) {
 // queue is always full.
 func TestOpenAPIQueueFullContract(t *testing.T) {
 	doc := loadSpec(t)
-	h, err := New(Cfg{Jobs: failingJobs{err: jobs.ErrQueueFull}, Profiles: failingProfiles{}, Pipelines: failingPipelines{}, Folders: failingFolders{}})
+	h, err := New(Cfg{Jobs: failingJobs{err: jobs.ErrQueueFull}, Pipelines: failingPipelines{}, Folders: failingFolders{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,26 +567,15 @@ var jobsCases = []contractCase{
 	{method: http.MethodGet, path: "/job-runs/x/log", specPath: "/job-runs/{runId}/log"},
 }
 
-// profilesCases are one request to every profiles operation, for the 500 contract.
-var profilesCases = []contractCase{
-	{method: http.MethodGet, path: "/profiles", specPath: "/profiles"},
-	{method: http.MethodPost, path: "/profiles", specPath: "/profiles",
-		body: `{"name":"X","videoCodec":"h265","encoder":"vaapi","container":"mkv","qualityMode":"quality_level","qualityLevel":22,"copySubtitles":false}`},
-	{method: http.MethodGet, path: "/profiles/x", specPath: "/profiles/{profileId}"},
-	{method: http.MethodPut, path: "/profiles/x", specPath: "/profiles/{profileId}",
-		body: `{"name":"X","videoCodec":"h265","encoder":"vaapi","container":"mkv","qualityMode":"quality_level","qualityLevel":22,"copySubtitles":false}`},
-	{method: http.MethodDelete, path: "/profiles/x", specPath: "/profiles/{profileId}"},
-}
-
 // TestOpenAPIInternalErrorContract covers the documented 500, which a healthy
 // module never produces, with a failing fake.
 func TestOpenAPIInternalErrorContract(t *testing.T) {
 	doc := loadSpec(t)
-	h, err := New(Cfg{Jobs: failingJobs{}, Profiles: failingProfiles{}, Pipelines: failingPipelines{}, Folders: failingFolders{}})
+	h, err := New(Cfg{Jobs: failingJobs{}, Pipelines: failingPipelines{}, Folders: failingFolders{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range slices.Concat(jobsCases, profilesCases, pipelinesCases, foldersCases) {
+	for _, tc := range slices.Concat(jobsCases, pipelinesCases, foldersCases) {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			rec := serve(h, tc.method, tc.path, tc.body)
 			if rec.Code != http.StatusInternalServerError {
@@ -782,52 +739,6 @@ func (f failingJobs) DeletePipelineSchedule(context.Context, string, string) err
 
 func (f failingJobs) DeletePipelineSchedules(context.Context, string) error { return f.fail() }
 
-// failingProfiles is a profiles module whose every call fails like a broken db.
-type failingProfiles struct{}
-
-func (failingProfiles) List(context.Context) ([]profiles.Profile, error) {
-	return nil, errors.New("db down")
-}
-
-func (failingProfiles) Get(context.Context, string) (profiles.Profile, error) {
-	return profiles.Profile{}, errors.New("db down")
-}
-
-func (failingProfiles) Create(context.Context, profiles.Input) (profiles.Profile, error) {
-	return profiles.Profile{}, errors.New("db down")
-}
-
-func (failingProfiles) Update(context.Context, string, profiles.Input) (profiles.Profile, error) {
-	return profiles.Profile{}, errors.New("db down")
-}
-
-func (failingProfiles) Delete(context.Context, string) error { return errors.New("db down") }
-
-// TestCreateProfileLocation checks the Location of a 201 names the profile, and
-// that a 422 points at the broken field.
-func TestCreateProfileLocation(t *testing.T) {
-	r := newTestRouter(t, newDeps(t), false)
-	body := `{"name":"Loc","videoCodec":"h265","encoder":"vaapi","container":"mkv","qualityMode":"fixed_bitrate","bitrate":1000,"copySubtitles":false}`
-	rec := serve(r, http.MethodPost, "/profiles", body)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("status: got %d, want 201; body: %s", rec.Code, rec.Body.String())
-	}
-	var p struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
-		t.Fatal(err)
-	}
-	if want := apiV0MountPrefix + "/profiles/" + p.ID; rec.Header().Get("Location") != want {
-		t.Errorf("Location: got %q, want %q", rec.Header().Get("Location"), want)
-	}
-
-	rec = serve(r, http.MethodPost, "/profiles", body)
-	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"/name"`) {
-		t.Errorf("duplicate: got %d %s, want a 422 pointing at /name", rec.Code, rec.Body.String())
-	}
-}
-
 // pipelinesCases are one request to every pipelines operation, for the 500 contract.
 var pipelinesCases = []contractCase{
 	{method: http.MethodGet, path: "/pipelines", specPath: "/pipelines"},
@@ -965,8 +876,9 @@ func (failingPipelines) Validate(pipelines.Document) (pipelines.Validation, erro
 
 func (failingPipelines) Catalogue() []pipelines.NodeType { return nil }
 
-// userExampleGraph is a property feeding a source, which is re-encoded in two
-// qualities, each into two containers, all saved into one folder.
+// userExampleGraph is a property feeding a source, which is re-encoded at two
+// bit rates, tagged high and low, each into two containers, all saved into one
+// folder.
 var userExampleGraph = func() string {
 	node := func(id, typ string, settings, inputs string) string {
 		return `{"id":"` + id + `","type":"` + typ + `","position":{"x":0,"y":0},"settings":` + settings + `,"inputs":` + inputs + `}`
@@ -977,8 +889,8 @@ var userExampleGraph = func() string {
 	nodes := []string{
 		node("in", "property", `{"name":"in","type":"path"}`, `{}`),
 		node("load", "mock.load_folder", `{"extensions":["mkv","mp4"]}`, `{}`),
-		node("hi", "mock.reencode", `{"quality":"high"}`, `{}`),
-		node("lo", "mock.reencode", `{"quality":"low"}`, `{}`),
+		node("hi", "mock.reencode", `{"qualityMode":"fixed_bitrate","bitrate":5000,"tag":"high"}`, `{}`),
+		node("lo", "mock.reencode", `{"qualityMode":"fixed_bitrate","bitrate":3000,"tag":"low"}`, `{}`),
 		node("hi-mp4", "mock.container", `{"container":"mp4"}`, `{}`),
 		node("hi-mkv", "mock.container", `{"container":"mkv"}`, `{}`),
 		node("lo-mp4", "mock.container", `{"container":"mp4"}`, `{}`),
@@ -989,10 +901,10 @@ var userExampleGraph = func() string {
 		edge("e1", "in", "value", "load", "folder"),
 		edge("e2", "load", "files", "hi", "in"),
 		edge("e3", "load", "files", "lo", "in"),
-		edge("e4", "hi", "out", "hi-mp4", "in"),
-		edge("e5", "hi", "out", "hi-mkv", "in"),
-		edge("e6", "lo", "out", "lo-mp4", "in"),
-		edge("e7", "lo", "out", "lo-mkv", "in"),
+		edge("e4", "hi", "out", "hi-mp4", "video_1"),
+		edge("e5", "hi", "out", "hi-mkv", "video_1"),
+		edge("e6", "lo", "out", "lo-mp4", "video_1"),
+		edge("e7", "lo", "out", "lo-mkv", "video_1"),
 		edge("e8", "hi-mp4", "out", "save", "in"),
 		edge("e9", "hi-mkv", "out", "save", "in"),
 		edge("e10", "lo-mp4", "out", "save", "in"),
@@ -1074,8 +986,8 @@ func TestPipelineContractDetails(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil {
 		t.Fatal(err)
 	}
-	if len(cat.Items) != 5 {
-		t.Errorf("catalogue: got %d node types, want 5", len(cat.Items))
+	if len(cat.Items) != 7 {
+		t.Errorf("catalogue: got %d node types, want 7", len(cat.Items))
 	}
 }
 
@@ -1109,10 +1021,10 @@ func TestValidatePipelineContractDetails(t *testing.T) {
 		t.Errorf("user example: got %d %s, want 200 valid with no problems", code, body)
 	}
 
-	broken := strings.Replace(userExampleGraph, `{"quality":"high"}`, `{"quality":"nope"}`, 1)
+	broken := strings.Replace(userExampleGraph, `"qualityMode":"fixed_bitrate"`, `"qualityMode":"nope"`, 1)
 	code, v, body = validate(`{"graph":` + broken + `}`)
-	if code != http.StatusOK || v.Valid || len(v.Problems) == 0 || v.Problems[0].Pointer != "/graph/nodes/2/settings/quality" {
-		t.Errorf("broken quality: got %d %s, want 200 with a problem on /graph/nodes/2/settings/quality", code, body)
+	if code != http.StatusOK || v.Valid || len(v.Problems) == 0 || v.Problems[0].Pointer != "/graph/nodes/2/settings/qualityMode" {
+		t.Errorf("broken quality mode: got %d %s, want 200 with a problem on /graph/nodes/2/settings/qualityMode", code, body)
 	}
 
 	code, _, body = validate(`{"graph":` + ghostEdgeGraph + `}`)
@@ -1254,7 +1166,7 @@ func TestSetPipelineDefaults(t *testing.T) {
 
 // listPropertyPipeline is a pipeline whose list property exts (options mkv and
 // mp4, no default) is wired into load folder's optional extensions input; the
-// path property in picks the folder.
+// path property in picks the folder, whose files are saved as they are.
 var listPropertyPipeline = func() string {
 	node := func(id, typ string, settings, inputs string) string {
 		return `{"id":"` + id + `","type":"` + typ + `","position":{"x":0,"y":0},"settings":` + settings + `,"inputs":` + inputs + `}`
@@ -1266,14 +1178,12 @@ var listPropertyPipeline = func() string {
 		node("in", "property", `{"name":"in","type":"path"}`, `{}`),
 		node("exts", "property", `{"name":"exts","type":"list","options":["mkv","mp4"]}`, `{}`),
 		node("load", "mock.load_folder", `{"extensions":["mp4"]}`, `{}`),
-		node("box", "mock.container", `{}`, `{}`),
 		node("save", "mock.save_folder", `{}`, `{"folder":"/out"}`),
 	}
 	edges := []string{
 		edge("e1", "in", "value", "load", "folder"),
 		edge("e2", "exts", "value", "load", "extensions"),
-		edge("e3", "load", "files", "box", "in"),
-		edge("e4", "box", "out", "save", "in"),
+		edge("e3", "load", "files", "save", "in"),
 	}
 	return `{"name":"List property","graph":{"version":1,"nodes":[` + strings.Join(nodes, ",") +
 		`],"edges":[` + strings.Join(edges, ",") + `]}}`
@@ -1476,6 +1386,176 @@ func TestNodeTypesOptionalInput(t *testing.T) {
 	}
 }
 
+// TestNodeTypesSettingRules checks the catalogue sends a setting's range,
+// whole-number flag, show-when rule, option labels and help: Re-encode H.265's
+// bitrateSmall has all but labels, its maxHeight no default and no show-when,
+// its encoder and h265Profile labels and no help, as has Container's
+// container; Re-encode H.264's have its own defaults, encoder, profile and
+// codec in the copy help, Re-encode AV1's the same with its 0–63 quality level
+// and bit depth, and none has a codec setting. Settings are keyed by node type
+// and name.
+func TestNodeTypesSettingRules(t *testing.T) {
+	doc := loadSpec(t)
+	r := newTestRouter(t, newDeps(t), false)
+	rec := serve(r, http.MethodGet, "/pipeline-node-types", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("node types: got %d %s", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodGet, "/pipeline-node-types", rec)
+	var cat struct {
+		Items []struct {
+			ID       string            `json:"id"`
+			Settings []json.RawMessage `json:"settings"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil {
+		t.Fatal(err)
+	}
+	settings := map[string]string{}
+	for _, nt := range cat.Items {
+		for _, s := range nt.Settings {
+			var named struct {
+				Name string `json:"name"`
+			}
+			if err := json.Unmarshal(s, &named); err != nil {
+				t.Fatal(err)
+			}
+			settings[nt.ID+"/"+named.Name] = string(s)
+		}
+	}
+	want := map[string]string{
+		"mock.reencode/bitrateSmall": `{"name":"bitrateSmall","label":"Bitrate below 720p (kbps)","kind":"number",` +
+			`"help":"An H.265 source already at or below this bitrate is copied, not re-encoded.","default":1500,` +
+			`"required":true,"min":1,"max":1000000,"integer":true,"showWhen":{"setting":"qualityMode","values":["bitrate_by_height"]}}`,
+		"mock.reencode/maxHeight": `{"name":"maxHeight","label":"Max height (px)","kind":"number",` +
+			`"help":"Taller sources are downscaled (in a bitrate mode, a source that would be copied fails instead); ` +
+			`empty keeps the source size.","required":false,"min":144,"max":4320,"integer":true}`,
+		"mock.reencode/encoder": `{"name":"encoder","label":"Encoder","kind":"select","options":["software","vaapi","nvenc"],` +
+			`"optionLabels":{"nvenc":"NVENC","software":"Software (libx265)","vaapi":"VAAPI"},"default":"vaapi","required":false}`,
+		"mock.reencode/h265Profile": `{"name":"h265Profile","label":"H.265 profile","kind":"select","options":["auto","main","main10"],` +
+			`"optionLabels":{"auto":"Auto","main":"Main (8-bit)","main10":"Main 10 (10-bit)"},"default":"auto","required":false}`,
+		"mock.reencode_h264/bitrateSmall": `{"name":"bitrateSmall","label":"Bitrate below 720p (kbps)","kind":"number",` +
+			`"help":"An H.264 source already at or below this bitrate is copied, not re-encoded.","default":2200,` +
+			`"required":true,"min":1,"max":1000000,"integer":true,"showWhen":{"setting":"qualityMode","values":["bitrate_by_height"]}}`,
+		"mock.reencode_h264/qualityLevel": `{"name":"qualityLevel","label":"Quality level","kind":"number",` +
+			`"help":"CRF/QP, 0–51. Lower is better quality and bigger files.","default":23,` +
+			`"required":true,"min":0,"max":51,"integer":true,"showWhen":{"setting":"qualityMode","values":["quality_level"]}}`,
+		"mock.reencode_h264/encoder": `{"name":"encoder","label":"Encoder","kind":"select","options":["software","vaapi","nvenc"],` +
+			`"optionLabels":{"nvenc":"NVENC","software":"Software (libx264)","vaapi":"VAAPI"},"default":"vaapi","required":false}`,
+		"mock.reencode_h264/h264Profile": `{"name":"h264Profile","label":"H.264 profile","kind":"select",` +
+			`"options":["auto","baseline","main","high"],"optionLabels":{"auto":"Auto","baseline":"Baseline (8-bit)",` +
+			`"high":"High (8-bit)","main":"Main (8-bit)"},"default":"auto","required":false}`,
+		"mock.reencode_av1/bitrateSmall": `{"name":"bitrateSmall","label":"Bitrate below 720p (kbps)","kind":"number",` +
+			`"help":"An AV1 source already at or below this bitrate is copied, not re-encoded.","default":1000,` +
+			`"required":true,"min":1,"max":1000000,"integer":true,"showWhen":{"setting":"qualityMode","values":["bitrate_by_height"]}}`,
+		"mock.reencode_av1/qualityLevel": `{"name":"qualityLevel","label":"Quality level","kind":"number",` +
+			`"help":"CRF/QP, 0–63. Lower is better quality and bigger files.","default":35,` +
+			`"required":true,"min":0,"max":63,"integer":true,"showWhen":{"setting":"qualityMode","values":["quality_level"]}}`,
+		"mock.reencode_av1/encoder": `{"name":"encoder","label":"Encoder","kind":"select","options":["software","vaapi","nvenc"],` +
+			`"optionLabels":{"nvenc":"NVENC (RTX 40 and newer)","software":"Software (SVT-AV1)",` +
+			`"vaapi":"VAAPI (Intel Arc, AMD RDNA3 and newer)"},` +
+			`"default":"vaapi","required":false}`,
+		"mock.reencode_av1/bitDepth": `{"name":"bitDepth","label":"Bit depth","kind":"select","options":["auto","8bit","10bit"],` +
+			`"optionLabels":{"10bit":"10-bit","8bit":"8-bit","auto":"Auto"},"default":"auto","required":false}`,
+		"mock.reencode/codec":      "",
+		"mock.reencode_h264/codec": "",
+		"mock.reencode_av1/codec":  "",
+		"mock.container/container": `{"name":"container","label":"Container","kind":"select","options":["mp4","mkv"],` +
+			`"optionLabels":{"mkv":"MKV","mp4":"MP4"},"default":"mp4","required":false}`,
+	}
+	for name, w := range want {
+		if settings[name] != w {
+			t.Errorf("%s:\n got %s\nwant %s", name, settings[name], w)
+		}
+	}
+}
+
+// nodeTypePorts is a catalogue entry with its ports as raw maps, so a test can
+// tell an absent field from a false one.
+type nodeTypePorts struct {
+	ID      string           `json:"id"`
+	Inputs  []map[string]any `json:"inputs"`
+	Outputs []map[string]any `json:"outputs"`
+}
+
+// fetchNodeTypePorts gets the catalogue through the router, checks the answer
+// against the spec and returns the ports of each node type; an empty catalogue
+// fails the test.
+func fetchNodeTypePorts(t *testing.T) []nodeTypePorts {
+	t.Helper()
+	doc := loadSpec(t)
+	r := newTestRouter(t, newDeps(t), false)
+	rec := serve(r, http.MethodGet, "/pipeline-node-types", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("node types: got %d %s", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodGet, "/pipeline-node-types", rec)
+	var cat struct {
+		Items []nodeTypePorts `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil {
+		t.Fatal(err)
+	}
+	if len(cat.Items) == 0 {
+		t.Fatal("node types: empty catalogue")
+	}
+	return cat.Items
+}
+
+// TestNodeTypesErrorOutput checks the catalogue sends error on every port:
+// true only on load folder's failed output, which follows its files output.
+func TestNodeTypesErrorOutput(t *testing.T) {
+	for _, nt := range fetchNodeTypePorts(t) {
+		if nt.ID == "mock.load_folder" {
+			var got []string
+			for _, p := range nt.Outputs {
+				got = append(got, fmt.Sprintf("%v:%v", p["name"], p["error"]))
+			}
+			if want := []string{"files:false", "failed:true"}; !slices.Equal(got, want) {
+				t.Errorf("load folder outputs: got %v, want %v", got, want)
+			}
+		}
+		for _, p := range append(slices.Clone(nt.Inputs), nt.Outputs...) {
+			if nt.ID == "mock.load_folder" && p["name"] == "failed" {
+				continue
+			}
+			if v, ok := p["error"]; !ok || v != false {
+				t.Errorf("%s port %v: got error %v (present %v), want false", nt.ID, p["name"], v, ok)
+			}
+		}
+	}
+}
+
+// TestNodeTypesRepeatableInputs checks the catalogue sends repeat on every
+// port, true only on the repeatable stream inputs in repeatable, and that the
+// answer matches the spec, where repeat is required.
+func TestNodeTypesRepeatableInputs(t *testing.T) {
+	// repeatable holds "<type id>.<input name>" of every repeatable input.
+	repeatable := map[string]bool{
+		"mock.container.video": true, "mock.container.audio": true, "mock.container.subtitle": true,
+	}
+	found := 0
+	for _, nt := range fetchNodeTypePorts(t) {
+		for _, p := range nt.Inputs {
+			want := repeatable[fmt.Sprintf("%s.%v", nt.ID, p["name"])]
+			if want {
+				found++
+			}
+			if v, ok := p["repeat"]; !ok || v != want {
+				t.Errorf("%s input %v: got repeat %v (present %v), want %v", nt.ID, p["name"], v, ok, want)
+			}
+		}
+		for _, p := range nt.Outputs {
+			if v, ok := p["repeat"]; !ok || v != false {
+				t.Errorf("%s output %v: got repeat %v (present %v), want false", nt.ID, p["name"], v, ok)
+			}
+		}
+	}
+	if found != len(repeatable) {
+		t.Errorf("found %d of the %d repeatable inputs", found, len(repeatable))
+	}
+}
+
 // heldPreviews holds every preview until release is closed or its run is
 // stopped, then hands it to the pipelines module, so a stopped preview is
 // stored as canceled.
@@ -1667,6 +1747,68 @@ func TestPreviewPipeline(t *testing.T) {
 	rec = serve(r, http.MethodGet, "/job-runs/"+run.ID, "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"job":"pipeline-preview"`) {
 		t.Errorf("job run: got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// failedWiredPipeline loads the folder of the property "in" and saves its files
+// into /out and the files that fail the probe into /failed, through
+// load folder's error output failed.
+var failedWiredPipeline = `{"name":"Failed wired","graph":{"version":1,"nodes":[` +
+	`{"id":"in","type":"property","position":{"x":0,"y":0},"settings":{"name":"in","type":"path"},"inputs":{}},` +
+	`{"id":"load","type":"mock.load_folder","position":{"x":0,"y":0},"settings":{"extensions":["mkv","mp4"]},"inputs":{}},` +
+	`{"id":"save","type":"mock.save_folder","position":{"x":0,"y":0},"settings":{},"inputs":{"folder":"/out"}},` +
+	`{"id":"aside","type":"mock.save_folder","position":{"x":0,"y":0},"settings":{},"inputs":{"folder":"/failed"}}],` +
+	`"edges":[` +
+	`{"id":"e1","from":{"node":"in","port":"value"},"to":{"node":"load","port":"folder"}},` +
+	`{"id":"e2","from":{"node":"load","port":"files"},"to":{"node":"save","port":"in"}},` +
+	`{"id":"e3","from":{"node":"load","port":"failed"},"to":{"node":"aside","port":"in"}}]}}`
+
+// TestPreviewHandledError previews a pipeline whose failed output is wired
+// over a folder holding a file the fake prober fails: the preview completes,
+// matches the spec, and its error is handled and names the probe.
+func TestPreviewHandledError(t *testing.T) {
+	doc := loadSpec(t)
+	deps := newDeps(t)
+	r := newTestRouter(t, deps, false)
+	id := createPipeline(t, r, failedWiredPipeline)
+	folder := t.TempDir()
+	for _, name := range []string{"broken.mkv", "movie.mkv"} {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rec := serve(r, http.MethodPost, "/pipelines/"+id+"/previews", inBody(t, folder))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("preview: %d %s", rec.Code, rec.Body.String())
+	}
+	var run struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &run); err != nil {
+		t.Fatal(err)
+	}
+	waitRunStatus(t, deps.jobs, run.ID, "complete")
+
+	rec = serve(r, http.MethodGet, "/pipelines/"+id+"/previews/"+run.ID, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get: %d %s", rec.Code, rec.Body.String())
+	}
+	validateResponse(t, doc, http.MethodGet, "/pipelines/{pipelineId}/previews/{runId}", rec)
+	var got struct {
+		Status string           `json:"status"`
+		Errors []map[string]any `json:"errors"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "complete" || len(got.Errors) != 1 {
+		t.Fatalf("preview: got %s, want complete with one error", rec.Body.String())
+	}
+	e := got.Errors[0]
+	if msg, _ := e["message"].(string); e["handled"] != true ||
+		!strings.HasPrefix(msg, filepath.Join(folder, "broken.mkv")+": ffprobe: ") {
+		t.Errorf("error: got %v, want handled with an ffprobe message", e)
 	}
 }
 

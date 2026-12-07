@@ -229,14 +229,12 @@ function copy<T>(v: T): T {
 }
 
 /**
- * A new node of type t at position, with the setting defaults. A property gets
+ * A new node of type t at position, with the defaults of its active settings
+ * (an inactive setting is stored only once it shows). A property gets
  * a name unique among the property names of `existing`: folder, folder2, …
  */
 export function newNode(t: NodeType, position: XY, existing: FlowNode[] = []): FlowNode {
-    const settings: Record<string, unknown> = {}
-    for (const s of t.settings) {
-        if (s.default !== undefined) settings[s.name] = copy(s.default)
-    }
+    const settings = withActiveDefaults(t, {})
     if (t.role === 'property') {
         const taken = new Set(
             existing.map((n) => n.data.settings.name).filter((v) => typeof v === 'string')
@@ -254,6 +252,61 @@ export function newNode(t: NodeType, position: XY, existing: FlowNode[] = []): F
     }
 }
 
+// An instance of a repeatable input: the group, "_", then a whole number ≥ 1
+// without a leading zero (audio_1, audio_12; not audio_0, audio_01, audio_x).
+const INSTANCE_NAME = /^(.+)_([1-9]\d*)$/
+
+/** The group and number of an instance name, the server's flowgraph.InstanceGroup. */
+function instanceGroup(name: string): { group: string; n: number } | undefined {
+    const m = INSTANCE_NAME.exec(name)
+    return m ? { group: m[1]!, n: Number(m[2]) } : undefined
+}
+
+/**
+ * The input port name stands for, the rule of the server's
+ * flowgraph.InputPort: a plain port by its exact name; an instance group_N of
+ * a repeatable port group as that port named group_N. The name of a
+ * repeatable port itself is no input.
+ */
+export function instancePort(ports: NodePort[], name: string): NodePort | undefined {
+    const plain = ports.find((p) => p.name === name)
+    if (plain) return plain.repeat ? undefined : plain
+    const inst = instanceGroup(name)
+    const group = inst && ports.find((p) => p.name === inst.group)
+    return group?.repeat ? { ...group, name } : undefined
+}
+
+/** An input socket a node draws: its handle id, its label and its port. */
+export interface InputHandle {
+    name: string
+    label: string
+    port: NodePort
+}
+
+/**
+ * The input sockets of a node of type t whose wired inputs are `wired`, in
+ * socket order: a plain input as it is; for a repeatable group, its wired
+ * instances by number, labelled by position ("Audio 1", "Audio 2"), then one
+ * free instance numbered after the highest. Instance names never change, so a
+ * removed middle wire leaves a gap in the numbers but not in the labels.
+ */
+export function inputHandles(t: NodeType, wired: string[]): InputHandle[] {
+    return t.inputs.flatMap((p): InputHandle[] => {
+        if (!p.repeat) return [{ name: p.name, label: p.label, port: p }]
+        const ns = new Set<number>()
+        for (const w of wired) {
+            const inst = instanceGroup(w)
+            if (inst?.group === p.name) ns.add(inst.n)
+        }
+        const numbers = [...ns].sort((a, b) => a - b)
+        numbers.push((numbers.at(-1) ?? 0) + 1)
+        return numbers.map((n, i) => {
+            const name = `${p.name}_${n}`
+            return { name, label: `${p.label} ${i + 1}`, port: { ...p, name } }
+        })
+    })
+}
+
 function portOf(
     types: NodeType[],
     nodes: FlowNode[],
@@ -265,8 +318,8 @@ function portOf(
     const node = nodes.find((n) => n.id === nodeId)
     const t = node && types.find((x) => x.id === node.data.nodeType)
     if (!t) return undefined
-    const ports = side === 'outputs' ? outputsOf(t, node.data.settings) : t.inputs
-    return ports.find((p) => p.name === port)
+    if (side === 'inputs') return instancePort(t.inputs, port)
+    return outputsOf(t, node.data.settings).find((p) => p.name === port)
 }
 
 /**
@@ -288,8 +341,9 @@ export function fittingEdges<E extends FlowEdge>(
 
 /**
  * Whether the canvas lets the wire be drawn: an output into an input of the
- * same type and kind, no self-loop, no second wire into a value input, and no
- * wire that already exists. An edge already on the canvas (its id is in
+ * same type and kind (an instance of a repeatable input takes its group's), no
+ * self-loop, no second wire into a value input or an instance, and no wire
+ * that already exists. An edge already on the canvas (its id is in
  * edges) is accepted as is: Vue Flow re-checks every edge it is handed and
  * would drop a saved wire the server flags, hiding the problem.
  */
@@ -306,7 +360,7 @@ export function canConnect(
     if (!out || !inp) return false
     if (out.type !== inp.type || out.stream !== inp.stream) return false
     const into = edges.filter((e) => e.target === c.target && e.targetHandle === c.targetHandle)
-    if (!inp.stream && into.length > 0) return false
+    if ((!inp.stream || inp.repeat) && into.length > 0) return false
     return !into.some((e) => e.source === c.source && e.sourceHandle === c.sourceHandle)
 }
 
@@ -340,7 +394,8 @@ export function problemsByElement(problems: GraphProblem[], g: Graph): ProblemIn
 
 /**
  * A node's title: its type's label plus its key setting, the name of a
- * property or the first select ("Re-encode · high"). An unknown type shows its id.
+ * property or the first select by its option label ("Re-encode H.265 · VAAPI"). An
+ * unknown type shows its id.
  */
 export function nodeTitle(
     t: NodeType | undefined,
@@ -348,9 +403,11 @@ export function nodeTitle(
     typeId = ''
 ): string {
     if (!t) return typeId
-    const key = t.role === 'property' ? 'name' : t.settings.find((s) => s.kind === 'select')?.name
+    const select = t.role === 'property' ? undefined : t.settings.find((s) => s.kind === 'select')
+    const key = t.role === 'property' ? 'name' : select?.name
     const v = key ? settings[key] : undefined
-    return typeof v === 'string' && v !== '' ? `${t.label} · ${v}` : t.label
+    if (typeof v !== 'string' || v === '') return t.label
+    return `${t.label} · ${select ? optionLabel(select, v) : v}`
 }
 
 /** The catalogue by category, categories and types in catalogue order. */
@@ -495,6 +552,21 @@ export function copyName(name: string, taken: string[]): string {
     return n
 }
 
+/**
+ * The text shown for option v of a select: its label, else v itself (an
+ * unlabelled option, or a stored value that is no option). Only own keys
+ * count, so a value such as "constructor" is never read off the prototype.
+ */
+export function optionLabel(s: NodeSetting, v: string): string {
+    const labels = s.optionLabels ?? {}
+    return Object.hasOwn(labels, v) ? labels[v] : v
+}
+
+/** A select's dropdown entries, in the order of its options (never the label map's). */
+export function selectOptions(s: NodeSetting): { label: string; value: string }[] {
+    return (s.options ?? []).map((o) => ({ label: optionLabel(s, o), value: o }))
+}
+
 /** A setting or input value as read-only text; undefined shows as "—". */
 export function displayValue(v: unknown): string {
     if (v === undefined || v === null || v === '') return '—'
@@ -552,15 +624,74 @@ export function showsSetting(
     s: NodeSetting,
     wired: string[]
 ): boolean {
+    if (!settingActive(t, settings, s)) return false
     if (t.role === 'property' && s.name === PROPERTY_OPTIONS_SETTING)
         return propertyType(t, settings) === 'list'
     return !t.inputs.some((p) => p.optional && p.name === s.name && wired.includes(p.name))
 }
 
 /**
+ * Whether setting s of type t is active, the rule of the server's
+ * flowgraph.SettingActive: a setting with no showWhen always is; one with a
+ * showWhen only while its controlling select's value (its stored value, else
+ * its default) is one of showWhen.values and one of the select's options. An
+ * inactive setting is not required, not checked, not passed to the node, and
+ * hidden by the editor.
+ */
+export function settingActive(
+    t: NodeType,
+    settings: Record<string, unknown>,
+    s: NodeSetting
+): boolean {
+    if (!s.showWhen) return true
+    const { setting, values } = s.showWhen
+    const c = t.settings.find((x) => x.name === setting)
+    if (!c) return false
+    const v = settings[c.name] ?? c.default
+    return typeof v === 'string' && values.includes(v) && (c.options ?? []).includes(v)
+}
+
+/**
+ * The settings to store for a node of type t: those of its active settings.
+ * Inactive settings and keys that are no setting of t (left by an older
+ * version of the type) are dropped.
+ */
+export function activeSettings(
+    t: NodeType,
+    settings: Record<string, unknown>
+): Record<string, unknown> {
+    const out: Record<string, unknown> = {}
+    for (const s of t.settings) {
+        if (s.name in settings && settingActive(t, settings, s)) out[s.name] = settings[s.name]
+    }
+    return out
+}
+
+/**
+ * settings with the default (a copy) of each active setting that has no
+ * value; every other key is kept as it is, inactive ones too.
+ */
+export function withActiveDefaults(
+    t: NodeType,
+    settings: Record<string, unknown>
+): Record<string, unknown> {
+    const out = { ...settings }
+    for (const s of t.settings) {
+        if (out[s.name] === undefined && s.default !== undefined && settingActive(t, out, s))
+            out[s.name] = copy(s.default)
+    }
+    return out
+}
+
+/** Whether another setting of t shows by the value of setting `name`. */
+export function controlsVisibility(t: NodeType, name: string): boolean {
+    return t.settings.some((s) => s.showWhen?.setting === name)
+}
+
+/**
  * The read-only view of a node, in the order of formFields: each setting (an
  * optional one with no value shows its default, a required one shows as
- * missing), a property's type by its label, and each value input with its
+ * missing, a select by its option label), a property's type by its label, and each value input with its
  * inline value or the wire it gets it from. Like the edit form, it shows a
  * property's options only for a list; a wired optional input shows the wire in
  * place of the setting it shadows.
@@ -586,6 +717,7 @@ export function nodeFields(
             return [{ label: s.label, value: VALUE_TYPE_LABELS[propertyType(t, data.settings)] }]
         }
         const v = data.settings[s.name] ?? (s.required ? undefined : s.default)
-        return [{ label: s.label, value: displayValue(v) }]
+        const shown = s.kind === 'select' && typeof v === 'string' ? optionLabel(s, v) : v
+        return [{ label: s.label, value: displayValue(shown) }]
     })
 }

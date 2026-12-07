@@ -115,6 +115,9 @@ type PreviewItemError struct {
 	Item    int    `json:"item"`
 	Node    string `json:"node"`
 	Message string `json:"message"`
+	// Handled is true when the item continued on a wired error output, so
+	// this failure does not fail the run.
+	Handled bool `json:"handled"`
 }
 
 // Graph is the pipeline document; Version must be 1.
@@ -175,6 +178,8 @@ type GraphEdge struct {
 // PortRef names a port of a node.
 type PortRef struct {
 	Node string `json:"node"`
+	// Port is the name of a port of the node's type; for a repeatable input
+	// (NodePort.Repeat), the name of one of its instances, <name>_<n>.
 	Port string `json:"port"`
 }
 
@@ -208,14 +213,24 @@ type NodeType struct {
 type NodePort struct {
 	Name  string `json:"name"`
 	Label string `json:"label"`
-	// Type is file for a stream, or text, number, bool, path or list (a list
-	// of strings) for a value.
+	// Type is file, video, audio or subtitle for a stream, or text, number,
+	// bool, path or list (a list of strings) for a value.
 	Type   string `json:"type"`
 	Stream bool   `json:"stream"`
-	// Optional is only set on a value input that shadows the node's setting of
-	// the same name: unwired, the setting applies; wired, the wired value
-	// replaces it for the run. It takes no inline value.
+	// Optional is only set on an optional input. On a value input it shadows
+	// the node's setting of the same name: unwired, the setting applies;
+	// wired, the wired value replaces it for the run. It takes no inline
+	// value. On a repeatable stream input it means the group may have no
+	// wired instance.
 	Optional bool `json:"optional,omitempty"`
+	// Error is true only on an error output: a stream output where the node
+	// sends the items it fails. Wired, such a failure is handled and does not
+	// fail the run; unwired, it fails the run.
+	Error bool `json:"error"`
+	// Repeat is true only on a repeatable stream input: a group a graph wires
+	// as instances named <Name>_<n> (n a whole number from 1, no leading
+	// zero), each of the group's type and taking at most one wire.
+	Repeat bool `json:"repeat"`
 }
 
 // NodeSetting describes a setting of a node type.
@@ -230,9 +245,32 @@ type NodeSetting struct {
 	Kind string `json:"kind"`
 	// Options are the allowed values of a select or multiSelect.
 	Options []string `json:"options,omitempty"`
+	// OptionLabels maps an option of a select to the text the editor shows
+	// for it; nil when the setting has none. An option without a label shows
+	// as itself; values are always the options, never their labels. Map order
+	// means nothing: Options gives the order.
+	OptionLabels map[string]string `json:"optionLabels,omitempty"`
+	// Help is a short text the editor shows under the setting's field; "" is none.
+	Help string `json:"help,omitempty"`
 	// Default depends on Kind; nil when there is none.
 	Default  any  `json:"default,omitempty"`
 	Required bool `json:"required"`
+	// Min and Max bound a number setting, both inclusive; nil is no bound.
+	Min *float64 `json:"min,omitempty"`
+	Max *float64 `json:"max,omitempty"`
+	// Integer makes a number setting a whole number.
+	Integer bool `json:"integer,omitempty"`
+	// ShowWhen is nil when the setting is always active.
+	ShowWhen *NodeSettingShowWhen `json:"showWhen,omitempty"`
+}
+
+// NodeSettingShowWhen makes a setting active only while the select setting
+// named Setting holds one of Values (its stored value, else its default). An
+// inactive setting is not required, not checked, not passed to the node when
+// it runs and hidden by the editor.
+type NodeSettingShowWhen struct {
+	Setting string   `json:"setting"`
+	Values  []string `json:"values"`
 }
 
 // Pipelines returns a summary of every pipeline, ordered by name.

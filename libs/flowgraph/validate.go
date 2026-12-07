@@ -2,6 +2,8 @@ package flowgraph
 
 import (
 	"fmt"
+	"maps"
+	"math"
 	"slices"
 	"strings"
 )
@@ -17,6 +19,7 @@ func (r *Registry[T]) Validate(g Graph) []Problem {
 	v.checkCycles()
 	v.checkValueInputs()
 	v.checkStreamWiring()
+	v.checkJoinSources()
 	v.checkProperties()
 	v.checkReachability()
 	v.checkEnds()
@@ -37,11 +40,13 @@ type validator[T any] struct {
 	types    []NodeType[T]
 	known    []bool
 	wires    []wire
+	unwired  map[int]bool // nodes with a reported unwired required stream input
 	problems []Problem
 }
 
 func newValidator[T any](r *Registry[T], g Graph) *validator[T] {
-	v := &validator[T]{g: g, types: make([]NodeType[T], len(g.Nodes)), known: make([]bool, len(g.Nodes))}
+	v := &validator[T]{g: g, types: make([]NodeType[T], len(g.Nodes)), known: make([]bool, len(g.Nodes)),
+		unwired: map[int]bool{}}
 	for i, n := range g.Nodes {
 		v.types[i], v.known[i] = r.Type(n.Type)
 	}
@@ -57,6 +62,27 @@ func nodePtr(i int) string { return fmt.Sprintf("/nodes/%d", i) }
 func findPort(ports []Port, name string) (Port, bool) {
 	for _, p := range ports {
 		if p.Name == name {
+			return p, true
+		}
+	}
+	return Port{}, false
+}
+
+// defaultOutput returns the default output among ports: the first stream
+// port that is not an error output.
+func defaultOutput(ports []Port) (Port, bool) {
+	for _, p := range ports {
+		if p.Stream && !p.Error {
+			return p, true
+		}
+	}
+	return Port{}, false
+}
+
+// firstErrorOutput returns the first error output among ports.
+func firstErrorOutput(ports []Port) (Port, bool) {
+	for _, p := range ports {
+		if p.Stream && p.Error {
 			return p, true
 		}
 	}
@@ -102,6 +128,9 @@ func (v *validator[T]) checkNodes() {
 			if v.wiredOptional(i, s.Name) {
 				continue // the wire replaces the setting
 			}
+			if !SettingActive(v.types[i], n.Settings, s) {
+				continue // an inactive setting is not required and not checked
+			}
 			v.checkSetting(i, s)
 		}
 		v.checkPropertyOptions(i)
@@ -126,11 +155,12 @@ func (v *validator[T]) checkPropertyOptions(i int) {
 	}
 }
 
-// wiredOptional reports whether node i has an optional input with the given
-// name and an edge ends at it. It reads the raw edges, as it runs before
+// wiredOptional reports whether node i has an optional value input with the
+// given name and an edge ends at it. An optional stream input (a repeatable
+// one) shadows no setting. It reads the raw edges, as it runs before
 // resolveEdges: a bad edge is reported there.
 func (v *validator[T]) wiredOptional(i int, name string) bool {
-	if p, ok := findPort(v.types[i].Inputs, name); !ok || !p.Optional {
+	if p, ok := findPort(v.types[i].Inputs, name); !ok || !p.Optional || p.Stream {
 		return false
 	}
 	id := v.g.Nodes[i].ID
@@ -185,9 +215,11 @@ func checkSettingValue(s Setting, val any) error {
 			return fmt.Errorf("expected true or false, got %T", val)
 		}
 	case KindNumber:
-		if !isNumber(val) {
+		f, ok := toFloat(val)
+		if !ok {
 			return fmt.Errorf("expected a number, got %T", val)
 		}
+		return checkNumber(s, f)
 	case KindSelect:
 		str, ok := val.(string)
 		if !ok || !slices.Contains(s.Options, str) {
@@ -205,12 +237,56 @@ func checkSettingValue(s Setting, val any) error {
 	return nil
 }
 
-func isNumber(val any) bool {
-	switch val.(type) {
-	case float64, float32, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-		return true
+// checkNumber returns why f breaks s's range or whole-number rule, or nil.
+func checkNumber(s Setting, f float64) error {
+	switch {
+	case s.Min != nil && s.Max != nil && (f < *s.Min || f > *s.Max):
+		return fmt.Errorf("must be between %v and %v, got %v", *s.Min, *s.Max, f)
+	case s.Min != nil && f < *s.Min:
+		return fmt.Errorf("must be at least %v, got %v", *s.Min, f)
+	case s.Max != nil && f > *s.Max:
+		return fmt.Errorf("must be at most %v, got %v", *s.Max, f)
+	case s.Integer && f != math.Trunc(f):
+		return fmt.Errorf("must be a whole number, got %v", f)
 	}
-	return false
+	return nil
+}
+
+func isNumber(val any) bool {
+	_, ok := toFloat(val)
+	return ok
+}
+
+// toFloat returns val as a float64 when it is a float64 (as JSON decodes a
+// number) or any other Go number type (as a Go default holds one).
+func toFloat(val any) (float64, bool) {
+	switch x := val.(type) {
+	case float64:
+		return x, true
+	case float32:
+		return float64(x), true
+	case int:
+		return float64(x), true
+	case int8:
+		return float64(x), true
+	case int16:
+		return float64(x), true
+	case int32:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	case uint:
+		return float64(x), true
+	case uint8:
+		return float64(x), true
+	case uint16:
+		return float64(x), true
+	case uint32:
+		return float64(x), true
+	case uint64:
+		return float64(x), true
+	}
+	return 0, false
 }
 
 // textItems returns the strings of val when it is a []string or a []any
@@ -242,6 +318,8 @@ func checkMultiSelect(s Setting, val any) error {
 }
 
 // resolveEdges reports miswired edges and collects the sound ones as wires.
+// An edge into an instance of a repeatable input gets the group's port named
+// after the instance (see InputPort).
 func (v *validator[T]) resolveEdges() {
 	for j, e := range v.g.Edges {
 		from, to := v.nodeIndex(e.From.Node), v.nodeIndex(e.To.Node)
@@ -256,7 +334,7 @@ func (v *validator[T]) resolveEdges() {
 		if okOut && v.types[from].Role == RoleProperty {
 			out.Type = string(propertyType(v.types[from], v.g.Nodes[from]))
 		}
-		in, okIn := findPort(v.types[to].Inputs, e.To.Port)
+		in, okIn := InputPort(v.types[to].Inputs, e.To.Port)
 		switch {
 		case !okOut:
 			v.add(fmt.Sprintf("/edges/%d", j), "%q is not an output port of node %q", e.From.Port, e.From.Node)
@@ -362,7 +440,9 @@ func (v *validator[T]) checkValueInput(i int, p Port) {
 }
 
 // checkStreamWiring reports unwired stream inputs, and unwired stream outputs
-// of nodes that are not sinks.
+// of nodes that are not sinks. An error output may stay unwired: a failure
+// sent there then ends the item's path, as on a node without one. A
+// repeatable input is checked as a group (see checkGroup).
 func (v *validator[T]) checkStreamWiring() {
 	for i := range v.g.Nodes {
 		if !v.known[i] {
@@ -370,16 +450,130 @@ func (v *validator[T]) checkStreamWiring() {
 		}
 		t := v.types[i]
 		for _, p := range t.Inputs {
-			if p.Stream && len(v.incoming(i, p.Name)) == 0 {
-				v.add(nodePtr(i), "stream input %q is not connected", p.Name)
+			switch {
+			case !p.Stream:
+			case p.Repeat:
+				v.checkGroup(i, p)
+			default:
+				v.checkStreamInput(i, p, IsJoin(t))
 			}
 		}
 		for _, p := range t.Outputs {
-			if p.Stream && t.Role != RoleSink && !v.hasOutgoing(i, p.Name) {
+			if p.Stream && !p.Error && t.Role != RoleSink && !v.hasOutgoing(i, p.Name) {
 				v.add(nodePtr(i), "stream output %q is not connected", p.Name)
 			}
 		}
 	}
+}
+
+// checkStreamInput reports a plain stream input p of node i without a wire
+// and, when the node is a join, each wire after the first, on that wire: a
+// join takes one item per input for each source item, while any other node
+// takes every item that arrives (a fan-in).
+func (v *validator[T]) checkStreamInput(i int, p Port, join bool) {
+	in := v.incoming(i, p.Name)
+	if len(in) == 0 {
+		v.add(nodePtr(i), "stream input %q is not connected", p.Name)
+		v.unwired[i] = true
+		return
+	}
+	if !join {
+		return
+	}
+	for _, w := range in[1:] {
+		v.add(fmt.Sprintf("/edges/%d", w.idx), "input %q has more than one wire", p.Name)
+	}
+}
+
+// checkGroup reports a required repeatable input p of node i without a wired
+// instance, and each wire after the first into one instance, on that wire.
+func (v *validator[T]) checkGroup(i int, p Port) {
+	var in []wire
+	for _, w := range v.wires {
+		if group, _, ok := InstanceGroup(w.toPort.Name); ok && w.to == i && w.toPort.Repeat && group == p.Name {
+			in = append(in, w)
+		}
+	}
+	if len(in) == 0 && !p.Optional {
+		v.add(nodePtr(i), "stream input %q is not connected", p.Name)
+		v.unwired[i] = true
+	}
+	seen := map[string]bool{}
+	for _, w := range in {
+		if seen[w.toPort.Name] {
+			v.add(fmt.Sprintf("/edges/%d", w.idx), "input %q has more than one wire", w.toPort.Name)
+		}
+		seen[w.toPort.Name] = true
+	}
+}
+
+// checkJoinSources reports a join node that a source reaches, along stream
+// wires, on one of its wired stream inputs but not on another. The runner
+// joins the items of one source item, so each source that reaches a join must
+// reach all of its wired inputs; several sources may feed one join that way.
+// A wired input that no source reaches does not count when an unwired
+// required stream input upstream of it is reported already (by
+// checkStreamWiring, which runs first): that problem explains it. Any other
+// input no source reaches (behind a transform without a stream input, or a
+// join whose optional inputs are all unwired) counts as reached by no source.
+func (v *validator[T]) checkJoinSources() {
+	for i := range v.g.Nodes {
+		if v.known[i] && IsJoin(v.types[i]) && !v.sameSources(i) {
+			v.add(nodePtr(i), "inputs come from different sources")
+		}
+	}
+}
+
+// sameSources reports whether the same sources reach each wired stream input
+// of node i, leaving out an input no source reaches behind a reported
+// unwired input.
+func (v *validator[T]) sameSources(i int) bool {
+	feeds := map[string][]int{} // wired stream input -> the nodes wired into it
+	for _, w := range v.wires {
+		if w.to == i && w.toPort.Stream {
+			feeds[w.toPort.Name] = append(feeds[w.toPort.Name], w.from)
+		}
+	}
+	var first map[int]bool
+	for _, from := range feeds {
+		sources, hitUnwired := v.sourcesReaching(from)
+		if len(sources) == 0 && hitUnwired {
+			continue
+		}
+		if first == nil {
+			first = sources
+		} else if !maps.Equal(first, sources) {
+			return false
+		}
+	}
+	return true
+}
+
+// sourcesReaching returns the source nodes from which one of the nodes in
+// starts can be reached along stream wires, a start node included, and
+// whether the walk met a node with a reported unwired required stream input.
+func (v *validator[T]) sourcesReaching(starts []int) (sources map[int]bool, hitUnwired bool) {
+	sources = map[int]bool{}
+	seen := map[int]bool{}
+	queue := slices.Clone(starts)
+	for len(queue) > 0 {
+		u := queue[0]
+		queue = queue[1:]
+		if seen[u] {
+			continue
+		}
+		seen[u] = true
+		if v.types[u].Role == RoleSource {
+			sources[u] = true
+		}
+		hitUnwired = hitUnwired || v.unwired[u]
+		for _, w := range v.wires {
+			if w.to == u && w.fromPort.Stream {
+				queue = append(queue, w.from)
+			}
+		}
+	}
+	return sources, hitUnwired
 }
 
 func (v *validator[T]) hasOutgoing(node int, port string) bool {

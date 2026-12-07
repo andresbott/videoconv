@@ -2,8 +2,10 @@ package flowgraph
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -546,5 +548,404 @@ func TestValidatePropertyTypeSetting(t *testing.T) {
 				t.Fatalf("pointers = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// splitRegistry returns a registry with a source, a sink and a transform
+// "split" with the ordinary stream outputs "a" and "b" and the error output
+// "bad".
+func splitRegistry(t *testing.T) *Registry[items] {
+	t.Helper()
+	r, err := NewRegistry(
+		NodeType[items]{ID: "src", Role: RoleSource, Emit: emit, Outputs: []Port{stream("out", "x")}},
+		NodeType[items]{ID: "split", Role: RoleTransform, Process: process, Inputs: []Port{stream("in", "x")},
+			Outputs: []Port{stream("a", "x"), stream("b", "x"), {Name: "bad", Type: "x", Stream: true, Error: true}}},
+		NodeType[items]{ID: "sink", Role: RoleSink, Consume: consume, Inputs: []Port{stream("in", "x")}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestUnwiredErrorOutputIsFine(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{n("s", "src"), n("p", "split"), n("ka", "sink"), n("kb", "sink")},
+		Edges: []Edge{e("e0", "s", "out", "p", "in"), e("e1", "p", "a", "ka", "in"), e("e2", "p", "b", "kb", "in")},
+	}
+	if ps := splitRegistry(t).Validate(g); ps != nil {
+		t.Fatalf("expected no problems, got %v", ps)
+	}
+}
+
+func TestUnwiredOrdinaryOutputIsAProblem(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{n("s", "src"), n("p", "split"), n("ka", "sink")},
+		Edges: []Edge{e("e0", "s", "out", "p", "in"), e("e1", "p", "a", "ka", "in")},
+	}
+	want := []Problem{{Pointer: "/nodes/1", Msg: `stream output "b" is not connected`}}
+	if ps := splitRegistry(t).Validate(g); !reflect.DeepEqual(ps, want) {
+		t.Fatalf("got %v, want %v", ps, want)
+	}
+}
+
+func TestWiredErrorOutputIsValid(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{n("s", "src"), n("p", "split"), n("ka", "sink"), n("kb", "sink"), n("ke", "sink")},
+		Edges: []Edge{e("e0", "s", "out", "p", "in"), e("e1", "p", "a", "ka", "in"), e("e2", "p", "b", "kb", "in"),
+			e("e3", "p", "bad", "ke", "in")},
+	}
+	if ps := splitRegistry(t).Validate(g); ps != nil {
+		t.Fatalf("expected no problems, got %v", ps)
+	}
+}
+
+// rulesRegistry registers a source and a sink "rules" with ruleSettings.
+func rulesRegistry(t *testing.T, required bool) *Registry[items] {
+	t.Helper()
+	r, err := NewRegistry(srcType(),
+		NodeType[items]{ID: "rules", Role: RoleSink, Consume: consume, Inputs: []Port{stream("x", "x")},
+			Settings: ruleSettings(required)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// validateRules validates src -> rules with the given settings on the rules node.
+func validateRules(t *testing.T, required bool, settings map[string]any) []Problem {
+	t.Helper()
+	g := Graph{
+		Nodes: []Node{n("s", "src"), nodeWith("k", "rules", settings, nil)},
+		Edges: []Edge{e("e0", "s", "x", "k", "x")},
+	}
+	return rulesRegistry(t, required).Validate(g)
+}
+
+func TestSettingRangeAndInteger(t *testing.T) {
+	cases := []struct {
+		val  any
+		want string // "" for no problem
+	}{
+		{0, "between 1 and 10"},
+		{11, "between 1 and 10"},
+		{float64(0.5), "between 1 and 10"},
+		{2.5, "whole number"},
+		{3.0, ""},
+		{1, ""},
+		{10, ""},
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprint(tc.val), func(t *testing.T) {
+			ps := validateRules(t, false, map[string]any{"n": tc.val})
+			if tc.want == "" {
+				if ps != nil {
+					t.Fatalf("expected no problems, got %v", ps)
+				}
+				return
+			}
+			if len(ps) != 1 || ps[0].Pointer != "/nodes/1/settings/n" || !strings.Contains(ps[0].Msg, tc.want) {
+				t.Fatalf("problems = %v, want one on /nodes/1/settings/n containing %q", ps, tc.want)
+			}
+		})
+	}
+}
+
+func TestSettingOneBoundMessages(t *testing.T) {
+	r, err := NewRegistry(srcType(),
+		NodeType[items]{ID: "k", Role: RoleSink, Consume: consume, Inputs: []Port{stream("x", "x")},
+			Settings: []Setting{{Name: "lo", Kind: KindNumber, Min: ptr(1)}, {Name: "hi", Kind: KindNumber, Max: ptr(9)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Graph{
+		Nodes: []Node{n("s", "src"), nodeWith("k", "k", map[string]any{"lo": 0, "hi": 10}, nil)},
+		Edges: []Edge{e("e0", "s", "x", "k", "x")},
+	}
+	ps := r.Validate(g)
+	if len(ps) != 2 || !strings.Contains(ps[0].Msg, "at least 1") || !strings.Contains(ps[1].Msg, "at most 9") {
+		t.Fatalf("problems = %v", ps)
+	}
+}
+
+func TestSettingRangeAcceptsIntAndFloat(t *testing.T) {
+	for _, val := range []any{4, float64(4), int64(4), uint8(4), float32(4)} {
+		if ps := validateRules(t, true, map[string]any{"n": val}); ps != nil {
+			t.Fatalf("%T(4): expected no problems, got %v", val, ps)
+		}
+	}
+}
+
+func TestShowWhenInactiveSettingIsNotChecked(t *testing.T) {
+	for name, settings := range map[string]map[string]any{
+		"out of range": {"mode": "y", "n": 99},
+		"wrong type":   {"mode": "y", "n": "text"},
+		"absent":       {"mode": "y"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if ps := validateRules(t, true, settings); ps != nil {
+				t.Fatalf("expected no problems, got %v", ps)
+			}
+		})
+	}
+}
+
+func TestShowWhenActiveRequiredSettingIsChecked(t *testing.T) {
+	ps := validateRules(t, true, map[string]any{"mode": "x"})
+	if len(ps) != 1 || ps[0].Pointer != "/nodes/1/settings/n" || ps[0].Msg != `setting "n" is required` {
+		t.Fatalf("problems = %v", ps)
+	}
+}
+
+func TestShowWhenUsesControllerDefault(t *testing.T) {
+	ps := validateRules(t, true, nil)
+	if len(ps) != 1 || ps[0].Pointer != "/nodes/1/settings/n" || ps[0].Msg != `setting "n" is required` {
+		t.Fatalf("problems = %v", ps)
+	}
+}
+
+func TestShowWhenInvalidControllerHidesDependents(t *testing.T) {
+	ps := validateRules(t, true, map[string]any{"mode": "zzz", "n": 99})
+	if len(ps) != 1 || ps[0].Pointer != "/nodes/1/settings/mode" {
+		t.Fatalf("problems = %v, want exactly one on /nodes/1/settings/mode", ps)
+	}
+}
+
+// joinRegistry returns a registry with a source "src" (out x), transforms
+// "re" (x to v) and "lo" (x to a), a join "box" with the repeatable inputs v
+// (required) and a (optional) and the output f, a join "pair" with the plain
+// stream inputs v and a and the output f, a join "vbox" with the repeatable
+// input v and the output v, a transform "gen" with no input and the output v,
+// a join "obox" with the optional repeatable input v and the output v, and a
+// sink "sink" (in f).
+func joinRegistry(t *testing.T) *Registry[items] {
+	t.Helper()
+	optional := repeat("a", "a")
+	optional.Optional = true
+	optionalV := repeat("v", "v")
+	optionalV.Optional = true
+	r, err := NewRegistry(
+		NodeType[items]{ID: "src", Role: RoleSource, Emit: emit, Outputs: []Port{stream("x", "x")}},
+		NodeType[items]{ID: "re", Role: RoleTransform, Process: process, Inputs: []Port{stream("x", "x")},
+			Outputs: []Port{stream("v", "v")}},
+		NodeType[items]{ID: "lo", Role: RoleTransform, Process: process, Inputs: []Port{stream("x", "x")},
+			Outputs: []Port{stream("a", "a")}},
+		NodeType[items]{ID: "box", Role: RoleTransform, Combine: combine, Inputs: []Port{repeat("v", "v"), optional},
+			Outputs: []Port{stream("f", "f")}},
+		NodeType[items]{ID: "pair", Role: RoleTransform, Combine: combine, Inputs: []Port{stream("v", "v"), stream("a", "a")},
+			Outputs: []Port{stream("f", "f")}},
+		NodeType[items]{ID: "vbox", Role: RoleTransform, Combine: combine, Inputs: []Port{repeat("v", "v")},
+			Outputs: []Port{stream("v", "v")}},
+		NodeType[items]{ID: "gen", Role: RoleTransform, Process: process, Outputs: []Port{stream("v", "v")}},
+		NodeType[items]{ID: "obox", Role: RoleTransform, Combine: combine, Inputs: []Port{optionalV},
+			Outputs: []Port{stream("v", "v")}},
+		NodeType[items]{ID: "sink", Role: RoleSink, Consume: consume, Inputs: []Port{stream("f", "f")}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// joinChain returns the nodes s (src), r (re), b (box), k (sink) and the
+// edges s -> r -> b.v_1, b -> k, followed by extra.
+func joinChain(extra ...Edge) Graph {
+	return Graph{
+		Nodes: []Node{n("s", "src"), n("r", "re"), n("b", "box"), n("k", "sink")},
+		Edges: append([]Edge{e("e0", "s", "x", "r", "x"), e("e1", "r", "v", "b", "v_1"), e("e2", "b", "f", "k", "f")},
+			extra...),
+	}
+}
+
+func TestValidateInstanceNames(t *testing.T) {
+	r := joinRegistry(t)
+	if ps := r.Validate(joinChain(e("e3", "r", "v", "b", "v_2"))); ps != nil {
+		t.Fatalf("v_1 and v_2: expected no problems, got %v", ps)
+	}
+	for _, port := range []string{"v", "v_0", "v_01", "v_x", "a"} {
+		t.Run(port, func(t *testing.T) {
+			want := []Problem{{Pointer: "/edges/3", Msg: fmt.Sprintf("%q is not an input port of node %q", port, "b")}}
+			if ps := r.Validate(joinChain(e("e3", "r", "v", "b", port))); !reflect.DeepEqual(ps, want) {
+				t.Fatalf("got %v, want %v", ps, want)
+			}
+		})
+	}
+}
+
+func TestValidateRequiredGroup(t *testing.T) {
+	r := joinRegistry(t)
+	if ps := r.Validate(joinChain()); ps != nil {
+		t.Fatalf("no a_* wire: expected no problems, got %v", ps)
+	}
+	g := Graph{
+		Nodes: []Node{n("s", "src"), n("l", "lo"), n("b", "box"), n("k", "sink")},
+		Edges: []Edge{e("e0", "s", "x", "l", "x"), e("e1", "l", "a", "b", "a_1"), e("e2", "b", "f", "k", "f")},
+	}
+	want := []Problem{{Pointer: "/nodes/2", Msg: `stream input "v" is not connected`}}
+	if ps := r.Validate(g); !reflect.DeepEqual(ps, want) {
+		t.Fatalf("got %v, want %v", ps, want)
+	}
+}
+
+func TestValidateInstanceOneWire(t *testing.T) {
+	g := joinChain(e("e3", "r", "v", "b", "v_2"), e("e4", "r", "v", "b", "v_1"), e("e5", "r", "v", "b", "v_1"))
+	want := []Problem{
+		{Pointer: "/edges/4", Msg: `input "v_1" has more than one wire`},
+		{Pointer: "/edges/5", Msg: `input "v_1" has more than one wire`},
+	}
+	if ps := joinRegistry(t).Validate(g); !reflect.DeepEqual(ps, want) {
+		t.Fatalf("got %v, want %v", ps, want)
+	}
+}
+
+// nodesOf returns the nodes of all that one of edges names, in the order of all.
+func nodesOf(all []Node, edges []Edge) []Node {
+	var out []Node
+	for _, nd := range all {
+		if slices.ContainsFunc(edges, func(ed Edge) bool { return ed.From.Node == nd.ID || ed.To.Node == nd.ID }) {
+			out = append(out, nd)
+		}
+	}
+	return out
+}
+
+func TestValidateJoinSources(t *testing.T) {
+	// The graph of a case has the nodes its edges name, b always first.
+	all := []Node{n("b", "box"), n("k", "sink"), n("s1", "src"), n("s2", "src"), n("r1", "re"), n("r2", "re"), n("l", "lo"),
+		n("vb", "vbox")}
+	out := e("eo", "b", "f", "k", "f")
+	different := []Problem{{Pointer: "/nodes/0", Msg: "inputs come from different sources"}}
+	cases := []struct {
+		name  string
+		edges []Edge
+		want  []Problem
+	}{
+		{"one source per instance", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "s2", "x", "r2", "x"),
+			e("e2", "r1", "v", "b", "v_1"), e("e3", "r2", "v", "b", "v_2")}, different},
+		{"a second source on one instance", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "s1", "x", "r2", "x"),
+			e("e2", "s2", "x", "r2", "x"), e("e3", "r1", "v", "b", "v_1"), e("e4", "r2", "v", "b", "v_2")}, different},
+		{"a second source on another group", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "s1", "x", "l", "x"),
+			e("e2", "s2", "x", "l", "x"), e("e3", "r1", "v", "b", "v_1"), e("e4", "l", "a", "b", "a_1")}, different},
+		{"merged sources reach every instance", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "s2", "x", "r1", "x"),
+			e("e2", "r1", "v", "b", "v_1"), e("e3", "r1", "v", "b", "v_2")}, nil},
+		{"merged sources on two branches", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "s2", "x", "r1", "x"),
+			e("e2", "s1", "x", "l", "x"), e("e3", "s2", "x", "l", "x"),
+			e("e4", "r1", "v", "b", "v_1"), e("e5", "l", "a", "b", "a_1")}, nil},
+		{"a source missing two of three instances", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "s1", "x", "r2", "x"),
+			e("e2", "s2", "x", "l", "x"), e("e3", "s1", "x", "l", "x"),
+			e("e4", "r1", "v", "b", "v_1"), e("e5", "r2", "v", "b", "v_2"), e("e6", "l", "a", "b", "a_1")}, different},
+		{"nested joins", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "r1", "v", "vb", "v_1"),
+			e("e2", "vb", "v", "b", "v_1"), e("e3", "r1", "v", "b", "v_2")}, nil},
+		{"a nested join of another source", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "s2", "x", "r2", "x"),
+			e("e2", "r1", "v", "vb", "v_1"), e("e3", "vb", "v", "b", "v_1"), e("e4", "r2", "v", "b", "v_2")}, different},
+	}
+	r := joinRegistry(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			edges := slices.Concat(tc.edges, []Edge{out})
+			g := Graph{Nodes: nodesOf(all, edges), Edges: edges}
+			if ps := r.Validate(g); !reflect.DeepEqual(ps, tc.want) {
+				t.Fatalf("got %v, want %v", ps, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidatePlainJoinInputs(t *testing.T) {
+	// The graph of a case has the nodes its edges name, p always first.
+	all := []Node{n("p", "pair"), n("k", "sink"), n("s1", "src"), n("s2", "src"), n("r1", "re"), n("r2", "re"), n("l", "lo")}
+	out := e("eo", "p", "f", "k", "f")
+	cases := []struct {
+		name  string
+		edges []Edge
+		want  []Problem
+	}{
+		{"one source", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "s1", "x", "l", "x"),
+			e("e2", "r1", "v", "p", "v"), e("e3", "l", "a", "p", "a")}, nil},
+		{"different sources", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "s2", "x", "l", "x"),
+			e("e2", "r1", "v", "p", "v"), e("e3", "l", "a", "p", "a")},
+			[]Problem{{Pointer: "/nodes/0", Msg: "inputs come from different sources"}}},
+		{"a second wire into a plain input", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "s1", "x", "r2", "x"),
+			e("e2", "s1", "x", "l", "x"), e("e3", "r1", "v", "p", "v"), e("e4", "r2", "v", "p", "v"),
+			e("e5", "l", "a", "p", "a")},
+			[]Problem{{Pointer: "/edges/4", Msg: `input "v" has more than one wire`}}},
+		{"fan-in into a non-join input", []Edge{e("e0", "s1", "x", "r1", "x"), e("e1", "s2", "x", "r1", "x"),
+			e("e2", "s1", "x", "l", "x"), e("e3", "s2", "x", "l", "x"),
+			e("e4", "r1", "v", "p", "v"), e("e5", "l", "a", "p", "a")}, nil},
+	}
+	r := joinRegistry(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			edges := slices.Concat(tc.edges, []Edge{out})
+			g := Graph{Nodes: nodesOf(all, edges), Edges: edges}
+			if ps := r.Validate(g); !reflect.DeepEqual(ps, tc.want) {
+				t.Fatalf("got %v, want %v", ps, tc.want)
+			}
+		})
+	}
+}
+
+// A join behind a node with an unwired stream input gets the "not connected"
+// problem of that node only: no source reaches the input it feeds, and that
+// node's problem explains why, so that input does not count in the
+// same-source rule.
+func TestValidateJoinBehindUnwiredInput(t *testing.T) {
+	g := joinChain(e("e3", "r2", "v", "b", "v_2"))
+	g.Nodes = append(g.Nodes, n("r2", "re"))
+	want := []Problem{{Pointer: "/nodes/4", Msg: `stream input "x" is not connected`}}
+	if ps := joinRegistry(t).Validate(g); !reflect.DeepEqual(ps, want) {
+		t.Fatalf("got %v, want %v", ps, want)
+	}
+}
+
+// A wired input that no source reaches still counts in the same-source rule
+// when no unwired required stream input upstream of it is reported: nothing
+// else explains why its items never come.
+func TestValidateJoinBehindNodeWithoutSource(t *testing.T) {
+	for _, typ := range []string{"gen", "obox"} {
+		t.Run(typ, func(t *testing.T) {
+			g := joinChain(e("e3", "u", "v", "b", "v_2"))
+			g.Nodes = append(g.Nodes, n("u", typ))
+			want := []Problem{{Pointer: "/nodes/2", Msg: "inputs come from different sources"}}
+			if ps := joinRegistry(t).Validate(g); !reflect.DeepEqual(ps, want) {
+				t.Fatalf("got %v, want %v", ps, want)
+			}
+		})
+	}
+}
+
+func TestValidateFreeGroupTypeMatch(t *testing.T) {
+	want := []Problem{{Pointer: "/edges/3", Msg: "cannot connect x to v"}}
+	if ps := joinRegistry(t).Validate(joinChain(e("e3", "s", "x", "b", "v_2"))); !reflect.DeepEqual(ps, want) {
+		t.Fatalf("got %v, want %v", ps, want)
+	}
+}
+
+// A setting named like an optional repeatable input is not shadowed by it: a
+// wire ending at the group's own name does not exempt the setting from its
+// checks.
+func TestValidateRepeatableInputShadowsNoSetting(t *testing.T) {
+	optional := repeat("a", "a")
+	optional.Optional = true
+	r, err := NewRegistry(
+		NodeType[items]{ID: "src", Role: RoleSource, Emit: emit, Outputs: []Port{stream("x", "x")}},
+		NodeType[items]{ID: "lo", Role: RoleTransform, Process: process, Inputs: []Port{stream("x", "x")},
+			Outputs: []Port{stream("a", "a")}},
+		NodeType[items]{ID: "box", Role: RoleTransform, Combine: combine, Inputs: []Port{repeat("v", "x"), optional},
+			Outputs: []Port{stream("f", "x")}, Settings: []Setting{{Name: "a", Kind: KindText, Required: true}}},
+		NodeType[items]{ID: "sink", Role: RoleSink, Consume: consume, Inputs: []Port{stream("x", "x")}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Graph{
+		Nodes: []Node{n("s", "src"), n("l", "lo"), n("b", "box"), n("k", "sink")},
+		Edges: []Edge{e("e0", "s", "x", "l", "x"), e("e1", "s", "x", "b", "v_1"), e("e2", "b", "f", "k", "x"),
+			e("e3", "l", "a", "b", "a")},
+	}
+	got := r.Validate(g)
+	want := Problem{Pointer: "/nodes/2/settings/a", Msg: `setting "a" is required`}
+	if !slices.Contains(got, want) {
+		t.Fatalf("got %v, want it to contain %v", got, want)
 	}
 }

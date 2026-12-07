@@ -26,11 +26,10 @@ Start here, then read the topic doc for the area you change:
                app/router/handlers   HTTP ⇄ module translation, wire structs
                app/spa  app/logger  app/metainfo
                  │
-               internal/jobs  internal/profiles  internal/pipelines     business modules
-               internal/ffmpegtranscode  internal/ffprobe  internal/tmpl
-                                                   media packages, kept from the CLI, not wired yet
+               internal/jobs  internal/pipelines     business modules
+               internal/ffmpegtranscode  internal/tmpl     media packages, kept from the CLI, not wired yet
                  │
-               libs/client  libs/flowgraph  libs/fsbrowse        foundation
+               libs/client  libs/flowgraph  libs/fsbrowse  libs/ffprobe        foundation
                (external: go-bumbu/db/gormdb, go-bumbu/http (middleware, problemjson, spa), go-bumbu/config, go-bumbu/tempo, ...)
 
 Dependencies only point down: `app/` → `internal/` → `libs/`. `.go-deps-view.config` lays the graph out along these
@@ -41,13 +40,20 @@ tiers for [go-deps-view](https://github.com/candy-tools/go-deps-view); nothing e
   package, one file per area. If a handler starts deciding *business* rules, the rule belongs in a module.
 - **`internal/<module>` owns one concern: its logic, its tables, a small public API.** Modules never import `app/`
   and never import each other. When a module needs another's capability it declares a small interface and `app/`
-  passes the implementation in. `internal/jobs`, `internal/profiles` (the conversion
-  profiles, the first module with a table of its own) and `internal/pipelines` are the wired modules today.
-- **The media packages are kept, not wired.** `internal/ffprobe` (runs `ffprobe` and parses its output),
-  `internal/ffmpegtranscode` (builds and runs an `ffmpeg` command) and `internal/tmpl` (loads and renders the
-  conversion templates, samples in `zarf/templates/`) come from the old CLI. Nothing in `app/` imports them yet; the
-  transcode job will. Until they are repaired they sit outside the test, coverage and lint gates
-  ([testing.md](testing.md), `TODO.md` → "Fix the media libraries").
+  passes the implementation in. `internal/jobs` and `internal/pipelines` are the wired modules today. The
+  conversion profiles module, `internal/profiles`, was removed on 2026-12-07: its encoding settings moved onto the
+  Re-encode node.
+- **The media packages are kept, not wired.** `internal/ffmpegtranscode` (builds and runs an `ffmpeg` command) and
+  `internal/tmpl` (loads and renders the conversion templates, samples in `zarf/templates/`) come from the old CLI.
+  Nothing in `app/` imports them yet; the transcode job will. Until they are repaired they are outside the coverage
+  gate and the linters (`gofmt` still checks both), and `internal/ffmpegtranscode`'s tests are skipped
+  ([testing.md](testing.md), `TODO.md` → "Fix the media libraries"). The third, `internal/ffprobe`, was replaced by
+  `libs/ffprobe` (2026-12-07).
+- **`libs/ffprobe` runs ffprobe and parses its output, nothing more** (2026-12-07): `New(Cfg{Binary})` resolves the
+  binary (empty means `ffprobe` on `PATH`), `Probe(ctx, path)` returns the format and every stream with ffprobe's
+  own index, numbers parsed (unknown ones are 0). A failed probe is an `*ffprobe.Error` whose message starts with the
+  path; a done context kills ffprobe. What a stream means to a pipeline (which ones are tracks, what "has video"
+  means) is `internal/pipelines`' policy, not the library's.
 - **Interfaces live on the consumer side.** `handlers.JobsService` is declared in `app/`, where it is used, so
   handlers test against fakes and modules export concrete `*Service` types.
 - **`libs/` is agnostic foundation.** Describable without a business word; never imports `internal/` or `app/`;
@@ -101,20 +107,76 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   problem). The catalogue has a **preview mode**
   (2026-12-01, `execEnv` in `nodes.go`): the same node types, built for one run or one preview, where in a preview
   no node writes anything, the sources log the files they find and the sinks the files they would write. Every node
-  predicts the media of its item (the mock source lists the real folder, 2026-12-06, and makes the tracks up from
-  each file name), so a preview shows inputs and outputs with their tracks; `pipelines.Service.Preview` stores the
-  result (`pipeline_previews`, [database.md](database.md)). Validation builds a run catalogue, so it is the same in
-  both modes. The mock source lists any folder the server process can read, ignoring `Files.Roots`. With no
+  predicts the media of its item (the source lists the real folder, 2026-12-06, and probes each file with ffprobe,
+  2026-12-07), so a preview shows inputs and outputs with their tracks; `pipelines.Service.Preview` stores the
+  result (`pipeline_previews`, [database.md](database.md)). Validation builds a run catalogue without a prober (it
+  never emits), so it is the same in both modes. The mock source lists any folder the server process can read, ignoring `Files.Roots`. With no
   authentication, anyone who reaches the port can list file names through a preview. Root limits come with the
   transcode job.
 - **A value input may be optional** (2026-12-06, `flowgraph.Port.Optional`): it shadows the node's setting of the
   same name; unwired, the setting applies, wired, the value replaces it for the run (written over the setting after
   validation, so the setting's options do not constrain it, and a node relying on them must check the value itself).
   An optional input takes no inline value, and while it is wired the setting it shadows is not checked. The registry
-  refuses an optional output, an optional stream input, and an optional input without a same-named setting whose
-  kind holds its type. Wiring is an exact type match. Load folder's `extensions` is the first one: a wired `list`
+  refuses an optional output, an optional plain stream input (a repeatable one may be optional, see
+  `flowgraph.Port.Repeat`), and an optional value input without a same-named setting whose kind holds its type. Wiring is an exact type match. Load folder's `extensions` is the first one: a wired `list`
   property picks the extensions of a run or preview, normalized by `listVideos`. Old graphs, with no such wire,
   keep their setting and stay valid.
+- **A setting may carry a range, a whole-number flag and a show-when rule** (2026-12-07, `flowgraph.Setting`):
+  `Min`, `Max` and `Integer` apply to a number setting, and a value that breaks them is a problem on the setting.
+  `ShowWhen` names a select setting of the same type and some of its options; the setting is active only while
+  that select's stored value, else its default, is one of them (`flowgraph.SettingActive`), and an invalid select
+  value makes its dependents inactive (the select's own problem says what is wrong). An inactive setting is not
+  required, not checked, left out of `NodeContext.Settings` by the runner, and hidden by the editor. The registry
+  refuses a broken rule: a range or whole-number flag on another kind, `Min` above `Max`, a default that breaks
+  them, or a show-when naming a missing setting, a non-select, the setting itself, a setting with a show-when of
+  its own, a value that is not an option, or a setting an optional input shadows (on either side). These are
+  generic, so every node type gets them with no code of its own. A setting may also carry option labels
+  (`OptionLabels`, select only; an option without one shows as itself) and a help text (`Help`); both are
+  presentation only: the validator, the runner and stored graphs use the raw option. The registry refuses a repeated
+  option (select or multiSelect), labels on another kind, a label for a value that is not an option, a blank label,
+  and two options of a select that would show the same text, labelled or not.
+- **A node may have several stream outputs and error outputs** (2026-12-07, `flowgraph.Port.Error`): each item a
+  node produces takes exactly one output, chosen by the node (`Process` returns the item, the output and an error;
+  `Emit` returns one `flowgraph.Emitted` per item, plus an error for the whole source); the default output, taken
+  when the node names none, is its first stream output that is not an error output, and a source or transform must
+  have one. A failed item sent to a wired error output continues there as a handled failure
+  (`ItemError.Handled`), which does not count in `Report.Failed`; unwired, or on a node without an error output, the
+  failure is unhandled and ends the item's path, as before. Naming an unknown output, or an error output without an
+  error, is an unhandled failure. The validator does not require a wire on an error output; an unwired ordinary
+  stream output of a non-sink is still a problem. The runner keeps successors per (node, output port). A done
+  context stops a run before the next node call, or right after a failed one, handled or not (a source's
+  whole-source `Emit` error included: it is recorded, then the run returns `ctx.Err()` instead of going on to the
+  next source); `Run` returns `ctx.Err()` with the report so far.
+- **A node may join several stream inputs: repeatable inputs and join nodes** (2026-12-07, `flowgraph.Port.Repeat`,
+  `flowgraph.IsJoin`, `NodeType.Combine`): a repeatable stream input `p` stands for the inputs `p_1`, `p_2`, … (a
+  whole number ≥ 1 without a leading zero, `flowgraph.InstanceGroup`), each of the group's type and taking one wire;
+  the group needs a wired instance unless it is `Optional`. A transform with a repeatable input, or more than one
+  stream input, is a join and sets `Combine` instead of `Process`; the registry refuses anything else. A join's plain
+  stream input takes one wire too (each further wire is a problem, `input "p" has more than one wire`); any other
+  node's stream input takes several (a fan-in). Every source that reaches one of a join's wired inputs must reach
+  all of them (else `inputs come from different sources`), so several sources may feed one join and each source item
+  is joined on its own; a wired input no source reaches does not count when an unwired required stream input
+  upstream of it is reported already (that problem explains it), and counts as reached by no source otherwise (behind
+  a transform without a stream input, or a join whose optional inputs are all unwired). The runner stays depth first: an
+  item that reaches a join is parked there, and after the source item's traversal the joins that source reaches
+  run in topological order (computed once per run), so a join downstream of another runs after it.
+  `Combine` gets one item per wired input, keyed by instance name, and its result is routed like `Process`'s;
+  `ItemFinished` follows the joins. A wired input with more than one item (an upstream fan-in) is an unhandled
+  failure on the join (`input "p_1" got 2 items for one source item`). A join none of whose inputs got the source
+  item is skipped silently: which way an item takes is routing, not failure, so a folder may send good files to a
+  save node and broken ones through a join. A wired input with no item while another input got one is an unhandled
+  failure (`input "p_1" got no item`), unless the source item already failed, handled or not (the earlier failure
+  explains it). A done context stops the joins before the next call.
+- **Load folder probes through `pipelines.Prober`** (2026-12-07): the interface is declared in `internal/pipelines`
+  and returns the module's own `Media`; `FFProber` maps `libs/ffprobe`'s output onto it (`media.go`: which streams
+  are tracks, what "has video" means), and `app/cmd` passes it in through `pipelines.Cfg.Prober`, so pipeline tests
+  run a fake and only `libs/ffprobe`'s own test runs the binary. A file that fails the probe, or holds no video
+  track, is a per-file failure on load folder's `failed` output, its message starting with the file's path (an
+  item error names no file otherwise). A prober that cannot probe at all (`ErrProberUnavailable`: ffprobe missing,
+  or a service built without a prober) fails load folder as a whole source, as no file can be judged and one
+  failure is clearer than one per file; it does so after listing the folder (a folder error comes first) and also
+  when no file matched, so a broken setup never passes as an empty folder. Each probe has a 60 second timeout on
+  top of the run's context, so a hung probe fails one file instead of blocking the run.
 - **A pipeline runs as a job** (2026-11-30, scheduled 2026-12-01): `internal/jobs` has a hidden job `pipeline` (not
   listed, triggered or scheduled by name) whose run params carry the pipeline id and property values; it calls the
   `jobs.PipelineExecutor` interface, which `pipelines.Service.Execute` satisfies and `app/cmd` passes in. So a
@@ -141,8 +203,9 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
 
 - Layer rules are documented and visualized, not enforced: depguard (or go-arch-lint) is planned in `TODO.md`.
 - CI does not call `make verify` — details and the planned fixes in [testing.md](testing.md).
-- The media packages (`internal/ffmpegtranscode`, `internal/ffprobe`, `internal/tmpl`) are temporarily excluded from
-  the tests, the coverage gate and lint; repairing them and removing the exclusions is `TODO.md` → "Fix the media
-  libraries" — [testing.md](testing.md).
+- The media packages (`internal/ffmpegtranscode`, `internal/tmpl`) are temporarily excluded from the coverage gate
+  and the linters, and `internal/ffmpegtranscode` from the tests too (still checked by `gofmt`, as golangci-lint's
+  formatters ignore `linters.exclusions.paths`); repairing them and removing the exclusions is `TODO.md` → "Fix the
+  media libraries" — [testing.md](testing.md).
 - Schema changes rely on GORM `AutoMigrate` only; there are no versioned migrations — [database.md](database.md).
 - `/health` and `/ready` always answer `OK` — [server-lifecycle.md](server-lifecycle.md).

@@ -4,10 +4,11 @@ import { defineComponent, h } from 'vue'
 import { RouterView } from 'vue-router'
 import Toast from 'primevue/toast'
 import ConfirmDialog from 'primevue/confirmdialog'
+import Select from 'primevue/select'
 import PipelineEditorView from '@/views/PipelineEditorView.vue'
 import type { Graph, JobRun, Pipeline, PipelineValidation } from '@/lib/api/types'
 import * as api from '@/lib/api/api'
-import { fromFlow, toFlow, withoutPositions } from '@/lib/pipelines'
+import { fromFlow, toFlow, withoutPositions, type FlowEdge, type FlowNode } from '@/lib/pipelines'
 import { APP_HEADER_CONTEXT_ID } from '@/lib/appHeader'
 import type { QueryClient } from '@tanstack/vue-query'
 import { queryKeys } from '@/composables/useApi'
@@ -16,10 +17,12 @@ import { nodeTypes, previewFixture, userExample } from './pipelineFixtures'
 
 vi.mock('@/lib/api/api')
 
-// The stub's viewport, which a test sets, and its setCenter, which a test checks.
+// The stub's viewport, which a test sets, and its setCenter and
+// updateNodeInternals, which a test checks.
 const flowView = vi.hoisted(() => ({
     viewport: { x: 0, y: 0, zoom: 1 },
-    setCenter: vi.fn()
+    setCenter: vi.fn(),
+    updateNodeInternals: vi.fn()
 }))
 
 // Every node of the stub measures this much, as Vue Flow would once rendered.
@@ -31,7 +34,8 @@ const NODE_SIZE = { width: 100, height: 40 }
 // a store with the parts the view uses; selecting answers with update:nodes
 // and update:edges, as Vue Flow does outside multi-select: selecting a node
 // deselects every wire, selecting a wire deselects every node. A found node
-// has its position as computedPosition and NODE_SIZE as dimensions.
+// has its position as computedPosition and NODE_SIZE as dimensions. A node
+// reaches updateNodeInternals through useVueFlow.
 vi.mock('@vue-flow/core', async () => {
     const { defineComponent, h, onMounted } = await import('vue')
     type StubEdge = { id: string; selected?: boolean }
@@ -110,6 +114,8 @@ vi.mock('@vue-flow/core', async () => {
     return {
         VueFlow,
         Handle,
+        // what a node asks of the store it renders in
+        useVueFlow: () => ({ updateNodeInternals: flowView.updateNodeInternals }),
         Position: { Left: 'left', Right: 'right', Top: 'top', Bottom: 'bottom' },
         ConnectionMode: { Strict: 'strict', Loose: 'loose' }
     }
@@ -276,10 +282,12 @@ describe('Pipeline editor', () => {
         ])
         expect(groups[0]!.text()).toContain('Property')
         expect(groups[1]!.text()).toContain('Load videos from folder')
-        expect(groups[2]!.text()).toContain('Re-encode')
+        expect(groups[2]!.text()).toContain('Re-encode H.265')
+        expect(groups[2]!.text()).toContain('Re-encode H.264')
+        expect(groups[2]!.text()).toContain('Re-encode AV1')
         expect(groups[2]!.text()).toContain('Container')
         expect(groups[3]!.text()).toContain('Save to folder')
-        expect(w.findAll('[data-test^="palette-item-"]')).toHaveLength(5)
+        expect(w.findAll('[data-test^="palette-item-"]')).toHaveLength(7)
     })
 
     it('loads the pipeline into the header and the canvas', async () => {
@@ -289,7 +297,7 @@ describe('Pipeline editor', () => {
         expect(infoButton().textContent?.trim()).toBe('Example')
         expect(infoButton().getAttribute('title')).toBe('Four outputs')
         expect(w.findAll('[data-node]')).toHaveLength(9)
-        expect(w.find('[data-node="high"]').text()).toContain('Re-encode · high')
+        expect(w.find('[data-node="high"]').text()).toContain('Re-encode H.265 · VAAPI')
         expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
 
         // the dialog it opens starts from the loaded name and description
@@ -361,6 +369,108 @@ describe('Pipeline editor', () => {
         expect(socket.classes()).toContain('port-list')
     })
 
+    describe('numbered inputs', () => {
+        // The Container h-mp4 with its video wire (e4) removed.
+        function withoutE4(): Pipeline {
+            const g = userExample()
+            return pipeline({ graph: { ...g, edges: g.edges.filter((e) => e.id !== 'e4') } })
+        }
+
+        // The target handles of a node, top to bottom, with their row's label.
+        function inputsOf(w: VueWrapper, nodeId: string) {
+            return w
+                .findAll(`[data-node="${nodeId}"] .port.in`)
+                .map((row) => [
+                    row.find('[data-handle]').attributes('data-handle'),
+                    row.find('.port-label').text()
+                ])
+        }
+
+        it('shows a free Video 2 once Video 1 is wired, and has Vue Flow measure the node again', async () => {
+            vi.mocked(api.getPipeline).mockResolvedValue(withoutE4())
+            const w = await mountEditor()
+            expect(inputsOf(w, 'h-mp4')).toEqual([
+                ['target:video_1', 'Video 1'],
+                ['target:audio_1', 'Audio 1'],
+                ['target:subtitle_1', 'Subtitle 1']
+            ])
+            flowView.updateNodeInternals.mockClear()
+
+            w.findComponent({ name: 'VueFlow' }).vm.$emit('connect', {
+                source: 'high',
+                sourceHandle: 'out',
+                target: 'h-mp4',
+                targetHandle: 'video_1'
+            })
+            await flushPromises()
+
+            expect(inputsOf(w, 'h-mp4')).toEqual([
+                ['target:video_1', 'Video 1'],
+                ['target:video_2', 'Video 2'],
+                ['target:audio_1', 'Audio 1'],
+                ['target:subtitle_1', 'Subtitle 1']
+            ])
+            expect(flowView.updateNodeInternals).toHaveBeenCalledWith(['h-mp4'])
+        })
+
+        it('relabels the numbered inputs by position when a middle wire is removed, as a reload shows them', async () => {
+            const g = userExample()
+            g.edges.push(
+                {
+                    id: 'v2',
+                    from: { node: 'low', port: 'out' },
+                    to: { node: 'h-mp4', port: 'video_2' }
+                },
+                {
+                    id: 'v3',
+                    from: { node: 'low', port: 'out' },
+                    to: { node: 'h-mp4', port: 'video_3' }
+                }
+            )
+            vi.mocked(api.getPipeline).mockResolvedValue(pipeline({ graph: g }))
+            const w = await mountEditor()
+            const flow = w.findComponent({ name: 'VueFlow' })
+            const edges = flow.props('edges') as { id: string }[]
+            flow.vm.$emit(
+                'update:edges',
+                edges.filter((e) => e.id !== 'v2')
+            )
+            await flushPromises()
+
+            const relabelled = [
+                ['target:video_1', 'Video 1'],
+                ['target:video_3', 'Video 2'],
+                ['target:video_4', 'Video 3'],
+                ['target:audio_1', 'Audio 1'],
+                ['target:subtitle_1', 'Subtitle 1']
+            ]
+            expect(inputsOf(w, 'h-mp4')).toEqual(relabelled)
+
+            // the saved graph reads back the same
+            const saved = fromFlow(
+                flow.props('nodes') as FlowNode[],
+                flow.props('edges') as FlowEdge[]
+            )
+            vi.mocked(api.getPipeline).mockResolvedValue(pipeline({ graph: saved }))
+            for (const m of mounted.splice(0)) m.unmount()
+            const reloaded = await mountEditor()
+            expect(inputsOf(reloaded, 'h-mp4')).toEqual(relabelled)
+        })
+
+        it('leaves Vue Flow alone when no node’s inputs change', async () => {
+            const w = await mountEditor()
+            flowView.updateNodeInternals.mockClear()
+            w.findComponent({ name: 'VueFlow' }).vm.$emit('connect', {
+                source: 'load',
+                sourceHandle: 'files',
+                target: 'save',
+                targetHandle: 'in'
+            })
+            await flushPromises()
+            expect(flowView.updateNodeInternals).not.toHaveBeenCalled()
+        })
+    })
+
     it('saves the graph from fromFlow', async () => {
         vi.mocked(api.updatePipeline).mockResolvedValue(pipeline({ name: 'Renamed' }))
         const w = await mountEditor()
@@ -411,7 +521,10 @@ describe('Pipeline editor', () => {
         await flushPromises()
         const graph = vi.mocked(api.updatePipeline).mock.calls[0]![1].graph!
         expect(graph.nodes.find((n) => n.id === 'high')!.settings).toEqual({
-            quality: 'high',
+            encoder: 'vaapi',
+            qualityMode: 'fixed_bitrate',
+            bitrate: 5000,
+            h265Profile: 'auto',
             tag: 'hq'
         })
     })
@@ -445,6 +558,77 @@ describe('Pipeline editor', () => {
         cancel!.click()
         await flushPromises()
         expect(w.find('[data-test="unsaved"]').exists()).toBe(false)
+    })
+
+    describe('wires after a node edit', () => {
+        // A graph saved before Re-encode output video: its out still wired
+        // straight into Save's file input (edge 11), flagged by the server.
+        function staleWire(): Pipeline {
+            const g = userExample()
+            g.edges.push({
+                id: 'stale',
+                from: { node: 'high', port: 'out' },
+                to: { node: 'save', port: 'in' }
+            })
+            return pipeline({
+                graph: g,
+                valid: false,
+                problems: [{ pointer: '/graph/edges/11', detail: 'socket types differ' }]
+            })
+        }
+
+        function canvasEdge(w: VueWrapper, id: string) {
+            const edges = w.findComponent({ name: 'VueFlow' }).props('edges') as (FlowEdge & {
+                class?: string
+            })[]
+            return edges.find((e) => e.id === id)
+        }
+
+        async function editTag(w: VueWrapper, nodeId: string) {
+            w.findComponent({ name: 'VueFlow' }).vm.$emit('node-double-click', {
+                node: { id: nodeId }
+            })
+            await flushPromises()
+            typeIn('[data-test="node-edit-dialog"] [data-test="setting-tag"]', 'hq')
+            await flushPromises()
+            clickIn('[data-test="node-edit-apply"]')
+            await flushPromises()
+        }
+
+        it('keeps a wire that already did not fit, with its problem, when another node is edited', async () => {
+            vi.mocked(api.getPipeline).mockResolvedValue(staleWire())
+            const w = await mountEditor()
+            expect(canvasEdge(w, 'stale')?.class).toContain('edge-problem')
+
+            await editTag(w, 'low')
+            expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+            expect(canvasEdge(w, 'stale')?.class).toContain('edge-problem')
+        })
+
+        it('keeps a wire that already did not fit when its own node is edited', async () => {
+            vi.mocked(api.getPipeline).mockResolvedValue(staleWire())
+            const w = await mountEditor()
+            await editTag(w, 'high')
+            expect(w.find('[data-test="unsaved"]').exists()).toBe(true)
+            expect(canvasEdge(w, 'stale')?.class).toContain('edge-problem')
+        })
+
+        it('drops the wires a property’s type change breaks', async () => {
+            const w = await mountEditor()
+            expect(canvasEdge(w, 'e1')).toBeDefined()
+            w.findComponent({ name: 'VueFlow' }).vm.$emit('node-double-click', {
+                node: { id: 'prop' }
+            })
+            await flushPromises()
+            w.findAllComponents(Select)
+                .find((s) => s.props('inputId') === 'setting-type')!
+                .vm.$emit('update:modelValue', 'text')
+            await flushPromises()
+            clickIn('[data-test="node-edit-apply"]')
+            await flushPromises()
+            expect(canvasEdge(w, 'e1')).toBeUndefined()
+            expect(canvasEdge(w, 'e2')).toBeDefined()
+        })
     })
 
     it('adds a node from the palette', async () => {
@@ -1579,7 +1763,7 @@ describe('Pipeline editor', () => {
             expect(notChecked()).not.toBeNull()
 
             // undone: back to the saved graph, nothing left to check
-            await editTag(w, 'high', '')
+            await editTag(w, 'high', 'high')
             await vi.advanceTimersByTimeAsync(0)
             expect(notChecked()).toBeNull()
 

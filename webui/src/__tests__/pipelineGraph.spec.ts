@@ -1,29 +1,37 @@
 import { describe, expect, it } from 'vitest'
 import {
     acceptsValue,
+    activeSettings,
     canConnect,
+    controlsVisibility,
     copyName,
     displayValue,
     fittingEdges,
     formFields,
     fromFlow,
     groupByCategory,
+    inputHandles,
+    instancePort,
     newNode,
     nodeFields,
     nodeTitle,
+    optionLabel,
     outputsOf,
     problemsByElement,
     propertiesOf,
     propertiesOfRunErrors,
     propertyOptions,
     scheduleWarnings,
+    selectOptions,
     propertyType,
     runErrorsByProperty,
     sameValue,
-    toFlow
+    settingActive,
+    toFlow,
+    withActiveDefaults
 } from '@/lib/pipelines'
-import type { NodeType } from '@/lib/api/types'
-import { nodeTypes, userExample } from './pipelineFixtures'
+import type { NodeSetting, NodeType } from '@/lib/api/types'
+import { nodeTypes, reencodeLike, userExample } from './pipelineFixtures'
 
 function typeOf(id: string): NodeType {
     const t = nodeTypes.find((x) => x.id === id)
@@ -214,6 +222,109 @@ describe('canConnect', () => {
             })
         ).toBe(false)
     })
+
+    it('rejects Re-encode’s video into Save to folder’s file input', () => {
+        expect(c('high', 'out', 'save', 'in')).toBe(false)
+    })
+
+    it('accepts Re-encode’s video into a Container’s numbered video input', () => {
+        const free = edges.filter((e) => e.target !== 'h-mp4')
+        expect(
+            canConnect(nodeTypes, nodes, free, {
+                source: 'high',
+                sourceHandle: 'out',
+                target: 'h-mp4',
+                targetHandle: 'video_1'
+            })
+        ).toBe(true)
+    })
+
+    it('rejects a second wire into a numbered input', () => {
+        // h-mp4's video_1 has high's wire (e4)
+        expect(c('low', 'out', 'h-mp4', 'video_1')).toBe(false)
+    })
+
+    it('accepts a wire into the next numbered input while the first is wired', () => {
+        expect(c('low', 'out', 'h-mp4', 'video_2')).toBe(true)
+    })
+
+    it('rejects the group name and names that only look like numbered inputs', () => {
+        for (const port of ['video', 'video_0', 'video_01', 'video_x', 'in_1']) {
+            expect(c('low', 'out', 'h-mp4', port)).toBe(false)
+        }
+    })
+
+    it('drops no wire into a numbered input that fits', () => {
+        expect(fittingEdges(nodeTypes, nodes, edges)).toEqual(edges)
+    })
+})
+
+describe('instancePort', () => {
+    const inputs = typeOf('mock.container').inputs
+
+    it('resolves a numbered input to its group’s port under the instance name', () => {
+        expect(instancePort(inputs, 'video_2')).toEqual({ ...inputs[0], name: 'video_2' })
+        expect(instancePort(inputs, 'audio_12')).toEqual({ ...inputs[1], name: 'audio_12' })
+    })
+
+    it('resolves a plain input by its name', () => {
+        const save = typeOf('mock.save_folder').inputs
+        expect(instancePort(save, 'folder')).toBe(save[1])
+    })
+
+    it('refuses the group name, a zero, a leading zero, a non-number and a plain port’s instance', () => {
+        for (const name of ['video', 'video_0', 'video_01', 'video_x', 'video_', '_1']) {
+            expect(instancePort(inputs, name)).toBeUndefined()
+        }
+        expect(instancePort(typeOf('mock.save_folder').inputs, 'in_1')).toBeUndefined()
+    })
+})
+
+describe('inputHandles', () => {
+    const container = typeOf('mock.container')
+    const handles = (wired: string[]) =>
+        inputHandles(container, wired).map((h) => [h.name, h.label])
+
+    it('shows one free numbered input per group with no wire', () => {
+        expect(handles([])).toEqual([
+            ['video_1', 'Video 1'],
+            ['audio_1', 'Audio 1'],
+            ['subtitle_1', 'Subtitle 1']
+        ])
+    })
+
+    it('shows the wired inputs labelled by position, then a free one after the highest', () => {
+        // the middle of three audio wires (audio_2) was deleted
+        expect(handles(['audio_3', 'video_1', 'audio_1'])).toEqual([
+            ['video_1', 'Video 1'],
+            ['video_2', 'Video 2'],
+            ['audio_1', 'Audio 1'],
+            ['audio_3', 'Audio 2'],
+            ['audio_4', 'Audio 3'],
+            ['subtitle_1', 'Subtitle 1']
+        ])
+    })
+
+    it('carries the group’s port under the instance name', () => {
+        const [video] = inputHandles(container, ['video_1'])
+        expect(video!.port).toEqual({ ...container.inputs[0], name: 'video_1' })
+    })
+
+    it('counts an input with two wires once and ignores names that are no instance', () => {
+        expect(handles(['video_1', 'video_1', 'video_0', 'video', 'nope_1'])).toEqual([
+            ['video_1', 'Video 1'],
+            ['video_2', 'Video 2'],
+            ['audio_1', 'Audio 1'],
+            ['subtitle_1', 'Subtitle 1']
+        ])
+    })
+
+    it('keeps the plain inputs as they are, in socket order', () => {
+        const save = typeOf('mock.save_folder')
+        expect(inputHandles(save, ['in'])).toEqual(
+            save.inputs.map((p) => ({ name: p.name, label: p.label, port: p }))
+        )
+    })
 })
 
 describe('newNode', () => {
@@ -231,8 +342,32 @@ describe('newNode', () => {
         ;(load.data.settings.extensions as string[]).push('avi')
         expect(typeOf('mock.load_folder').settings[0]!.default).toEqual(['mkv', 'mp4'])
 
+        // only the active settings: the bitrates of the default mode, no max height
         expect(newNode(typeOf('mock.reencode'), { x: 0, y: 0 }).data.settings).toEqual({
-            quality: 'high',
+            encoder: 'vaapi',
+            qualityMode: 'bitrate_by_height',
+            bitrateSmall: 1500,
+            bitrateMedium: 1900,
+            bitrateHigh: 2200,
+            h265Profile: 'auto',
+            tag: ''
+        })
+        expect(newNode(typeOf('mock.reencode_h264'), { x: 0, y: 0 }).data.settings).toEqual({
+            encoder: 'vaapi',
+            qualityMode: 'bitrate_by_height',
+            bitrateSmall: 2200,
+            bitrateMedium: 2800,
+            bitrateHigh: 3300,
+            h264Profile: 'auto',
+            tag: ''
+        })
+        expect(newNode(typeOf('mock.reencode_av1'), { x: 0, y: 0 }).data.settings).toEqual({
+            encoder: 'vaapi',
+            qualityMode: 'bitrate_by_height',
+            bitrateSmall: 1000,
+            bitrateMedium: 1300,
+            bitrateHigh: 1500,
+            bitDepth: 'auto',
             tag: ''
         })
 
@@ -243,6 +378,65 @@ describe('newNode', () => {
         const f3 = newNode(typeOf('property'), { x: 0, y: 0 }, [f1, f2])
         expect(f3.data.settings.name).toBe('property3')
         expect(f2.id).not.toBe(f1.id)
+    })
+
+    it('newNode stores only active defaults', () => {
+        expect(newNode(reencodeLike, { x: 0, y: 0 }).data.settings).toEqual({ mode: 'a', x: 5 })
+    })
+})
+
+describe('show-when rules', () => {
+    const setting = (name: string) => reencodeLike.settings.find((s) => s.name === name)!
+    const x: NodeSetting = setting('x')
+    const y: NodeSetting = setting('y')
+
+    it('settingActive follows the controller value, then its default, and hides on an unknown value', () => {
+        expect(settingActive(reencodeLike, { mode: 'a' }, x)).toBe(true)
+        expect(settingActive(reencodeLike, { mode: 'a' }, y)).toBe(false)
+        expect(settingActive(reencodeLike, { mode: 'b' }, x)).toBe(false)
+        expect(settingActive(reencodeLike, { mode: 'b' }, y)).toBe(true)
+        // No stored mode: its default, a.
+        expect(settingActive(reencodeLike, {}, x)).toBe(true)
+        expect(settingActive(reencodeLike, {}, y)).toBe(false)
+        // A mode that is not an option hides both.
+        expect(settingActive(reencodeLike, { mode: 'zzz' }, x)).toBe(false)
+        expect(settingActive(reencodeLike, { mode: 'zzz' }, y)).toBe(false)
+        // A setting with no rule is always active.
+        expect(settingActive(reencodeLike, { mode: 'zzz' }, setting('mode'))).toBe(true)
+    })
+
+    it('activeSettings drops inactive and unknown keys', () => {
+        expect(activeSettings(reencodeLike, { mode: 'b', x: 3, y: 7, quality: 'high' })).toEqual({
+            mode: 'b',
+            y: 7
+        })
+    })
+
+    it('withActiveDefaults fills only active missing settings', () => {
+        expect(withActiveDefaults(reencodeLike, { mode: 'b' })).toEqual({ mode: 'b', y: 7 })
+        expect(withActiveDefaults(reencodeLike, { mode: 'a', x: 2 })).toEqual({ mode: 'a', x: 2 })
+        // An inactive value is kept, and the controller's default is filled too.
+        expect(withActiveDefaults(reencodeLike, { y: 9 })).toEqual({ mode: 'a', x: 5, y: 9 })
+    })
+
+    it('withActiveDefaults copies a default rather than sharing it', () => {
+        const load = typeOf('mock.load_folder')
+        const filled = withActiveDefaults(load, {})
+        ;(filled.extensions as string[]).push('avi')
+        expect(load.settings[0]!.default).toEqual(['mkv', 'mp4'])
+    })
+
+    it('controlsVisibility names the settings others show by', () => {
+        expect(controlsVisibility(reencodeLike, 'mode')).toBe(true)
+        expect(controlsVisibility(reencodeLike, 'x')).toBe(false)
+    })
+
+    it('nodeFields hides inactive settings', () => {
+        const data = { nodeType: reencodeLike.id, settings: { mode: 'b', x: 3, y: 8 }, inputs: {} }
+        expect(nodeFields(reencodeLike, data)).toEqual([
+            { label: 'Mode', value: 'b' },
+            { label: 'Y', value: '8' }
+        ])
     })
 })
 
@@ -275,11 +469,75 @@ describe('problemsByElement', () => {
 
 describe('nodeTitle', () => {
     it('adds the key setting to the label', () => {
-        expect(nodeTitle(typeOf('mock.reencode'), { quality: 'high' })).toBe('Re-encode · high')
-        expect(nodeTitle(typeOf('mock.container'), { container: 'mkv' })).toBe('Container · mkv')
+        expect(nodeTitle(typeOf('mock.reencode'), { encoder: 'vaapi' })).toBe(
+            'Re-encode H.265 · VAAPI'
+        )
+        expect(nodeTitle(typeOf('mock.reencode_h264'), { encoder: 'software' })).toBe(
+            'Re-encode H.264 · Software (libx264)'
+        )
+        expect(nodeTitle(typeOf('mock.reencode_av1'), { encoder: 'nvenc' })).toBe(
+            'Re-encode AV1 · NVENC (RTX 40 and newer)'
+        )
+        expect(nodeTitle(typeOf('mock.reencode_av1'), { encoder: 'vaapi' })).toBe(
+            'Re-encode AV1 · VAAPI (Intel Arc, AMD RDNA3 and newer)'
+        )
+        expect(nodeTitle(typeOf('mock.container'), { container: 'mkv' })).toBe('Container · MKV')
         expect(nodeTitle(typeOf('property'), { name: 'in' })).toBe('Property · in')
         expect(nodeTitle(typeOf('mock.save_folder'), {})).toBe('Save to folder')
         expect(nodeTitle(undefined, {}, 'gone.type')).toBe('gone.type')
+    })
+
+    it('shows a stored value that is not an option as it is', () => {
+        expect(nodeTitle(typeOf('mock.reencode'), { encoder: 'gone' })).toBe(
+            'Re-encode H.265 · gone'
+        )
+    })
+})
+
+describe('optionLabel', () => {
+    const encoder = typeOf('mock.reencode').settings.find((s) => s.name === 'encoder')!
+
+    it.each([
+        ['a labelled option', 'vaapi', 'VAAPI'],
+        ['a value that is not an option', 'gone', 'gone'],
+        ['a name the label map inherits', 'constructor', 'constructor'],
+        ['an empty value', '', '']
+    ])('shows %s', (_, v, want) => {
+        expect(optionLabel(encoder, v)).toBe(want)
+    })
+
+    it('falls back to the raw value', () => {
+        const partial: NodeSetting = {
+            name: 'mode',
+            label: 'Mode',
+            kind: 'select',
+            options: ['a', 'b'],
+            optionLabels: { a: 'Mode A' },
+            required: false
+        }
+        expect(optionLabel(partial, 'a')).toBe('Mode A')
+        expect(optionLabel(partial, 'b')).toBe('b')
+        expect(optionLabel({ ...partial, optionLabels: undefined }, 'a')).toBe('a')
+    })
+})
+
+describe('selectOptions', () => {
+    it('keeps the order of options', () => {
+        const encoder = typeOf('mock.reencode').settings.find((s) => s.name === 'encoder')!
+        expect(selectOptions(encoder)).toEqual([
+            { label: 'Software (libx265)', value: 'software' },
+            { label: 'VAAPI', value: 'vaapi' },
+            { label: 'NVENC', value: 'nvenc' }
+        ])
+    })
+
+    it('shows an option without a label as itself', () => {
+        const mode = reencodeLike.settings[0]
+        expect(selectOptions(mode)).toEqual([
+            { label: 'a', value: 'a' },
+            { label: 'b', value: 'b' }
+        ])
+        expect(selectOptions({ ...mode, options: undefined })).toEqual([])
     })
 })
 
@@ -290,7 +548,10 @@ describe('groupByCategory', () => {
         ).toEqual([
             ['Properties', ['property']],
             ['Sources', ['mock.load_folder']],
-            ['Video', ['mock.reencode', 'mock.container']],
+            [
+                'Video',
+                ['mock.reencode', 'mock.reencode_h264', 'mock.reencode_av1', 'mock.container']
+            ],
             ['Outputs', ['mock.save_folder']]
         ])
     })
@@ -470,9 +731,24 @@ describe('list properties', () => {
             category: 'C',
             role: 'sink',
             inputs: [
-                { name: 'in', label: 'In', type: 'file', stream: true },
-                { name: 'x', label: 'X', type: 'list', stream: false, optional: true },
-                { name: 'y', label: 'Y', type: 'path', stream: false }
+                {
+                    name: 'in',
+                    label: 'In',
+                    type: 'file',
+                    stream: true,
+                    error: false,
+                    repeat: false
+                },
+                {
+                    name: 'x',
+                    label: 'X',
+                    type: 'list',
+                    stream: false,
+                    error: false,
+                    repeat: false,
+                    optional: true
+                },
+                { name: 'y', label: 'Y', type: 'path', stream: false, error: false, repeat: false }
             ],
             outputs: [],
             settings: [
@@ -668,8 +944,25 @@ describe('nodeFields', () => {
     it('shows an optional setting with no value as its default', () => {
         const reencode = { nodeType: 'mock.reencode', settings: {}, inputs: {} }
         expect(nodeFields(typeOf('mock.reencode'), reencode)[0]).toEqual({
-            label: 'Quality',
-            value: 'high'
+            label: 'Encoder',
+            value: 'VAAPI'
+        })
+    })
+
+    it('shows a select by its option label', () => {
+        const reencode = {
+            nodeType: 'mock.reencode',
+            settings: { qualityMode: 'fixed_bitrate', encoder: 'gone' },
+            inputs: {}
+        }
+        const fields = nodeFields(typeOf('mock.reencode'), reencode)
+        expect(fields.find((f) => f.label === 'Quality mode')).toEqual({
+            label: 'Quality mode',
+            value: 'Fixed bitrate'
+        })
+        expect(fields.find((f) => f.label === 'Encoder')).toEqual({
+            label: 'Encoder',
+            value: 'gone'
         })
     })
 })
@@ -681,7 +974,18 @@ describe('formFields', () => {
     it('lists the settings with no socket, then the value sockets in socket order', () => {
         expect(names(typeOf('property'))).toEqual(['name', 'type', 'options', 'default'])
         expect(names(typeOf('mock.save_folder'))).toEqual(['pattern', 'input:folder'])
-        expect(names(typeOf('mock.reencode'))).toEqual(['quality', 'tag'])
+        expect(names(typeOf('mock.reencode'))).toEqual([
+            'encoder',
+            'qualityMode',
+            'bitrateSmall',
+            'bitrateMedium',
+            'bitrateHigh',
+            'bitrate',
+            'qualityLevel',
+            'maxHeight',
+            'h265Profile',
+            'tag'
+        ])
         // An optional input is the setting of the same name, in the socket's place.
         expect(names(typeOf('mock.load_folder'))).toEqual(['extensions', 'input:folder'])
     })

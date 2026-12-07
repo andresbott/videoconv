@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -29,27 +30,27 @@ type rig struct {
 
 func (r *rig) registry(t *testing.T) *Registry[thing] {
 	t.Helper()
-	tag := func(nc NodeContext, it thing) (thing, error) {
+	tag := func(nc NodeContext, it thing) (thing, string, error) {
 		r.called = append(r.called, nc.NodeID)
 		if r.failOn[0] == nc.NodeID && r.failOn[1] == it.Name {
-			return it, errors.New("boom")
+			return it, "", errors.New("boom")
 		}
 		if r.cancels == nc.NodeID {
 			r.cancel()
 		}
-		return thing{Name: it.Name, Tags: append(slices.Clone(it.Tags), nc.NodeID)}, nil
+		return thing{Name: it.Name, Tags: append(slices.Clone(it.Tags), nc.NodeID)}, "", nil
 	}
 	reg, err := NewRegistry(
 		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")},
-			Emit: func(_ context.Context, nc NodeContext) ([]thing, error) {
+			Emit: func(_ context.Context, nc NodeContext) ([]Emitted[thing], error) {
 				r.called = append(r.called, nc.NodeID)
 				if nc.NodeID == "bad" {
 					return nil, errors.New("no emit")
 				}
-				return []thing{{Name: "a"}, {Name: "b"}}, nil
+				return []Emitted[thing]{{Item: thing{Name: "a"}}, {Item: thing{Name: "b"}}}, nil
 			}},
 		NodeType[thing]{ID: "step", Role: RoleTransform, Inputs: []Port{stream("x", "x")}, Outputs: []Port{stream("x", "x")},
-			Process: func(_ context.Context, nc NodeContext, it thing) (thing, error) { return tag(nc, it) }},
+			Process: func(_ context.Context, nc NodeContext, it thing) (thing, string, error) { return tag(nc, it) }},
 		NodeType[thing]{ID: "sink", Role: RoleSink,
 			Inputs:   []Port{stream("x", "x"), {Name: "dir", Type: "path"}, {Name: "n", Type: "number"}},
 			Settings: []Setting{{Name: "mode", Kind: KindText, Default: "fast"}},
@@ -322,7 +323,9 @@ func TestCancelInLastNodeOfLastItemIsReported(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	reg, err := NewRegistry(
 		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")},
-			Emit: func(context.Context, NodeContext) ([]thing, error) { return []thing{{Name: "a"}}, nil }},
+			Emit: func(context.Context, NodeContext) ([]Emitted[thing], error) {
+				return []Emitted[thing]{{Item: thing{Name: "a"}}}, nil
+			}},
 		NodeType[thing]{ID: "sink", Role: RoleSink, Inputs: []Port{stream("x", "x")},
 			Consume: func(ctx context.Context, _ NodeContext, _ thing) error { cancel(); return ctx.Err() }},
 	)
@@ -340,7 +343,9 @@ func TestNodeContextMapsArePerCall(t *testing.T) {
 	var seen []map[string]any
 	reg, err := NewRegistry(
 		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")},
-			Emit: func(context.Context, NodeContext) ([]thing, error) { return []thing{{Name: "a"}, {Name: "b"}}, nil }},
+			Emit: func(context.Context, NodeContext) ([]Emitted[thing], error) {
+				return []Emitted[thing]{{Item: thing{Name: "a"}}, {Item: thing{Name: "b"}}}, nil
+			}},
 		NodeType[thing]{ID: "sink", Role: RoleSink, Inputs: []Port{stream("x", "x")},
 			Settings: []Setting{{Name: "mode", Kind: KindText, Default: "fast"}},
 			Consume: func(_ context.Context, nc NodeContext, _ thing) error {
@@ -418,7 +423,9 @@ func TestOptionalInputShadowsItsSetting(t *testing.T) {
 	var seen []string
 	reg, err := NewRegistry(
 		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")},
-			Emit: func(context.Context, NodeContext) ([]thing, error) { return []thing{{Name: "a"}, {Name: "b"}}, nil }},
+			Emit: func(context.Context, NodeContext) ([]Emitted[thing], error) {
+				return []Emitted[thing]{{Item: thing{Name: "a"}}, {Item: thing{Name: "b"}}}, nil
+			}},
 		NodeType[thing]{ID: "sink", Role: RoleSink,
 			Inputs:   []Port{stream("x", "x"), {Name: "exts", Type: "list", Optional: true}},
 			Settings: []Setting{{Name: "exts", Kind: KindTextList, Default: []string{"a"}}},
@@ -477,7 +484,9 @@ func TestListSettingsArePerCall(t *testing.T) {
 	var seen []string
 	reg, err := NewRegistry(
 		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")},
-			Emit: func(context.Context, NodeContext) ([]thing, error) { return []thing{{Name: "a"}, {Name: "b"}}, nil }},
+			Emit: func(context.Context, NodeContext) ([]Emitted[thing], error) {
+				return []Emitted[thing]{{Item: thing{Name: "a"}}, {Item: thing{Name: "b"}}}, nil
+			}},
 		NodeType[thing]{ID: "sink", Role: RoleSink, Inputs: []Port{stream("x", "x")},
 			Settings: []Setting{{Name: "exts", Kind: KindMultiSelect, Options: []string{"mkv", "mp4", "avi"}, Default: def}},
 			Consume: func(_ context.Context, nc NodeContext, _ thing) error {
@@ -513,5 +522,482 @@ func TestListSettingsArePerCall(t *testing.T) {
 	}
 	if !slices.Equal(def, []string{"mkv", "mp4"}) || stored[0] != "avi" {
 		t.Fatalf("default = %v, stored = %v", def, stored)
+	}
+}
+
+func TestInactiveSettingsLeftOutOfContext(t *testing.T) {
+	var seen map[string]any
+	reg, err := NewRegistry(
+		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x")},
+			Emit: func(context.Context, NodeContext) ([]Emitted[thing], error) {
+				return []Emitted[thing]{{Item: thing{Name: "a"}}}, nil
+			}},
+		NodeType[thing]{ID: "rules", Role: RoleTransform, Inputs: []Port{stream("x", "x")}, Outputs: []Port{stream("x", "x")},
+			Settings: ruleSettings(true),
+			Process: func(_ context.Context, nc NodeContext, it thing) (thing, string, error) {
+				seen = maps.Clone(nc.Settings)
+				return it, "", nil
+			}},
+		NodeType[thing]{ID: "sink", Role: RoleSink, Inputs: []Port{stream("x", "x")},
+			Consume: func(context.Context, NodeContext, thing) error { return nil }},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name     string
+		settings map[string]any
+		want     map[string]any
+	}{
+		{"inactive", map[string]any{"mode": "y", "n": 7}, map[string]any{"mode": "y"}},
+		{"active", map[string]any{"mode": "x", "n": 7}, map[string]any{"mode": "x", "n": 7}},
+		{"active by the controller's default", map[string]any{"n": 7}, map[string]any{"mode": "x", "n": 7}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			seen = nil
+			g := Graph{
+				Nodes: []Node{n("src", "src"), nodeWith("r", "rules", tc.settings, nil), n("sink", "sink")},
+				Edges: []Edge{sw("e1", "src", "r"), sw("e2", "r", "sink")},
+			}
+			if _, err := reg.Run(context.Background(), g, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(seen, tc.want) {
+				t.Fatalf("settings = %v, want %v", seen, tc.want)
+			}
+		})
+	}
+}
+
+// joinRig builds a registry with a join and records what its nodes do. Its
+// source "src" emits the items a and b on its output x (or what emit returns)
+// and has an error output bad; the transform "step" tags an item with its node
+// id on x and has an error output bad, and "fork" is a step with a second
+// output y; the join "box"
+// has the repeatable inputs v (required) and a (optional) and the output x;
+// the sink "sink" records what it gets.
+type joinRig struct {
+	emit     func() []Emitted[thing]
+	failOn   [2]string // node id and item name that "step" fails
+	toY      [2]string // node id and item name that "step" sends to its output y
+	cancel   context.CancelFunc
+	cancels  string // id of the step or sink node that cancels the context
+	failJoin string // id of the join whose Combine fails
+
+	called   []string // "node:item" of each step, join and sink call, in order
+	combined []string // "node:item:keys" of each Combine call
+	sunk     map[string][]string
+}
+
+func (r *joinRig) registry(t *testing.T) *Registry[thing] {
+	t.Helper()
+	r.sunk = map[string][]string{}
+	bad := Port{Name: "bad", Type: "x", Stream: true, Error: true}
+	opt := repeat("a", "x")
+	opt.Optional = true
+	reg, err := NewRegistry(
+		NodeType[thing]{ID: "src", Role: RoleSource, Outputs: []Port{stream("x", "x"), bad},
+			Emit: func(context.Context, NodeContext) ([]Emitted[thing], error) {
+				if r.emit != nil {
+					return r.emit(), nil
+				}
+				return []Emitted[thing]{{Item: thing{Name: "a"}}, {Item: thing{Name: "b"}}}, nil
+			}},
+		NodeType[thing]{ID: "step", Role: RoleTransform, Inputs: []Port{stream("x", "x")},
+			Outputs: []Port{stream("x", "x"), bad}, Process: r.step},
+		NodeType[thing]{ID: "fork", Role: RoleTransform, Inputs: []Port{stream("x", "x")},
+			Outputs: []Port{stream("x", "x"), stream("y", "x"), bad}, Process: r.step},
+		NodeType[thing]{ID: "box", Role: RoleTransform, Inputs: []Port{repeat("v", "x"), opt},
+			Outputs: []Port{stream("x", "x")}, Combine: func(_ context.Context, nc NodeContext, in map[string]thing) (thing, string, error) {
+				return r.combine(t, nc, in)
+			}},
+		NodeType[thing]{ID: "sink", Role: RoleSink, Inputs: []Port{stream("x", "x")},
+			Consume: func(_ context.Context, nc NodeContext, it thing) error {
+				r.called = append(r.called, nc.NodeID+":"+it.Name)
+				r.sunk[nc.NodeID] = append(r.sunk[nc.NodeID], it.String())
+				if r.cancels == nc.NodeID {
+					r.cancel()
+				}
+				return nil
+			}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reg
+}
+
+func (r *joinRig) step(_ context.Context, nc NodeContext, it thing) (thing, string, error) {
+	r.called = append(r.called, nc.NodeID+":"+it.Name)
+	if r.cancels == nc.NodeID {
+		r.cancel()
+	}
+	out := thing{Name: it.Name, Tags: append(slices.Clone(it.Tags), nc.NodeID)}
+	switch [2]string{nc.NodeID, it.Name} {
+	case r.failOn:
+		return it, "", errors.New("boom")
+	case r.toY:
+		return out, "y", nil
+	}
+	return out, "", nil
+}
+
+// combine records the keys it got and returns the item under the first key,
+// tagged with the node id. Every item it gets must come from the same source
+// item, so they all share a name.
+func (r *joinRig) combine(t *testing.T, nc NodeContext, in map[string]thing) (thing, string, error) {
+	keys := slices.Sorted(maps.Keys(in))
+	first := in[keys[0]]
+	for _, k := range keys {
+		if in[k].Name != first.Name {
+			t.Errorf("%s got items of different source items: %v", nc.NodeID, in)
+		}
+	}
+	r.called = append(r.called, nc.NodeID+":"+first.Name)
+	r.combined = append(r.combined, nc.NodeID+":"+first.Name+":"+strings.Join(keys, ","))
+	if nc.NodeID == r.failJoin {
+		return first, "", errors.New("cannot join")
+	}
+	return thing{Name: first.Name, Tags: append(slices.Clone(first.Tags), nc.NodeID)}, "", nil
+}
+
+// errorTexts returns "node:item:message" for each error of rep, with a "!"
+// before the message when the failure is unhandled.
+func errorTexts(rep Report) []string {
+	var out []string
+	for _, e := range rep.Errors {
+		mark := ""
+		if !e.Handled {
+			mark = "!"
+		}
+		out = append(out, e.NodeID+":"+strconv.Itoa(e.Item)+":"+mark+e.Err.Error())
+	}
+	return out
+}
+
+// hiLoBox is src -> hi -> box.v_1, src -> lo -> box.a_1, box -> sink.
+func hiLoBox() Graph {
+	return Graph{
+		Nodes: []Node{n("src", "src"), n("hi", "step"), n("lo", "step"), n("box", "box"), n("sink", "sink")},
+		Edges: []Edge{sw("e1", "src", "hi"), sw("e2", "src", "lo"), e("e3", "hi", "x", "box", "v_1"),
+			e("e4", "lo", "x", "box", "a_1"), sw("e5", "box", "sink")},
+	}
+}
+
+func TestJoinCombinesPerSourceItem(t *testing.T) {
+	r := &joinRig{}
+	var events []string
+	rep, err := r.registry(t).Run(context.Background(), hiLoBox(), nil, func(ev Event) {
+		if ev.Item == 0 {
+			events = append(events, string(ev.Kind)+":"+ev.NodeID)
+		}
+	})
+	if err != nil || rep.Failed() || rep.Items != 2 {
+		t.Fatalf("rep = %+v, err = %v", rep, err)
+	}
+	if want := []string{"a.lo.box", "b.lo.box"}; !slices.Equal(r.sunk["sink"], want) {
+		t.Fatalf("sunk = %v, want %v", r.sunk, want)
+	}
+	if want := []string{"box:a:a_1,v_1", "box:b:a_1,v_1"}; !slices.Equal(r.combined, want) {
+		t.Fatalf("combined = %v, want %v", r.combined, want)
+	}
+	want := []string{"ItemStarted:", "NodeDone:src", "NodeDone:hi", "NodeDone:lo", "NodeDone:box", "NodeDone:sink",
+		"ItemFinished:"}
+	if !slices.Equal(events, want) {
+		t.Fatalf("events = %v\nwant     %v", events, want)
+	}
+}
+
+func TestJoinFanOutIntoTwoInstances(t *testing.T) {
+	r := &joinRig{}
+	g := Graph{
+		Nodes: []Node{n("src", "src"), n("re", "step"), n("box", "box"), n("sink", "sink")},
+		Edges: []Edge{sw("e1", "src", "re"), e("e2", "re", "x", "box", "v_1"), e("e3", "re", "x", "box", "v_2"),
+			sw("e4", "box", "sink")},
+	}
+	rep, err := r.registry(t).Run(context.Background(), g, nil, nil)
+	if err != nil || rep.Failed() {
+		t.Fatalf("rep = %+v, err = %v", rep, err)
+	}
+	if want := []string{"box:a:v_1,v_2", "box:b:v_1,v_2"}; !slices.Equal(r.combined, want) {
+		t.Fatalf("combined = %v, want %v", r.combined, want)
+	}
+	if want := []string{"re:a", "box:a", "sink:a", "re:b", "box:b", "sink:b"}; !slices.Equal(r.called, want) {
+		t.Fatalf("called = %v, want %v", r.called, want)
+	}
+}
+
+func TestJoinTwoSources(t *testing.T) {
+	r := &joinRig{}
+	g := Graph{
+		Nodes: []Node{n("src1", "src"), n("src2", "src"), n("re", "step"), n("box", "box"), n("sink", "sink")},
+		Edges: []Edge{sw("e1", "src1", "re"), sw("e2", "src2", "re"), e("e3", "re", "x", "box", "v_1"),
+			sw("e4", "box", "sink")},
+	}
+	rep, err := r.registry(t).Run(context.Background(), g, nil, nil)
+	if err != nil || rep.Failed() || rep.Items != 4 {
+		t.Fatalf("rep = %+v, err = %v", rep, err)
+	}
+	if want := []string{"a.re.box", "b.re.box", "a.re.box", "b.re.box"}; !slices.Equal(r.sunk["sink"], want) {
+		t.Fatalf("sunk = %v, want %v", r.sunk, want)
+	}
+	if len(r.combined) != 4 {
+		t.Fatalf("combined = %v, want 4 calls", r.combined)
+	}
+}
+
+func TestJoinMissingInputFails(t *testing.T) {
+	t.Run("silent after an unhandled failure", func(t *testing.T) {
+		r := &joinRig{failOn: [2]string{"lo", "b"}}
+		rep, err := r.registry(t).Run(context.Background(), hiLoBox(), nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"lo:1:!boom"}; !slices.Equal(errorTexts(rep), want) {
+			t.Fatalf("errors = %v, want %v", errorTexts(rep), want)
+		}
+		if want := []string{"box:a:a_1,v_1"}; !slices.Equal(r.combined, want) {
+			t.Fatalf("combined = %v, want %v", r.combined, want)
+		}
+	})
+	t.Run("silent after a handled failure", func(t *testing.T) {
+		r := &joinRig{failOn: [2]string{"lo", "b"}}
+		g := hiLoBox()
+		g.Nodes = append(g.Nodes, n("failed", "sink"))
+		g.Edges = append(g.Edges, e("e6", "lo", "bad", "failed", "x"))
+		rep, err := r.registry(t).Run(context.Background(), g, nil, nil)
+		if err != nil || rep.Failed() {
+			t.Fatalf("errors = %v, err = %v", errorTexts(rep), err)
+		}
+		if want := []string{"lo:1:boom"}; !slices.Equal(errorTexts(rep), want) {
+			t.Fatalf("errors = %v, want %v", errorTexts(rep), want)
+		}
+		if want := []string{"box:a:a_1,v_1"}; !slices.Equal(r.combined, want) {
+			t.Fatalf("combined = %v, want %v", r.combined, want)
+		}
+	})
+	t.Run("fails an item that reached only some inputs", func(t *testing.T) {
+		r := &joinRig{toY: [2]string{"lo", "b"}}
+		g := hiLoBox()
+		g.Nodes[2] = n("lo", "fork")
+		g.Nodes = append(g.Nodes, n("other", "sink"))
+		g.Edges = append(g.Edges, e("e6", "lo", "y", "other", "x"))
+		rep, err := r.registry(t).Run(context.Background(), g, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{`box:1:!input "a_1" got no item`}; !slices.Equal(errorTexts(rep), want) {
+			t.Fatalf("errors = %v, want %v", errorTexts(rep), want)
+		}
+		if want := []string{"box:a:a_1,v_1"}; !slices.Equal(r.combined, want) {
+			t.Fatalf("combined = %v, want %v", r.combined, want)
+		}
+		if want := []string{"b.lo"}; !slices.Equal(r.sunk["other"], want) {
+			t.Fatalf("other sunk = %v, want %v", r.sunk["other"], want)
+		}
+	})
+}
+
+// A fork ahead of all of a join's inputs routes an item away from the join:
+// that is routing, not a failure, so the join stays silent.
+func TestJoinSilentWhenNoInputGotAnItem(t *testing.T) {
+	r := &joinRig{toY: [2]string{"fk", "b"}}
+	g := Graph{
+		Nodes: []Node{n("src", "src"), n("fk", "fork"), n("hi", "step"), n("lo", "step"), n("box", "box"),
+			n("sink", "sink"), n("other", "sink")},
+		Edges: []Edge{sw("e1", "src", "fk"), sw("e2", "fk", "hi"), sw("e3", "fk", "lo"),
+			e("e4", "hi", "x", "box", "v_1"), e("e5", "lo", "x", "box", "a_1"), sw("e6", "box", "sink"),
+			e("e7", "fk", "y", "other", "x")},
+	}
+	var finished []int
+	rep, err := r.registry(t).Run(context.Background(), g, nil, func(ev Event) {
+		if ev.Kind == ItemFinished {
+			finished = append(finished, ev.Item)
+		}
+	})
+	if err != nil || len(rep.Errors) != 0 {
+		t.Fatalf("errors = %v, err = %v", errorTexts(rep), err)
+	}
+	if want := []string{"box:a:a_1,v_1"}; !slices.Equal(r.combined, want) {
+		t.Fatalf("combined = %v, want %v", r.combined, want)
+	}
+	if !slices.Equal(r.sunk["sink"], []string{"a.fk.lo.box"}) || !slices.Equal(r.sunk["other"], []string{"b.fk"}) {
+		t.Fatalf("sunk = %v", r.sunk)
+	}
+	if want := []int{0, 1}; !slices.Equal(finished, want) {
+		t.Fatalf("finished = %v, want %v", finished, want)
+	}
+}
+
+func TestJoinSilentAfterHandledFailure(t *testing.T) {
+	r := &joinRig{emit: func() []Emitted[thing] {
+		return []Emitted[thing]{{Item: thing{Name: "a"}}, {Item: thing{Name: "b"}, Out: "bad", Err: errors.New("broken")}}
+	}}
+	g := hiLoBox()
+	g.Nodes = append(g.Nodes, n("failed", "sink"))
+	g.Edges = append(g.Edges, e("e6", "src", "bad", "failed", "x"))
+	rep, err := r.registry(t).Run(context.Background(), g, nil, nil)
+	if err != nil || rep.Failed() || rep.Handled() != 1 {
+		t.Fatalf("rep = %+v, err = %v", rep, err)
+	}
+	if want := []string{"src:1:broken"}; !slices.Equal(errorTexts(rep), want) {
+		t.Fatalf("errors = %v, want %v", errorTexts(rep), want)
+	}
+	if !slices.Equal(r.sunk["failed"], []string{"b"}) || !slices.Equal(r.sunk["sink"], []string{"a.lo.box"}) {
+		t.Fatalf("sunk = %v", r.sunk)
+	}
+}
+
+func TestJoinDuplicateItems(t *testing.T) {
+	r := &joinRig{}
+	g := Graph{
+		Nodes: []Node{n("src", "src"), n("hi", "step"), n("lo", "step"), n("re", "step"), n("box", "box"),
+			n("sink", "sink")},
+		Edges: []Edge{sw("e1", "src", "hi"), sw("e2", "src", "lo"), sw("e3", "hi", "re"), sw("e4", "lo", "re"),
+			e("e5", "re", "x", "box", "v_1"), sw("e6", "box", "sink")},
+	}
+	rep, err := r.registry(t).Run(context.Background(), g, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`box:0:!input "v_1" got 2 items for one source item`,
+		`box:1:!input "v_1" got 2 items for one source item`}
+	if !slices.Equal(errorTexts(rep), want) {
+		t.Fatalf("errors = %v, want %v", errorTexts(rep), want)
+	}
+	if len(r.combined) != 0 || len(r.sunk["sink"]) != 0 {
+		t.Fatalf("combined = %v, sunk = %v", r.combined, r.sunk)
+	}
+}
+
+func TestNestedJoins(t *testing.T) {
+	// box2 comes first in node order, so only the topological order runs
+	// box1 first.
+	g := Graph{
+		Nodes: []Node{n("src", "src"), n("box2", "box"), n("re", "step"), n("box1", "box"), n("sink", "sink")},
+		Edges: []Edge{sw("e1", "src", "re"), e("e2", "re", "x", "box1", "v_1"), e("e3", "box1", "x", "box2", "v_1"),
+			e("e4", "re", "x", "box2", "v_2"), sw("e5", "box2", "sink")},
+	}
+	t.Run("both joins run", func(t *testing.T) {
+		r := &joinRig{}
+		rep, err := r.registry(t).Run(context.Background(), g, nil, nil)
+		if err != nil || rep.Failed() {
+			t.Fatalf("rep = %+v, err = %v", rep, err)
+		}
+		want := []string{"re:a", "box1:a", "box2:a", "sink:a", "re:b", "box1:b", "box2:b", "sink:b"}
+		if !slices.Equal(r.called, want) {
+			t.Fatalf("called = %v, want %v", r.called, want)
+		}
+		want = []string{"box1:a:v_1", "box2:a:v_1,v_2", "box1:b:v_1", "box2:b:v_1,v_2"}
+		if !slices.Equal(r.combined, want) {
+			t.Fatalf("combined = %v, want %v", r.combined, want)
+		}
+		if want := []string{"a.re.box1.box2", "b.re.box1.box2"}; !slices.Equal(r.sunk["sink"], want) {
+			t.Fatalf("sunk = %v, want %v", r.sunk, want)
+		}
+	})
+	// box2's v_1 gets no item while v_2 got one, but the source item already
+	// failed at box1, so box2 stays silent and is not called.
+	t.Run("silent after the upstream join fails", func(t *testing.T) {
+		r := &joinRig{failJoin: "box1"}
+		rep, err := r.registry(t).Run(context.Background(), g, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"box1:0:!cannot join", "box1:1:!cannot join"}; !slices.Equal(errorTexts(rep), want) {
+			t.Fatalf("errors = %v, want %v", errorTexts(rep), want)
+		}
+		if want := []string{"box1:a:v_1", "box1:b:v_1"}; !slices.Equal(r.combined, want) {
+			t.Fatalf("combined = %v, want %v", r.combined, want)
+		}
+		if len(r.sunk["sink"]) != 0 {
+			t.Fatalf("sunk = %v", r.sunk)
+		}
+	})
+}
+
+func TestNestedJoinsMissingItems(t *testing.T) {
+	// fk sends item b to other; box1 is fed only through fk, box2 through
+	// box1 and, in the partial case, straight from src.
+	graph := func(partial bool) Graph {
+		g := Graph{
+			Nodes: []Node{n("src", "src"), n("fk", "fork"), n("box1", "box"), n("box2", "box"), n("sink", "sink"),
+				n("other", "sink")},
+			Edges: []Edge{sw("e1", "src", "fk"), e("e2", "fk", "x", "box1", "v_1"),
+				e("e3", "box1", "x", "box2", "v_1"), e("e4", "fk", "x", "box2", "v_2"), sw("e5", "box2", "sink"),
+				e("e6", "fk", "y", "other", "x")},
+		}
+		if partial {
+			g.Edges[3] = e("e4", "src", "x", "box2", "v_2")
+		}
+		return g
+	}
+	cases := []struct {
+		name    string
+		partial bool
+		errors  []string
+	}{
+		{"both empty stay silent", false, nil},
+		{"downstream partial fails", true, []string{`box2:1:!input "v_1" got no item`}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &joinRig{toY: [2]string{"fk", "b"}}
+			rep, err := r.registry(t).Run(context.Background(), graph(tc.partial), nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(errorTexts(rep), tc.errors) {
+				t.Fatalf("errors = %v, want %v", errorTexts(rep), tc.errors)
+			}
+			if want := []string{"box1:a:v_1", "box2:a:v_1,v_2"}; !slices.Equal(r.combined, want) {
+				t.Fatalf("combined = %v, want %v", r.combined, want)
+			}
+			if !slices.Equal(r.sunk["other"], []string{"b.fk"}) {
+				t.Fatalf("other sunk = %v", r.sunk["other"])
+			}
+		})
+	}
+}
+
+func TestJoinStopsOnCancel(t *testing.T) {
+	cases := []struct {
+		name, cancels string
+	}{
+		{"in a branch", "hi"},
+		// the sink ends the item's traversal: only the join itself sees the cancel
+		{"after the last branch", "last"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			r := &joinRig{cancel: cancel, cancels: tc.cancels}
+			g := hiLoBox()
+			g.Nodes = append(g.Nodes, n("last", "sink"))
+			g.Edges = append(g.Edges, sw("e6", "src", "last"))
+			rep, err := r.registry(t).Run(ctx, g, nil, nil)
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("err = %v", err)
+			}
+			if len(r.combined) != 0 || len(rep.Errors) != 0 {
+				t.Fatalf("combined = %v, errors = %v", r.combined, errorTexts(rep))
+			}
+		})
+	}
+}
+
+func TestJoinResultIsRouted(t *testing.T) {
+	r := &joinRig{failJoin: "box"}
+	rep, err := r.registry(t).Run(context.Background(), hiLoBox(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"box:0:!cannot join", "box:1:!cannot join"}; !slices.Equal(errorTexts(rep), want) {
+		t.Fatalf("errors = %v, want %v", errorTexts(rep), want)
+	}
+	if len(r.sunk["sink"]) != 0 {
+		t.Fatalf("sunk = %v", r.sunk)
 	}
 }

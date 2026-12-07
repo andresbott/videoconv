@@ -8,12 +8,15 @@ import (
 	fg "github.com/AndresBott/videoconv/libs/flowgraph"
 )
 
-// ItemError is a node failure for one item of a run.
+// ItemError is a node failure for one item of a run. Handled is true when
+// the item continued on a wired error output: such a failure does not fail a
+// run or a preview.
 type ItemError struct {
-	Source string
-	Item   int
-	NodeID string
-	Msg    string
+	Source  string
+	Item    int
+	NodeID  string
+	Msg     string
+	Handled bool
 }
 
 // RunResult is what a run produced.
@@ -46,7 +49,7 @@ func newRegistry(env *execEnv) (*fg.Registry[video], error) {
 
 // problems validates doc against the catalogue; pointers get the /graph prefix.
 func problems(doc Document) []Problem {
-	reg, err := newRegistry(newExecEnv(false))
+	reg, err := newRegistry(newExecEnv(false, nil))
 	if err != nil {
 		return []Problem{{Pointer: "/graph", Msg: err.Error()}}
 	}
@@ -57,11 +60,12 @@ func problems(doc Document) []Problem {
 	return out
 }
 
-// RunDocument runs doc with the given property values. Invalid documents
-// return a *flowgraph.InvalidGraphError. Each run records its outputs in its
-// own recorder, so parallel runs share no state.
-func RunDocument(ctx context.Context, doc Document, props map[string]any) (RunResult, error) {
-	env := newExecEnv(false)
+// RunDocument runs doc with the given property values; load folder probes
+// its files with prober. Invalid documents return a
+// *flowgraph.InvalidGraphError. Each run records its outputs in its own
+// recorder, so parallel runs share no state.
+func RunDocument(ctx context.Context, doc Document, props map[string]any, prober Prober) (RunResult, error) {
+	env := newExecEnv(false, prober)
 	errs, err := runEnv(ctx, env, doc, props)
 	return RunResult{Outputs: env.written.outputs(), Errors: errs}, err
 }
@@ -82,9 +86,10 @@ type PreviewResult struct {
 
 // PreviewDocument runs doc with the given property values in preview mode:
 // no node writes anything, the sources log their inputs and the sinks the
-// outputs they would write. Errors are those of RunDocument.
-func PreviewDocument(ctx context.Context, doc Document, props map[string]any) (PreviewResult, error) {
-	env := newExecEnv(true)
+// outputs they would write. Load folder probes its files with prober, as in a
+// run (ffprobe only reads). Errors are those of RunDocument.
+func PreviewDocument(ctx context.Context, doc Document, props map[string]any, prober Prober) (PreviewResult, error) {
+	env := newExecEnv(true, prober)
 	errs, err := runEnv(ctx, env, doc, props)
 	return PreviewResult{Inputs: env.inputs.list(), Outputs: env.planned.list(), Errors: errs}, err
 }
@@ -98,7 +103,9 @@ func runEnv(ctx context.Context, env *execEnv, doc Document, props map[string]an
 	rep, err := reg.Run(ctx, toGraph(doc), props, nil)
 	var errs []ItemError
 	for _, e := range rep.Errors {
-		errs = append(errs, ItemError{Source: e.Source, Item: e.Item, NodeID: e.NodeID, Msg: e.Err.Error()})
+		errs = append(errs, ItemError{
+			Source: e.Source, Item: e.Item, NodeID: e.NodeID, Msg: e.Err.Error(), Handled: e.Handled,
+		})
 	}
 	return errs, err
 }
@@ -112,7 +119,7 @@ func runEnv(ctx context.Context, env *execEnv, doc Document, props map[string]an
 // the default, as in the run itself. Names in props that no property has are
 // ignored.
 func (p Pipeline) CheckProperties(props map[string]any) error {
-	reg, err := newRegistry(newExecEnv(false))
+	reg, err := newRegistry(newExecEnv(false, nil))
 	if err != nil {
 		return err
 	}
