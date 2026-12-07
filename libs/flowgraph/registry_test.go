@@ -56,8 +56,6 @@ func TestRegistryRejects(t *testing.T) {
 		"unknown role":          {{ID: "a", Role: "weird"}},
 		"two stream inputs": {{ID: "a", Role: RoleSink, Consume: consume,
 			Inputs: []Port{stream("a", "x"), stream("b", "x")}}},
-		"two stream outputs": {{ID: "a", Role: RoleSource, Emit: emit,
-			Outputs: []Port{stream("a", "x"), stream("b", "x")}}},
 		"value output on source": {{ID: "a", Role: RoleSource, Emit: emit,
 			Outputs: []Port{{Name: "v", Type: "text"}}}},
 		"bad value input type": {{ID: "a", Role: RoleSink, Consume: consume,
@@ -65,12 +63,62 @@ func TestRegistryRejects(t *testing.T) {
 		"bad value output type": {{ID: "a", Role: RoleProperty,
 			Outputs: []Port{{Name: "v", Type: "file"}}}},
 	}
+	for name, typ := range errorPortCases() {
+		cases[name] = []NodeType[items]{typ.typ}
+	}
 	for name, types := range cases {
 		t.Run(name, func(t *testing.T) {
 			if _, err := NewRegistry(types...); err == nil {
 				t.Fatal("expected an error")
 			}
 		})
+	}
+}
+
+// errorPortCases returns node types that misuse error outputs, with the text
+// the registry's error must contain.
+func errorPortCases() map[string]struct {
+	typ  NodeType[items]
+	want string
+} {
+	const notStream, noDefault = "only a stream output can be an error output", "no stream output that is not an error output"
+	return map[string]struct {
+		typ  NodeType[items]
+		want string
+	}{
+		"error flag on a stream input": {NodeType[items]{ID: "a", Role: RoleSink, Consume: consume,
+			Inputs: []Port{{Name: "a", Type: "x", Stream: true, Error: true}}}, notStream},
+		"error flag on a value input": {NodeType[items]{ID: "a", Role: RoleSink, Consume: consume,
+			Inputs: []Port{stream("in", "x"), {Name: "v", Type: "text", Error: true}}}, notStream},
+		"error flag on a property output": {NodeType[items]{ID: "a", Role: RoleProperty,
+			Outputs: []Port{{Name: "v", Type: "text", Error: true}}}, notStream},
+		"source with only an error output": {NodeType[items]{ID: "a", Role: RoleSource, Emit: emit,
+			Outputs: []Port{{Name: "bad", Type: "x", Stream: true, Error: true}}}, noDefault},
+		"transform without a stream output": {NodeType[items]{ID: "a", Role: RoleTransform, Process: process,
+			Inputs: []Port{stream("in", "x")}}, noDefault},
+	}
+}
+
+func TestRegistryErrorPortMessages(t *testing.T) {
+	for name, tc := range errorPortCases() {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewRegistry(tc.typ)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRegistryAcceptsSeveralOutputs(t *testing.T) {
+	bad := Port{Name: "bad", Type: "x", Stream: true, Error: true}
+	_, err := NewRegistry(
+		NodeType[items]{ID: "t", Role: RoleTransform, Process: process,
+			Inputs: []Port{stream("in", "x")}, Outputs: []Port{stream("a", "x"), stream("b", "x"), bad}},
+		NodeType[items]{ID: "s", Role: RoleSource, Emit: emit, Outputs: []Port{bad, stream("main", "x")}},
+	)
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -7,4 +7,6 @@
 // type T and any number of plain values (text, number, bool, path, list of
 // strings). A value input may be optional: it shadows the node's setting of
 // the same name, which applies until a wire replaces it (see Port.Optional).
+// A node may have several stream outputs and sends each item down one of
+// them; an error output carries the items the node failed (see Port.Error).
 package flowgraph

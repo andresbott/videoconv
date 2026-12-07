@@ -57,6 +57,11 @@ type Port struct {
 	// validation, so the setting's Options do not constrain it: a node that
 	// relies on them must check the value itself.
 	Optional bool
+	// Error marks an error output and is only allowed on a stream output. A
+	// node sends the items it fails there; while the port has a wire, such a
+	// failure is handled and the item continues on it. The validator does not
+	// require a wire on an error output.
+	Error bool
 }
 
 // SettingKind is the kind of a node setting.

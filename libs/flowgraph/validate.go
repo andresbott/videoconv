@@ -63,6 +63,17 @@ func findPort(ports []Port, name string) (Port, bool) {
 	return Port{}, false
 }
 
+// defaultOutput returns the default output among ports: the first stream
+// port that is not an error output.
+func defaultOutput(ports []Port) (Port, bool) {
+	for _, p := range ports {
+		if p.Stream && !p.Error {
+			return p, true
+		}
+	}
+	return Port{}, false
+}
+
 // nodeIndex returns the index of the node with the given id, or -1.
 func (v *validator[T]) nodeIndex(id string) int {
 	return slices.IndexFunc(v.g.Nodes, func(n Node) bool { return n.ID == id })
@@ -362,7 +373,8 @@ func (v *validator[T]) checkValueInput(i int, p Port) {
 }
 
 // checkStreamWiring reports unwired stream inputs, and unwired stream outputs
-// of nodes that are not sinks.
+// of nodes that are not sinks. An error output may stay unwired: a failure
+// sent there then ends the item's path, as on a node without one.
 func (v *validator[T]) checkStreamWiring() {
 	for i := range v.g.Nodes {
 		if !v.known[i] {
@@ -375,7 +387,7 @@ func (v *validator[T]) checkStreamWiring() {
 			}
 		}
 		for _, p := range t.Outputs {
-			if p.Stream && t.Role != RoleSink && !v.hasOutgoing(i, p.Name) {
+			if p.Stream && !p.Error && t.Role != RoleSink && !v.hasOutgoing(i, p.Name) {
 				v.add(nodePtr(i), "stream output %q is not connected", p.Name)
 			}
 		}

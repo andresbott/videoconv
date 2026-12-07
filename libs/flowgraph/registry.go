@@ -163,6 +163,9 @@ func checkType[T any](t NodeType[T]) error {
 	if err := checkValuePorts(t); err != nil {
 		return err
 	}
+	if err := checkErrorPorts(t); err != nil {
+		return err
+	}
 	return checkOptional(t)
 }
 
@@ -201,8 +204,28 @@ func checkStreams[T any](t NodeType[T]) error {
 	if countStreams(t.Inputs) > 1 {
 		return errors.New("more than one stream input")
 	}
-	if countStreams(t.Outputs) > 1 {
-		return errors.New("more than one stream output")
+	return nil
+}
+
+// checkErrorPorts checks the error flags of t: only a stream output may be an
+// error output, and a source or a transform needs a default output, a stream
+// output that is not an error output.
+func checkErrorPorts[T any](t NodeType[T]) error {
+	for _, p := range t.Inputs {
+		if p.Error {
+			return fmt.Errorf("input %q: only a stream output can be an error output", p.Name)
+		}
+	}
+	for _, p := range t.Outputs {
+		if p.Error && !p.Stream {
+			return fmt.Errorf("value output %q: only a stream output can be an error output", p.Name)
+		}
+	}
+	if t.Role != RoleSource && t.Role != RoleTransform {
+		return nil
+	}
+	if _, ok := defaultOutput(t.Outputs); !ok {
+		return errors.New("no stream output that is not an error output")
 	}
 	return nil
 }

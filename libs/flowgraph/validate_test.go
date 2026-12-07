@@ -548,3 +548,52 @@ func TestValidatePropertyTypeSetting(t *testing.T) {
 		})
 	}
 }
+
+// splitRegistry returns a registry with a source, a sink and a transform
+// "split" with the ordinary stream outputs "a" and "b" and the error output
+// "bad".
+func splitRegistry(t *testing.T) *Registry[items] {
+	t.Helper()
+	r, err := NewRegistry(
+		NodeType[items]{ID: "src", Role: RoleSource, Emit: emit, Outputs: []Port{stream("out", "x")}},
+		NodeType[items]{ID: "split", Role: RoleTransform, Process: process, Inputs: []Port{stream("in", "x")},
+			Outputs: []Port{stream("a", "x"), stream("b", "x"), {Name: "bad", Type: "x", Stream: true, Error: true}}},
+		NodeType[items]{ID: "sink", Role: RoleSink, Consume: consume, Inputs: []Port{stream("in", "x")}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestUnwiredErrorOutputIsFine(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{n("s", "src"), n("p", "split"), n("ka", "sink"), n("kb", "sink")},
+		Edges: []Edge{e("e0", "s", "out", "p", "in"), e("e1", "p", "a", "ka", "in"), e("e2", "p", "b", "kb", "in")},
+	}
+	if ps := splitRegistry(t).Validate(g); ps != nil {
+		t.Fatalf("expected no problems, got %v", ps)
+	}
+}
+
+func TestUnwiredOrdinaryOutputIsAProblem(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{n("s", "src"), n("p", "split"), n("ka", "sink")},
+		Edges: []Edge{e("e0", "s", "out", "p", "in"), e("e1", "p", "a", "ka", "in")},
+	}
+	want := []Problem{{Pointer: "/nodes/1", Msg: `stream output "b" is not connected`}}
+	if ps := splitRegistry(t).Validate(g); !reflect.DeepEqual(ps, want) {
+		t.Fatalf("got %v, want %v", ps, want)
+	}
+}
+
+func TestWiredErrorOutputIsValid(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{n("s", "src"), n("p", "split"), n("ka", "sink"), n("kb", "sink"), n("ke", "sink")},
+		Edges: []Edge{e("e0", "s", "out", "p", "in"), e("e1", "p", "a", "ka", "in"), e("e2", "p", "b", "kb", "in"),
+			e("e3", "p", "bad", "ke", "in")},
+	}
+	if ps := splitRegistry(t).Validate(g); ps != nil {
+		t.Fatalf("expected no problems, got %v", ps)
+	}
+}
