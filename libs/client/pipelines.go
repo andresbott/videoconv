@@ -240,6 +240,22 @@ type NodeSetting struct {
 	// Default depends on Kind; nil when there is none.
 	Default  any  `json:"default,omitempty"`
 	Required bool `json:"required"`
+	// Min and Max bound a number setting, both inclusive; nil is no bound.
+	Min *float64 `json:"min,omitempty"`
+	Max *float64 `json:"max,omitempty"`
+	// Integer makes a number setting a whole number.
+	Integer bool `json:"integer,omitempty"`
+	// ShowWhen is nil when the setting is always active.
+	ShowWhen *NodeSettingShowWhen `json:"showWhen,omitempty"`
+}
+
+// NodeSettingShowWhen makes a setting active only while the select setting
+// named Setting holds one of Values (its stored value, else its default). An
+// inactive setting is not required, not checked, not passed to the node when
+// it runs and hidden by the editor.
+type NodeSettingShowWhen struct {
+	Setting string   `json:"setting"`
+	Values  []string `json:"values"`
 }
 
 // Pipelines returns a summary of every pipeline, ordered by name.

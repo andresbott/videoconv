@@ -1619,6 +1619,45 @@ components:
           description: Default value; its type depends on `kind`.
         required:
           type: boolean
+        min:
+          type: number
+          description: >
+            The smallest value of a `number` setting, inclusive; absent when it
+            has no lower bound. A value below it is a problem on the setting.
+        max:
+          type: number
+          description: >
+            The largest value of a `number` setting, inclusive; absent when it
+            has no upper bound. A value above it is a problem on the setting.
+        integer:
+          type: boolean
+          description: >
+            Sent only when true, on a `number` setting: its value must be a
+            whole number.
+        showWhen:
+          $ref: '#/components/schemas/NodeSettingShowWhen'
+
+    NodeSettingShowWhen:
+      type: object
+      additionalProperties: false
+      required: [setting, values]
+      description: >
+        Absent when the setting is always active. The setting is active only
+        while the `select` setting of the same node type named by `setting`
+        holds one of `values`: its stored value, else its default. A value
+        that is not one of that setting's options makes it inactive too. An
+        inactive setting is not required and not checked, is not passed to the
+        node when it runs, and is hidden by the editor.
+      properties:
+        setting:
+          type: string
+          description: The name of a `select` setting of the same node type.
+        values:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: Options of that setting for which this setting is active.
 
     PipelineRunInput:
       type: object

@@ -287,6 +287,21 @@ export interface NodeSetting {
     // Depends on kind; absent when there is none.
     default?: unknown
     required: boolean
+    // The bounds of a number, both inclusive; absent when there is none.
+    min?: number
+    max?: number
+    // Sent only when true: a number must be whole.
+    integer?: boolean
+    // Absent when the setting is always active.
+    showWhen?: NodeSettingShowWhen
+}
+
+// A setting is active only while the select setting named by 'setting' holds
+// one of 'values' (its stored value, else its default). An inactive setting is
+// not required, not checked, not passed to the node and hidden by the editor.
+export interface NodeSettingShowWhen {
+    setting: string
+    values: string[]
 }
 
 export type NodeRole = 'source' | 'transform' | 'sink' | 'property'

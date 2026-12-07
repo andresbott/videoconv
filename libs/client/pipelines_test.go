@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -22,7 +23,9 @@ const pipelineJSON = `{"id":"pl1","name":"Main","description":"d","valid":false,
 const nodeTypesJSON = `{"items":[{"id":"mock.reencode","label":"Re-encode","category":"Video","role":"transform",` +
 	`"inputs":[{"name":"in","label":"In","type":"file","stream":true}],` +
 	`"outputs":[{"name":"out","label":"Out","type":"file","stream":true}],` +
-	`"settings":[{"name":"quality","label":"Quality","kind":"select","options":["high","low"],"default":"high","required":false}]},` +
+	`"settings":[{"name":"quality","label":"Quality","kind":"select","options":["high","low"],"default":"high","required":false},` +
+	`{"name":"n","label":"N","kind":"number","default":5,"required":true,"min":1,"max":10,"integer":true,` +
+	`"showWhen":{"setting":"mode","values":["x"]}}]},` +
 	`{"id":"mock.load_folder","label":"Load videos from folder","category":"Sources","role":"source",` +
 	`"inputs":[{"name":"extensions","label":"Extensions","type":"list","stream":false,"optional":true},` +
 	`{"name":"folder","label":"Folder","type":"path","stream":false}],` +
@@ -195,6 +198,13 @@ func TestPipelines(t *testing.T) {
 	}
 	if in := types[1].Inputs; len(in) != 2 || !in[0].Optional || in[0].Type != "list" || in[1].Optional {
 		t.Errorf("load folder inputs: got %+v, want extensions optional and folder not", in)
+	}
+	if q := types[0].Settings[0]; q.Min != nil || q.Max != nil || q.Integer || q.ShowWhen != nil {
+		t.Errorf("a setting without rules: got %+v", q)
+	}
+	if n := types[0].Settings[1]; n.Min == nil || *n.Min != 1 || n.Max == nil || *n.Max != 10 || !n.Integer ||
+		n.ShowWhen == nil || n.ShowWhen.Setting != "mode" || !slices.Equal(n.ShowWhen.Values, []string{"x"}) {
+		t.Errorf("setting rules: got %+v", n)
 	}
 
 	v, err := c.ValidatePipelineGraph(ctx, Graph{Version: 1})
