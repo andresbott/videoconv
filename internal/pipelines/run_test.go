@@ -9,7 +9,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/AndresBott/videoconv/libs/ffprobe"
 	"github.com/AndresBott/videoconv/libs/flowgraph"
 )
 
@@ -76,7 +78,7 @@ func userExample() Document {
 }
 
 func TestRunUserExample(t *testing.T) {
-	res, err := RunDocument(context.Background(), userExample(), map[string]any{"in": exampleDir(t)})
+	res, err := RunDocument(context.Background(), userExample(), map[string]any{"in": exampleDir(t)}, fakeProber{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +116,7 @@ func TestCustomTagAndPattern(t *testing.T) {
 		node("re", "mock.reencode", map[string]any{"quality": "low", "tag": "hq"}, nil),
 		node("c", "mock.container", map[string]any{"container": "mp4"}, nil),
 	}, map[string]any{"pattern": "{name}-{tags}.{ext}"})
-	res, err := RunDocument(context.Background(), doc, nil)
+	res, err := RunDocument(context.Background(), doc, nil, fakeProber{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +129,7 @@ func TestNoTagsNoDot(t *testing.T) {
 	doc := simpleChain(videoDir(t, "movie.mkv"), []DocNode{
 		node("c", "mock.container", map[string]any{"container": "mkv"}, nil),
 	}, nil)
-	res, err := RunDocument(context.Background(), doc, nil)
+	res, err := RunDocument(context.Background(), doc, nil, fakeProber{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +155,7 @@ func TestDuplicateOutputIsItemError(t *testing.T) {
 			edge("e3", "b", "out", "save", "in"),
 		},
 	}
-	res, err := RunDocument(context.Background(), doc, nil)
+	res, err := RunDocument(context.Background(), doc, nil, fakeProber{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +175,7 @@ func TestRunInvalidDocument(t *testing.T) {
 	doc := Document{Version: DocVersion, Nodes: []DocNode{
 		node("load", "mock.load_folder", nil, map[string]any{"folder": "/in"}),
 	}}
-	_, err := RunDocument(context.Background(), doc, nil)
+	_, err := RunDocument(context.Background(), doc, nil, fakeProber{})
 	var ig *flowgraph.InvalidGraphError
 	if !errors.As(err, &ig) {
 		t.Fatalf("err = %v, want InvalidGraphError", err)
@@ -291,8 +293,8 @@ func TestCheckProperties(t *testing.T) {
 	}
 }
 
-func TestMockMedia(t *testing.T) {
-	mkv := mockMedia("movie.mkv")
+func TestFakeMedia(t *testing.T) {
+	mkv := fakeMedia("movie.mkv")
 	if mkv.Container != "mkv" || len(mkv.Tracks) != 4 {
 		t.Fatalf("mkv = %+v", mkv)
 	}
@@ -311,17 +313,17 @@ func TestMockMedia(t *testing.T) {
 	if mkv.DurationSec < 600 || mkv.DurationSec >= 7200 {
 		t.Errorf("duration = %v", mkv.DurationSec)
 	}
-	if !reflect.DeepEqual(mockMedia("movie.mkv"), mkv) {
+	if !reflect.DeepEqual(fakeMedia("movie.mkv"), mkv) {
 		t.Error("the media of a file must not change between calls")
 	}
-	mp4 := mockMedia("show.mp4")
+	mp4 := fakeMedia("show.mp4")
 	if mp4.Container != "mp4" || len(mp4.Tracks) != 3 || mp4.Tracks[2].Kind != TrackAudio {
 		t.Errorf("mp4 = %+v", mp4)
 	}
 }
 
 func TestMediaPrediction(t *testing.T) {
-	in := mockMedia("movie.mkv")
+	in := fakeMedia("movie.mkv")
 	tests := []struct {
 		name      string
 		got       Media
@@ -384,11 +386,11 @@ func TestPreviewDocument(t *testing.T) {
 		node("re", "mock.reencode", map[string]any{"quality": "low"}, nil),
 		node("c", "mock.container", map[string]any{"container": "mp4"}, nil),
 	}, nil)
-	res, err := PreviewDocument(context.Background(), doc, nil)
+	res, err := PreviewDocument(context.Background(), doc, nil, fakeProber{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := mockMedia("movie.mkv")
+	src := fakeMedia("movie.mkv")
 	movie := filepath.Join(dir, "movie.mkv")
 	if len(res.Inputs) != 1 || !reflect.DeepEqual(res.Inputs[0], PreviewFile{Path: movie, Media: src}) {
 		t.Errorf("inputs = %+v", res.Inputs)
@@ -414,7 +416,7 @@ func TestPreviewWritesNothing(t *testing.T) {
 			t.Fatalf("the example does not use %s", nt.ID)
 		}
 	}
-	env := newExecEnv(true)
+	env := newExecEnv(true, fakeProber{})
 	errs, err := runEnv(context.Background(), env, doc, map[string]any{"in": exampleDir(t)})
 	if err != nil || len(errs) != 0 {
 		t.Fatalf("err = %v, item errors %v", err, errs)
@@ -433,7 +435,7 @@ func TestPreviewKeepsDuplicateCheck(t *testing.T) {
 		node("c", "mock.container", map[string]any{"container": "mp4"}, nil),
 	}, nil)
 	doc.Nodes[0].Settings = map[string]any{"extensions": []any{"mkv", "mp4"}}
-	res, err := PreviewDocument(context.Background(), doc, nil)
+	res, err := PreviewDocument(context.Background(), doc, nil, fakeProber{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +495,7 @@ func TestLoadFolderListsSelectedExtensions(t *testing.T) {
 func TestLoadFolderKeepsExtensionCase(t *testing.T) {
 	dir := videoDir(t, "Clip.MKV")
 	doc := simpleChain(dir, nil, nil)
-	res, err := PreviewDocument(context.Background(), doc, nil)
+	res, err := PreviewDocument(context.Background(), doc, nil, fakeProber{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -506,7 +508,7 @@ func TestLoadFolderKeepsExtensionCase(t *testing.T) {
 
 func TestLoadFolderFailureIsSourceError(t *testing.T) {
 	doc := simpleChain(filepath.Join(t.TempDir(), "missing"), nil, nil)
-	res, err := RunDocument(context.Background(), doc, nil)
+	res, err := RunDocument(context.Background(), doc, nil, fakeProber{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -550,14 +552,14 @@ func TestLoadFolderWiredExtensions(t *testing.T) {
 			if ps := problems(tc.doc); len(ps) != 0 {
 				t.Fatalf("problems = %v", ps)
 			}
-			res, err := RunDocument(context.Background(), tc.doc, tc.props)
+			res, err := RunDocument(context.Background(), tc.doc, tc.props, fakeProber{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if want := []string{"/out/" + tc.want}; !slices.Equal(res.Outputs, want) || len(res.Errors) != 0 {
 				t.Errorf("run = %+v, want outputs %v", res, want)
 			}
-			pv, err := PreviewDocument(context.Background(), tc.doc, tc.props)
+			pv, err := PreviewDocument(context.Background(), tc.doc, tc.props, fakeProber{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -575,7 +577,7 @@ func TestLoadFolderInputs(t *testing.T) {
 		{Name: "extensions", Label: "Extensions", Type: "list", Optional: true},
 		{Name: "folder", Label: "Folder", Type: "path"},
 	}
-	if got := loadFolder(newExecEnv(false)).Inputs; !reflect.DeepEqual(got, want) {
+	if got := loadFolder(newExecEnv(false, nil)).Inputs; !reflect.DeepEqual(got, want) {
 		t.Errorf("inputs = %+v", got)
 	}
 }
@@ -585,14 +587,14 @@ func TestLoadFolderSettings(t *testing.T) {
 		Name: "extensions", Label: "Extensions", Kind: flowgraph.KindMultiSelect, Options: videoExtensions,
 		Default: []string{"mkv", "mp4"}, Required: true,
 	}}
-	if got := loadFolder(newExecEnv(false)).Settings; !reflect.DeepEqual(got, want) {
+	if got := loadFolder(newExecEnv(false, nil)).Settings; !reflect.DeepEqual(got, want) {
 		t.Errorf("settings = %+v", got)
 	}
 }
 
 func TestLoadFolderOptionsAreItsOwn(t *testing.T) {
 	want := slices.Clone(videoExtensions)
-	loadFolder(newExecEnv(false)).Settings[0].Options[0] = "changed"
+	loadFolder(newExecEnv(false, nil)).Settings[0].Options[0] = "changed"
 	if !slices.Equal(videoExtensions, want) {
 		t.Errorf("videoExtensions = %v, want %v", videoExtensions, want)
 	}
@@ -611,40 +613,12 @@ func failedChain(folder string, wired bool) Document {
 	return doc
 }
 
-func TestMockProbe(t *testing.T) {
-	tests := []struct {
-		path string
-		fail bool
-	}{
-		{"/v/broken.mkv", true},
-		{"/v/My Broken Clip.MKV", true},
-		{"/v/movie.broken.mkv", true}, // the name without the extension is movie.broken
-		{"/v/movie.mkv", false},
-		{"/v/brok-en.mkv", false},
-	}
-	for _, tc := range tests {
-		t.Run(tc.path, func(t *testing.T) {
-			err := mockProbe(tc.path)
-			if !tc.fail {
-				if err != nil {
-					t.Errorf("err = %v, want nil", err)
-				}
-				return
-			}
-			want := "ffprobe " + tc.path + ": invalid data found when processing input"
-			if err == nil || err.Error() != want {
-				t.Errorf("err = %v, want %q", err, want)
-			}
-		})
-	}
-}
-
 func TestLoadFolderOutputs(t *testing.T) {
 	want := []flowgraph.Port{
 		{Name: "files", Label: "Files", Type: "file", Stream: true},
 		{Name: "failed", Label: "Failed", Type: "file", Stream: true, Error: true},
 	}
-	if got := loadFolder(newExecEnv(false)).Outputs; !reflect.DeepEqual(got, want) {
+	if got := loadFolder(newExecEnv(false, nil)).Outputs; !reflect.DeepEqual(got, want) {
 		t.Errorf("outputs = %+v", got)
 	}
 }
@@ -661,7 +635,7 @@ func TestGraphWithoutFailedWireIsValid(t *testing.T) {
 
 func TestLoadFolderFailedWired(t *testing.T) {
 	dir := videoDir(t, "broken.mkv", "movie.mkv")
-	res, err := RunDocument(context.Background(), failedChain(dir, true), nil)
+	res, err := RunDocument(context.Background(), failedChain(dir, true), nil, brokenProber())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -673,14 +647,14 @@ func TestLoadFolderFailedWired(t *testing.T) {
 	}
 	e := res.Errors[0]
 	if e.Source != "load" || e.Item != 0 || e.NodeID != "load" || !e.Handled ||
-		!strings.Contains(e.Msg, filepath.Join(dir, "broken.mkv")) {
+		e.Msg != filepath.Join(dir, "broken.mkv")+": "+errInvalidData.Error() {
 		t.Errorf("error = %+v", e)
 	}
 }
 
 func TestLoadFolderFailedUnwired(t *testing.T) {
 	dir := videoDir(t, "broken.mkv", "movie.mkv")
-	res, err := RunDocument(context.Background(), failedChain(dir, false), nil)
+	res, err := RunDocument(context.Background(), failedChain(dir, false), nil, brokenProber())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -694,12 +668,12 @@ func TestLoadFolderFailedUnwired(t *testing.T) {
 
 func TestPreviewFailedFile(t *testing.T) {
 	dir := videoDir(t, "broken.mkv", "movie.mkv")
-	res, err := PreviewDocument(context.Background(), failedChain(dir, true), nil)
+	res, err := PreviewDocument(context.Background(), failedChain(dir, true), nil, brokenProber())
 	if err != nil {
 		t.Fatal(err)
 	}
 	broken, movie := filepath.Join(dir, "broken.mkv"), filepath.Join(dir, "movie.mkv")
-	wantIn := []PreviewFile{{Path: broken}, {Path: movie, Media: mockMedia("movie.mkv")}}
+	wantIn := []PreviewFile{{Path: broken}, {Path: movie, Media: fakeMedia("movie.mkv")}}
 	if !reflect.DeepEqual(res.Inputs, wantIn) {
 		t.Errorf("inputs = %+v, want %+v", res.Inputs, wantIn)
 	}
@@ -720,7 +694,7 @@ func TestPreviewFailedFileRemuxed(t *testing.T) {
 	doc.Nodes = append(doc.Nodes, node("c", "mock.container", map[string]any{"container": "mp4"}, nil))
 	doc.Edges[len(doc.Edges)-1] = edge("ef", "load", "failed", "c", "in")
 	doc.Edges = append(doc.Edges, edge("ec", "c", "out", "aside", "in"))
-	res, err := PreviewDocument(context.Background(), doc, nil)
+	res, err := PreviewDocument(context.Background(), doc, nil, brokenProber())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -740,7 +714,7 @@ func TestFailedFileThroughTransform(t *testing.T) {
 	doc.Nodes = append(doc.Nodes, node("re", "mock.reencode", map[string]any{"quality": "high"}, nil))
 	doc.Edges[len(doc.Edges)-1] = edge("ef", "load", "failed", "re", "in")
 	doc.Edges = append(doc.Edges, edge("er", "re", "out", "aside", "in"))
-	res, err := RunDocument(context.Background(), doc, nil)
+	res, err := RunDocument(context.Background(), doc, nil, brokenProber())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -757,7 +731,7 @@ func TestFailedFileThroughTransform(t *testing.T) {
 func TestSinkFailureOnErrorPathIsUnhandled(t *testing.T) {
 	doc := failedChain(videoDir(t, "broken.mkv", "broken.mp4"), true)
 	doc.Nodes[len(doc.Nodes)-1].Settings = map[string]any{"pattern": "{name}"}
-	res, err := RunDocument(context.Background(), doc, nil)
+	res, err := RunDocument(context.Background(), doc, nil, brokenProber())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -775,5 +749,144 @@ func TestSinkFailureOnErrorPathIsUnhandled(t *testing.T) {
 	}
 	if e := unhandled[0]; e.NodeID != "aside" || !strings.Contains(e.Msg, "already written") {
 		t.Errorf("unhandled error = %+v", e)
+	}
+}
+
+func TestLoadFolderProbedMedia(t *testing.T) {
+	dir := videoDir(t, "a.mkv")
+	probed := Media{Container: "mkv", DurationSec: 12.5, SizeBytes: 4096, BitRate: 2621, Tracks: []Track{
+		{Index: 0, Kind: TrackVideo, Codec: "av1", Width: 640, Height: 360, PixelFormat: "yuv420p10le", Default: true},
+		{Index: 2, Kind: TrackAudio, Codec: "opus", Language: "jpn", Channels: 6, ChannelLayout: "5.1(side)"},
+	}}
+	pr := fakeProber{media: map[string]Media{"a.mkv": probed}}
+	res, err := PreviewDocument(context.Background(), simpleChain(dir, nil, nil), nil, pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []PreviewFile{{Path: filepath.Join(dir, "a.mkv"), Media: probed}}
+	if !reflect.DeepEqual(res.Inputs, want) {
+		t.Errorf("inputs = %+v, want %+v", res.Inputs, want)
+	}
+	if len(res.Outputs) != 1 || !reflect.DeepEqual(res.Outputs[0].Media, probed) {
+		t.Errorf("outputs = %+v, want the probed media", res.Outputs)
+	}
+}
+
+func TestLoadFolderProbeFailureGoesToFailed(t *testing.T) {
+	dir := videoDir(t, "bad.mkv", "good.mkv")
+	bad := filepath.Join(dir, "bad.mkv")
+	pr := fakeProber{fail: map[string]error{
+		"bad.mkv": &ffprobe.Error{Path: bad, Msg: "Invalid data found when processing input"},
+	}}
+	res, err := RunDocument(context.Background(), failedChain(dir, true), nil, pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/failed/bad.mkv", "/out/good.mkv"}; !slices.Equal(res.Outputs, want) {
+		t.Errorf("outputs = %v, want %v", res.Outputs, want)
+	}
+	want := []ItemError{{Source: "load", Item: 0, NodeID: "load", Handled: true,
+		Msg: bad + ": ffprobe: Invalid data found when processing input"}}
+	if !reflect.DeepEqual(res.Errors, want) {
+		t.Errorf("errors = %+v, want %+v", res.Errors, want)
+	}
+}
+
+// TestLoadFolderNoVideoTrack fails a file holding no video track, also one
+// whose only video is cover art, with no media on its item or its input.
+func TestLoadFolderNoVideoTrack(t *testing.T) {
+	audio := Track{Index: 0, Kind: TrackAudio, Codec: "aac", Channels: 2}
+	cover := Track{Index: 1, Kind: TrackVideo, Codec: "mjpeg", AttachedPic: true}
+	tests := []struct {
+		name  string
+		media Media
+	}{
+		{"audio only", Media{Container: "mp4", Tracks: []Track{audio}}},
+		{"cover art only", Media{Container: "mp4", Tracks: []Track{audio, cover}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := videoDir(t, "song.mp4")
+			song := filepath.Join(dir, "song.mp4")
+			pr := fakeProber{media: map[string]Media{"song.mp4": tc.media}}
+			res, err := PreviewDocument(context.Background(), failedChain(dir, true), nil, pr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Errors) != 1 || res.Errors[0].Msg != song+": no video track" || !res.Errors[0].Handled {
+				t.Errorf("errors = %+v", res.Errors)
+			}
+			if want := []PreviewFile{{Path: song}}; !reflect.DeepEqual(res.Inputs, want) {
+				t.Errorf("inputs = %+v, want %+v", res.Inputs, want)
+			}
+			want := []PreviewFile{{Path: "/failed/song.mp4", Source: song}}
+			if !reflect.DeepEqual(res.Outputs, want) {
+				t.Errorf("outputs = %+v, want %+v", res.Outputs, want)
+			}
+		})
+	}
+}
+
+func TestLoadFolderProberUnavailableFailsSource(t *testing.T) {
+	dir := videoDir(t, "a.mkv", "b.mkv")
+	pr := UnavailableProber(errors.New(`exec: "ffprobe": executable file not found in $PATH`))
+	res, err := PreviewDocument(context.Background(), failedChain(dir, true), nil, pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Inputs) != 0 || len(res.Outputs) != 0 {
+		t.Errorf("inputs %+v, outputs %+v, want none", res.Inputs, res.Outputs)
+	}
+	if len(res.Errors) != 1 {
+		t.Fatalf("errors = %+v, want one", res.Errors)
+	}
+	if e := res.Errors[0]; e.Item != -1 || e.Handled || e.NodeID != "load" ||
+		!strings.HasPrefix(e.Msg, "ffprobe not available: ") {
+		t.Errorf("error = %+v", e)
+	}
+}
+
+// TestLoadFolderProbeTimeout fails a file whose probe outlives the per-file
+// timeout, while the run goes on.
+func TestLoadFolderProbeTimeout(t *testing.T) {
+	dir := videoDir(t, "a.mkv")
+	env := newExecEnv(false, fakeProber{block: true})
+	env.probeTimeout = 20 * time.Millisecond
+	errs, err := runEnv(context.Background(), env, failedChain(dir, true), nil)
+	if err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+	if len(errs) != 1 || errs[0].Item != 0 || !errs[0].Handled ||
+		!strings.HasPrefix(errs[0].Msg, filepath.Join(dir, "a.mkv")+": ") {
+		t.Errorf("errors = %+v", errs)
+	}
+	if want := []string{"/failed/a.mkv"}; !slices.Equal(env.written.outputs(), want) {
+		t.Errorf("outputs = %v, want %v", env.written.outputs(), want)
+	}
+}
+
+func TestLoadFolderCanceledRun(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	time.AfterFunc(20*time.Millisecond, cancel)
+	doc := failedChain(videoDir(t, "a.mkv"), true)
+	done := make(chan error, 1)
+	go func() {
+		_, err := RunDocument(ctx, doc, nil, fakeProber{block: true})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run did not end after its context was canceled")
+	}
+}
+
+func TestNewExecEnvProbeTimeout(t *testing.T) {
+	if got := newExecEnv(false, nil).probeTimeout; got != probeTimeout || probeTimeout != 60*time.Second {
+		t.Errorf("probe timeout = %v (default %v), want 60s", got, probeTimeout)
 	}
 }

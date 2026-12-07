@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -165,29 +163,6 @@ func streamBitRate(s ffprobe.Stream) int64 {
 // hasVideo reports whether m has a video track that is not a still picture.
 func (m Media) hasVideo() bool {
 	return slices.ContainsFunc(m.Tracks, func(t Track) bool { return t.Kind == TrackVideo && !t.AttachedPic })
-}
-
-// mockMedia is the made-up media of a mock input file: the tracks depend on
-// its extension, the duration (and so the size) on a hash of its name, so a
-// file always gets the same media.
-func mockMedia(file string) Media {
-	tracks := []Track{
-		{Kind: TrackVideo, Codec: "h264", BitRate: 8_000_000, Width: 1920, Height: 1080, FrameRate: 23.976},
-		{Kind: TrackAudio, Codec: "aac", Language: "eng", BitRate: 192_000, Channels: 2, SampleRate: 48_000},
-		{Kind: TrackAudio, Codec: "ac3", Language: "spa", BitRate: 448_000, Channels: 6, SampleRate: 48_000},
-	}
-	ext := strings.ToLower(strings.TrimPrefix(path.Ext(file), "."))
-	if ext == "mkv" {
-		tracks = append(tracks, Track{Kind: TrackSubtitle, Codec: "subrip", Language: "eng"})
-	}
-	for i := range tracks {
-		tracks[i].Index = i
-	}
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(file))
-	m := Media{Container: ext, DurationSec: float64(600 + h.Sum32()%6600), Tracks: tracks}
-	m.recompute()
-	return m
 }
 
 // recompute sets the bit rate and the size from the tracks and the duration.

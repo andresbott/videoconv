@@ -53,10 +53,12 @@ func (c *clock) now() time.Time { return c.t }
 
 var t0 = time.Date(2026, 11, 30, 10, 0, 0, 123456789, time.FixedZone("x", 3600))
 
+// newSvc returns a service on db with a settable clock, probing with
+// brokenProber.
 func newSvc(t *testing.T, db *gorm.DB) (*Service, *clock) {
 	t.Helper()
 	c := &clock{t: t0}
-	s, err := New(db, Cfg{Now: c.now})
+	s, err := New(db, Cfg{Now: c.now, Prober: brokenProber()})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -492,8 +494,8 @@ func TestExecuteHandledFailures(t *testing.T) {
 		if len(handled) != 1 {
 			t.Fatalf("want one handled failure in the log, got %d:\n%s", len(handled), buf.String())
 		}
-		for _, want := range []string{"level=WARN", "item 0 of load failed in node load: ffprobe ",
-			filepath.Join(dir, "broken.mkv")} {
+		for _, want := range []string{"level=WARN",
+			"item 0 of load failed in node load: " + filepath.Join(dir, "broken.mkv") + ": ffprobe: "} {
 			if !strings.Contains(handled[0], want) {
 				t.Errorf("handled failure %q lacks %q", handled[0], want)
 			}
@@ -521,6 +523,34 @@ func TestExecuteUnwiredFailedFailsTheRun(t *testing.T) {
 			if !strings.Contains(buf.String(), want) {
 				t.Errorf("log lacks %q:\n%s", want, buf.String())
 			}
+		}
+	})
+}
+
+// TestServiceWithoutProber checks a service built without a prober fails
+// load folder as a whole source instead of making media up.
+func TestServiceWithoutProber(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		s, err := New(db, Cfg{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := s.Create(ctx, Input{Name: "Example", Graph: userExample()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		props := map[string]any{"in": videoDir(t, "movie.mkv")}
+		if err := s.Preview(ctx, "run-1", p.ID, props, slog.New(slog.DiscardHandler)); err == nil {
+			t.Fatal("want the preview to fail")
+		}
+		pv, err := s.GetPreview(ctx, p.ID, "run-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pv.Errors) != 1 || pv.Errors[0].Item != -1 ||
+			!strings.HasPrefix(pv.Errors[0].Msg, "ffprobe not available: no prober configured") {
+			t.Errorf("errors = %+v", pv.Errors)
 		}
 	})
 }

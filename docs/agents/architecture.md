@@ -105,10 +105,10 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   problem). The catalogue has a **preview mode**
   (2026-12-01, `execEnv` in `nodes.go`): the same node types, built for one run or one preview, where in a preview
   no node writes anything, the sources log the files they find and the sinks the files they would write. Every node
-  predicts the media of its item (the mock source lists the real folder, 2026-12-06, and makes the tracks up from
-  each file name), so a preview shows inputs and outputs with their tracks; `pipelines.Service.Preview` stores the
-  result (`pipeline_previews`, [database.md](database.md)). Validation builds a run catalogue, so it is the same in
-  both modes. The mock source lists any folder the server process can read, ignoring `Files.Roots`. With no
+  predicts the media of its item (the source lists the real folder, 2026-12-06, and probes each file with ffprobe,
+  2026-12-07), so a preview shows inputs and outputs with their tracks; `pipelines.Service.Preview` stores the
+  result (`pipeline_previews`, [database.md](database.md)). Validation builds a run catalogue without a prober (it
+  never emits), so it is the same in both modes. The mock source lists any folder the server process can read, ignoring `Files.Roots`. With no
   authentication, anyone who reaches the port can list file names through a preview. Root limits come with the
   transcode job.
 - **A value input may be optional** (2026-12-06, `flowgraph.Port.Optional`): it shadows the node's setting of the
@@ -131,6 +131,15 @@ Inherited from the reference app this skeleton was copied from (bootstrapped 202
   context stops a run before the next node call, or right after a failed one, handled or not (a source's
   whole-source `Emit` error included: it is recorded, then the run returns `ctx.Err()` instead of going on to the
   next source); `Run` returns `ctx.Err()` with the report so far.
+- **Load folder probes through `pipelines.Prober`** (2026-12-07): the interface is declared in `internal/pipelines`
+  and returns the module's own `Media`; `FFProber` maps `libs/ffprobe`'s output onto it (`media.go`: which streams
+  are tracks, what "has video" means), and `app/cmd` passes it in through `pipelines.Cfg.Prober`, so pipeline tests
+  run a fake and only `libs/ffprobe`'s own test runs the binary. A file that fails the probe, or holds no video
+  track, is a per-file failure on load folder's `failed` output, its message starting with the file's path (an
+  item error names no file otherwise). A prober that cannot probe at all (`ErrProberUnavailable`: ffprobe missing,
+  or a service built without a prober) fails load folder as a whole source, as no file can be judged and one
+  failure is clearer than one per file. Each probe has a 60 second timeout on top of the run's context, so a hung
+  probe fails one file instead of blocking the run.
 - **A pipeline runs as a job** (2026-11-30, scheduled 2026-12-01): `internal/jobs` has a hidden job `pipeline` (not
   listed, triggered or scheduled by name) whose run params carry the pipeline id and property values; it calls the
   `jobs.PipelineExecutor` interface, which `pipelines.Service.Execute` satisfies and `app/cmd` passes in. So a

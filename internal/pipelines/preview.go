@@ -76,7 +76,7 @@ func (s *Service) Preview(ctx context.Context, runID, pipelineID string, props m
 		return err
 	}
 	log.Info(fmt.Sprintf("previewing pipeline %q", p.Name))
-	res, err = PreviewDocument(ctx, p.Graph, props)
+	res, err = PreviewDocument(ctx, p.Graph, props, s.prober)
 	for _, f := range res.Inputs {
 		log.Info("input " + f.Path)
 	}

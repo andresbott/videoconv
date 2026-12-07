@@ -94,7 +94,7 @@ func testListPropertyClient(ctx context.Context, t *testing.T, c *client.Client)
 
 // testErrorOutputClient reads load folder's error output failed from the
 // catalogue, then previews a pipeline that wires it over a folder holding a file
-// the mock probe fails, and reads that failure as handled, through the client.
+// the fake prober fails, and reads that failure as handled, through the client.
 func testErrorOutputClient(ctx context.Context, t *testing.T, c *client.Client) {
 	t.Helper()
 	types, err := c.PipelineNodeTypes(ctx)

@@ -59,7 +59,7 @@ func TestPreviewStoresResult(t *testing.T) {
 			t.Fatalf("lists: %d/%d inputs, %d/%d outputs, %d errors, truncated %v",
 				len(pv.Inputs), pv.InputsTotal, len(pv.Outputs), pv.OutputsTotal, len(pv.Errors), pv.Truncated)
 		}
-		src := mockMedia("movie.mkv")
+		src := fakeMedia("movie.mkv")
 		in := pv.Inputs[0]
 		if in.Path != movie || in.Source != "" || in.Media.Container != "mkv" || len(in.Media.Tracks) != 4 ||
 			in.Media.Tracks[0] != src.Tracks[0] || in.Media.Tracks[3] != src.Tracks[3] ||
@@ -254,7 +254,7 @@ func TestPreviewRowLimits(t *testing.T) {
 		}
 		files := make([]PreviewFile, MaxPreviewItems+1)
 		for i := range files {
-			files[i] = PreviewFile{Path: fmt.Sprintf("/f/%d.mkv", i), Media: mockMedia("f.mkv")}
+			files[i] = PreviewFile{Path: fmt.Sprintf("/f/%d.mkv", i), Media: fakeMedia("f.mkv")}
 		}
 		errs := make([]ItemError, MaxPreviewItems+1)
 		pv := Preview{

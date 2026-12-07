@@ -152,7 +152,7 @@ func TestSetDefaultsNotFound(t *testing.T) {
 }
 
 func TestApplyDefaultsListLeavesBlankOptionsOut(t *testing.T) {
-	reg, err := newRegistry(newExecEnv(false))
+	reg, err := newRegistry(newExecEnv(false, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func listDoc(def any) Document {
 }
 
 func TestApplyDefaultsList(t *testing.T) {
-	reg, err := newRegistry(newExecEnv(false))
+	reg, err := newRegistry(newExecEnv(false, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

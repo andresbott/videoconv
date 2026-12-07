@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	fg "github.com/AndresBott/videoconv/libs/flowgraph"
 )
@@ -76,20 +77,31 @@ func (l *fileLog) list() []PreviewFile {
 	return slices.Clone(l.files)
 }
 
+// probeTimeout is how long load folder lets the probe of one file run.
+const probeTimeout = 60 * time.Second
+
 // execEnv is what the nodes of one run or preview share. In a run the sinks
 // record what they write in written; in a preview (preview true) nothing is
 // written: sources log their items in inputs and sinks log the files they
 // would write in planned, keeping the run's repeated-path check in seen.
+// Load folder probes its files with prober, each within probeTimeout.
 type execEnv struct {
-	preview bool
-	written *recorder
-	seen    *recorder
-	inputs  *fileLog
-	planned *fileLog
+	preview      bool
+	prober       Prober
+	probeTimeout time.Duration
+	written      *recorder
+	seen         *recorder
+	inputs       *fileLog
+	planned      *fileLog
 }
 
-func newExecEnv(preview bool) *execEnv {
-	return &execEnv{preview: preview, written: newRecorder(), seen: newRecorder(), inputs: &fileLog{}, planned: &fileLog{}}
+// newExecEnv returns the env of one run or preview. prober may be nil for a
+// catalogue that only validates, as validation never emits.
+func newExecEnv(preview bool, prober Prober) *execEnv {
+	return &execEnv{
+		preview: preview, prober: prober, probeTimeout: probeTimeout,
+		written: newRecorder(), seen: newRecorder(), inputs: &fileLog{}, planned: &fileLog{},
+	}
 }
 
 var fileIn = fg.Port{Name: "in", Label: "In", Type: streamFile, Stream: true}
@@ -158,10 +170,12 @@ func listVideos(folder string, exts []string) ([]string, error) {
 }
 
 // loadFolder lists the files of its folder with the selected extensions and
-// probes each (loadVideo): a file that probes sends its item, with media made
-// up from its name (mockMedia), to the output files; one that fails the probe
-// goes to the error output failed, where a wire makes it a handled failure
-// and no wire an unhandled one that ends its path. Its optional
+// probes each with ffprobe, one at a time in name order (loadVideo): a file
+// holding a video track sends its item, with its probed media, to the output
+// files; one that fails the probe or holds no video goes to the error output
+// failed, where a wire makes it a handled failure and no wire an unhandled one
+// that ends its path. When the prober cannot probe at all, or the run's
+// context is done, the whole source fails and nothing is emitted. Its optional
 // extensions input shadows the extensions setting: a wired list replaces it
 // for the run, unchecked against the setting's options, and listVideos
 // normalizes it. The web editor lists a node's sockets and its edit dialog's
@@ -181,7 +195,7 @@ func loadFolder(env *execEnv) NodeType {
 			{Name: "extensions", Label: "Extensions", Kind: fg.KindMultiSelect, Options: slices.Clone(videoExtensions),
 				Default: []string{"mkv", "mp4"}, Required: true},
 		},
-		Emit: func(_ context.Context, nc fg.NodeContext) ([]fg.Emitted[video], error) {
+		Emit: func(ctx context.Context, nc fg.NodeContext) ([]fg.Emitted[video], error) {
 			folder := str(nc.Values, "folder")
 			files, err := listVideos(folder, textList(nc.Settings["extensions"]))
 			if err != nil {
@@ -189,33 +203,59 @@ func loadFolder(env *execEnv) NodeType {
 			}
 			items := make([]fg.Emitted[video], 0, len(files))
 			for _, f := range files {
-				items = append(items, loadVideo(env, folder, f))
+				en, err := loadVideo(ctx, env, folder, f)
+				if err != nil {
+					return nil, err
+				}
+				items = append(items, en)
 			}
 			return items, nil
 		},
 	}
 }
 
-// loadVideo probes the file f of folder (mockProbe) and returns its entry:
-// on the default output with the media made up from its name, or, when the
-// probe fails, on the error output "failed" with no media and the probe's
-// message in Err. In a preview it logs the file as an input either way.
-func loadVideo(env *execEnv, folder, f string) fg.Emitted[video] {
+// loadVideo probes the file f of folder within env.probeTimeout and returns
+// its entry: on the default output with its media, or on the error output
+// "failed", with no media and the reason in Err, when the probe fails or the
+// file holds no video track. The reason starts with the file's path, as it is
+// all an item error tells about the file. In a preview it logs the file as an
+// input either way. It fails, failing the whole source, when the prober cannot
+// probe at all (ErrProberUnavailable) or ctx is done.
+func loadVideo(ctx context.Context, env *execEnv, folder, f string) (fg.Emitted[video], error) {
 	ext := filepath.Ext(f)
 	v := video{Name: strings.TrimSuffix(f, ext), Ext: ext, Source: filepath.Join(folder, f)}
-	err := mockProbe(v.Source)
-	if err == nil {
-		v.Media = mockMedia(f)
-	} else {
-		v.Err = err.Error()
+	pctx, cancel := context.WithTimeout(ctx, env.probeTimeout)
+	m, err := env.prober.Probe(pctx, v.Source)
+	cancel()
+	switch {
+	case errors.Is(err, ErrProberUnavailable):
+		return fg.Emitted[video]{}, err
+	case ctx.Err() != nil:
+		return fg.Emitted[video]{}, ctx.Err()
+	case err != nil:
+		err = withPath(v.Source, err)
+	case !m.hasVideo():
+		err = errors.New(v.Source + ": no video track")
+	default:
+		v.Media = m
 	}
 	if env.preview {
 		env.inputs.add(PreviewFile{Path: v.Source, Media: v.Media})
 	}
 	if err != nil {
-		return fg.Emitted[video]{Item: v, Out: "failed", Err: err}
+		v.Err = err.Error()
+		return fg.Emitted[video]{Item: v, Out: "failed", Err: err}, nil
 	}
-	return fg.Emitted[video]{Item: v}
+	return fg.Emitted[video]{Item: v}, nil
+}
+
+// withPath returns err with a message starting with p: err itself when its
+// message does already, as an *ffprobe.Error's does, else err wrapped behind p.
+func withPath(p string, err error) error {
+	if strings.HasPrefix(err.Error(), p+": ") {
+		return err
+	}
+	return fmt.Errorf("%s: %w", p, err)
 }
 
 func reencode() NodeType {
@@ -294,15 +334,4 @@ func catalogue(env *execEnv) []NodeType {
 const PropertyType = "property"
 
 // Catalogue returns the node types: the property type, then the mock types.
-func Catalogue() []NodeType { return catalogue(newExecEnv(false)) }
-
-// mockProbe stands in for ffprobe on the file at path: it fails when the
-// file's name, without the extension and in any case, contains "broken". The
-// message names the file, as it is all an item error tells about it.
-func mockProbe(path string) error {
-	base := filepath.Base(path)
-	if strings.Contains(strings.ToLower(strings.TrimSuffix(base, filepath.Ext(base))), "broken") {
-		return fmt.Errorf("ffprobe %s: invalid data found when processing input", path)
-	}
-	return nil
-}
+func Catalogue() []NodeType { return catalogue(newExecEnv(false, nil)) }

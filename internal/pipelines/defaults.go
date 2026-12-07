@@ -24,7 +24,7 @@ const defaultSetting = "default"
 // not among the property's options) is a *ValidationError on
 // "properties/<name>", and then nothing is stored.
 func (s *Service) SetDefaults(ctx context.Context, id string, values map[string]any) error {
-	reg, err := newRegistry(newExecEnv(false))
+	reg, err := newRegistry(newExecEnv(false, nil))
 	if err != nil {
 		return err
 	}

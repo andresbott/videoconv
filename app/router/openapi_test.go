@@ -23,6 +23,7 @@ import (
 	"github.com/AndresBott/videoconv/internal/jobs"
 	"github.com/AndresBott/videoconv/internal/pipelines"
 	"github.com/AndresBott/videoconv/internal/profiles"
+	"github.com/AndresBott/videoconv/libs/ffprobe"
 	"github.com/AndresBott/videoconv/libs/fsbrowse"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/go-bumbu/db/gormdb/gormdbtest"
@@ -83,6 +84,20 @@ func holdUntilStopped(ctx context.Context, _ int) error {
 	return ctx.Err()
 }
 
+// fakeProber stands in for ffprobe in router tests: a file whose base name
+// contains "broken" fails the probe, any other holds one video track.
+type fakeProber struct{}
+
+func (fakeProber) Probe(_ context.Context, path string) (pipelines.Media, error) {
+	if strings.Contains(filepath.Base(path), "broken") {
+		return pipelines.Media{}, &ffprobe.Error{Path: path, Msg: "Invalid data found when processing input"}
+	}
+	return pipelines.Media{
+		Container: strings.TrimPrefix(filepath.Ext(path), "."),
+		Tracks:    []pipelines.Track{{Kind: pipelines.TrackVideo, Codec: "h264", Width: 1920, Height: 1080}},
+	}, nil
+}
+
 func newDeps(t *testing.T) testDeps {
 	t.Helper()
 	return newDepsWith(t, nil)
@@ -95,7 +110,7 @@ func newDepsWith(t *testing.T, wrap func(jobs.PipelineExecutor) jobs.PipelineExe
 	// closed by the helper when the test ends; GORM's logger is discarded, as a
 	// miss is a normal outcome here, not log noise
 	db := gormdbtest.Sqlite(t, sqlite.Driver{})
-	pipelinesSvc, err := pipelines.New(db, pipelines.Cfg{})
+	pipelinesSvc, err := pipelines.New(db, pipelines.Cfg{Prober: fakeProber{}})
 	if err != nil {
 		t.Fatalf("pipelines.New: %v", err)
 	}
@@ -1712,7 +1727,7 @@ func TestPreviewPipeline(t *testing.T) {
 }
 
 // failedWiredPipeline loads the folder of the property "in" and saves its files
-// into /out and the files that fail the mock probe into /failed, through
+// into /out and the files that fail the probe into /failed, through
 // load folder's error output failed.
 var failedWiredPipeline = `{"name":"Failed wired","graph":{"version":1,"nodes":[` +
 	`{"id":"in","type":"property","position":{"x":0,"y":0},"settings":{"name":"in","type":"path"},"inputs":{}},` +
@@ -1725,7 +1740,7 @@ var failedWiredPipeline = `{"name":"Failed wired","graph":{"version":1,"nodes":[
 	`{"id":"e3","from":{"node":"load","port":"failed"},"to":{"node":"aside","port":"in"}}]}}`
 
 // TestPreviewHandledError previews a pipeline whose failed output is wired
-// over a folder holding a file the mock probe fails: the preview completes,
+// over a folder holding a file the fake prober fails: the preview completes,
 // matches the spec, and its error is handled and names the probe.
 func TestPreviewHandledError(t *testing.T) {
 	doc := loadSpec(t)
@@ -1767,7 +1782,8 @@ func TestPreviewHandledError(t *testing.T) {
 		t.Fatalf("preview: got %s, want complete with one error", rec.Body.String())
 	}
 	e := got.Errors[0]
-	if msg, _ := e["message"].(string); e["handled"] != true || !strings.HasPrefix(msg, "ffprobe ") {
+	if msg, _ := e["message"].(string); e["handled"] != true ||
+		!strings.HasPrefix(msg, filepath.Join(folder, "broken.mkv")+": ffprobe: ") {
 		t.Errorf("error: got %v, want handled with an ffprobe message", e)
 	}
 }

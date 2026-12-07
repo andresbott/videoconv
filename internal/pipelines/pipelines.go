@@ -16,13 +16,17 @@ import (
 type Cfg struct {
 	// Now is the clock; nil uses time.Now.
 	Now func() time.Time
+	// Prober reads the media of the files load folder finds; nil fails every
+	// load folder with ErrProberUnavailable.
+	Prober Prober
 }
 
 // Service manages the pipelines and their previews; it is the only code that
 // touches the pipelines and pipeline_previews tables.
 type Service struct {
-	db  *gorm.DB
-	now func() time.Time
+	db     *gorm.DB
+	now    func() time.Time
+	prober Prober
 }
 
 func errDuplicateName() error {
@@ -38,10 +42,14 @@ func New(db *gorm.DB, cfg Cfg) (*Service, error) {
 	if now == nil {
 		now = time.Now
 	}
+	prober := cfg.Prober
+	if prober == nil {
+		prober = UnavailableProber(errors.New("no prober configured"))
+	}
 	if err := db.AutoMigrate(&pipelineRow{}, &previewRow{}); err != nil {
 		return nil, fmt.Errorf("pipelines: migrate: %w", err)
 	}
-	return &Service{db: db, now: now}, nil
+	return &Service{db: db, now: now, prober: prober}, nil
 }
 
 // Catalogue returns the node types a graph can use.
@@ -186,7 +194,7 @@ func (s *Service) Execute(ctx context.Context, id string, props map[string]any, 
 		return err
 	}
 	log.Info(fmt.Sprintf("running pipeline %q", p.Name))
-	res, err := RunDocument(ctx, p.Graph, props)
+	res, err := RunDocument(ctx, p.Graph, props, s.prober)
 	for _, o := range res.Outputs {
 		log.Info("wrote " + o)
 	}
